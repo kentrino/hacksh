@@ -111,6 +111,52 @@ describe("interactive prompts", () => {
     expect(input.listenerCount("keypress")).toBe(0);
   });
 
+  it("switches confirm selection with arrow keys and Tab before submitting on Enter", async () => {
+    const input = new TestInput();
+    const events: PrintEvent[] = [];
+    const command = defineCommand({
+      async run({ prompt }) {
+        const first = await prompt.confirm({ message: "Deploy?" });
+        const second = await prompt.confirm({ message: "Migrate?", initialValue: true });
+        expect({ first, second }).toEqual({ first: true, second: false });
+      },
+    });
+
+    const result = runCommand(command, [], {
+      stdin: input,
+      stdout: terminalOutput,
+      printer: { print: (event) => void events.push(event) },
+      env: {},
+    });
+    await turn();
+    input.write("\u001b[C\u001b[D\t\r");
+    await turn();
+    input.write("\u001b[D\r");
+
+    await result;
+    const confirmStates = events.flatMap((event) =>
+      event.type === "prompt" && event.prompt.kind === "confirm"
+        ? [
+            {
+              message: event.prompt.message,
+              status: event.prompt.status,
+              value: event.prompt.value,
+            },
+          ]
+        : [],
+    );
+    expect(confirmStates).toEqual([
+      { message: "Deploy?", status: "active", value: false },
+      { message: "Deploy?", status: "active", value: true },
+      { message: "Deploy?", status: "active", value: false },
+      { message: "Deploy?", status: "active", value: true },
+      { message: "Deploy?", status: "submitted", value: true },
+      { message: "Migrate?", status: "active", value: true },
+      { message: "Migrate?", status: "active", value: false },
+      { message: "Migrate?", status: "submitted", value: false },
+    ]);
+  });
+
   it("accepts f/F, ignores function keys, and removes a full Unicode code point", async () => {
     const input = new TestInput();
     const command = defineCommand({

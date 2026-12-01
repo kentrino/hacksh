@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import xterm from "@xterm/headless";
 
 const fixture = fileURLToPath(new URL("../src/fixtures/prompt-pty-cli.ts", import.meta.url));
 const driver = fileURLToPath(new URL("prompt-prompts-pty.exp", import.meta.url));
@@ -37,46 +38,25 @@ async function runProbe(mode, expectedCode) {
   return output;
 }
 
-function characterWidth(character) {
-  const codePoint = character.codePointAt(0);
-  return codePoint >= 0x1100 && (codePoint <= 0x115f || codePoint >= 0x2e80) ? 2 : 1;
-}
-
-function effectiveTerminalLines(output, columns = 20) {
-  const lines = [""];
-  let row = 0;
-  let column = 0;
-  for (let index = 0; index < output.length;) {
-    if (output.startsWith("\u001b[1A", index)) {
-      row = Math.max(0, row - 1);
-      index += 4;
-    } else if (output.startsWith("\u001b[2K", index)) {
-      lines[row] = "";
-      column = 0;
-      index += 4;
-    } else if (output[index] === "\r") {
-      column = 0;
-      index += 1;
-    } else if (output[index] === "\n") {
-      row += 1;
-      column = 0;
-      lines[row] ??= "";
-      index += 1;
-    } else {
-      const character = String.fromCodePoint(output.codePointAt(index));
-      const width = characterWidth(character);
-      if (column + width > columns) {
-        row += 1;
-        column = 0;
-        lines[row] ??= "";
-      }
-      lines[row] = `${lines[row]}${character}`;
-      column += width;
-      index += character.length;
-    }
+async function effectiveTerminalLines(output, columns = 20) {
+  const screen = new xterm.Terminal({
+    cols: columns,
+    rows: 40,
+    convertEol: true,
+    allowProposedApi: true,
+  });
+  try {
+    await new Promise((resolve) => screen.write(output, resolve));
+    const buffer = screen.buffer.active;
+    const lines = Array.from(
+      { length: buffer.length },
+      (_, row) => buffer.getLine(row)?.translateToString(true) ?? "",
+    );
+    while (lines.length > 1 && lines.at(-1) === "") lines.pop();
+    return lines;
+  } finally {
+    screen.dispose();
   }
-  while (lines.length > 1 && lines.at(-1) === "") lines.pop();
-  return lines;
 }
 
 const flow = await runProbe("flow", 0);
@@ -88,7 +68,7 @@ if (
 ) {
   throw new Error(`PTY flow result was not restored or had wrong values\n${flow}`);
 }
-const rendered = effectiveTerminalLines(flow);
+const rendered = await effectiveTerminalLines(flow);
 for (const expected of ["✔  Environment", "Target: production", "✔  Continue?: Yes"]) {
   if (!rendered.includes(expected)) {
     throw new Error(`PTY prompt output omitted final result line: ${expected}\n${flow}`);
@@ -110,7 +90,7 @@ if (
 }
 
 const caught = await runProbe("caught-cancel", 0);
-const caughtRendered = effectiveTerminalLines(caught);
+const caughtRendered = await effectiveTerminalLines(caught);
 if (!caught.includes('CAUGHT_RESULT {"restored":true}')) {
   throw new Error(`PTY caught cancellation did not restore the terminal\n${caught}`);
 }
@@ -130,7 +110,7 @@ const cancellation = await runProbe("cancel", 130);
 if (!cancellation.includes("Prompt cancelled") || !cancellation.includes("cancelled")) {
   throw new Error(`PTY cancellation was not identified\n${cancellation}`);
 }
-if (effectiveTerminalLines(cancellation).some((line) => line === "?  Cancel me")) {
+if ((await effectiveTerminalLines(cancellation)).some((line) => line === "?  Cancel me")) {
   throw new Error(`PTY cancellation left the active prompt on screen\n${cancellation}`);
 }
 

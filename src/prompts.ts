@@ -634,7 +634,7 @@ export class PromptController implements Prompter {
     if (options.initialValue !== undefined && typeof options.initialValue !== "boolean") {
       throw promptError("invalid-options", prompt, "Confirm initialValue must be a boolean");
     }
-    const value = options.initialValue ?? false;
+    let value = options.initialValue ?? false;
     const state = (result: boolean, status: PromptStatus = "active"): ConfirmPromptState => ({
       kind: "confirm",
       message: options.message,
@@ -647,11 +647,15 @@ export class PromptController implements Prompter {
       state(value),
       (character, key) => {
         if (key.name === "return" || key.name === "enter") return value;
-        if (character.toLowerCase() === "y") return true;
-        if (character.toLowerCase() === "n") return false;
+        if (!key.ctrl && !key.meta && character.toLowerCase() === "y") return true;
+        if (!key.ctrl && !key.meta && character.toLowerCase() === "n") return false;
         return undefined;
       },
-      () => undefined,
+      (_character, key) => {
+        if (key.name !== "left" && key.name !== "right" && key.name !== "tab") return undefined;
+        value = !value;
+        return state(value);
+      },
       (submitted) => state(submitted, "submitted"),
       () => state(value, "closed"),
     );
@@ -703,9 +707,12 @@ export class PromptController implements Prompter {
       (character, key) => {
         if (key.name === "return" || key.name === "enter") return state();
         validationError = undefined;
-        if (key.name === "backspace") value = Array.from(value).slice(0, -1).join("");
-        else if (!key.ctrl && !key.meta && character.length > 0) value += character;
-        else return undefined;
+        if (key.name === "backspace") {
+          const last = graphemeSegmenter.segment(value).containing(value.length - 1);
+          value = last === undefined ? "" : value.slice(0, last.index);
+        } else if (!key.ctrl && !key.meta && character.length > 0 && !/\p{Cc}/u.test(character)) {
+          value += character;
+        } else return undefined;
         return state();
       },
       () => state("submitted"),
