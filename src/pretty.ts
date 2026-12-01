@@ -5,13 +5,16 @@ import type { LogLevel, LogRecord } from "./logger.ts";
 import {
   eventStream,
   type AutocompletePromptState,
+  type ConfirmPromptState,
   type OutputPrintEvent,
   type OutputWriter,
   type Printer,
   type PrintEvent,
   type PromptState,
+  type SelectPromptState,
   type StreamColors,
   type TerminalOutput,
+  type TextPromptState,
 } from "./printer.ts";
 import { normalizeJson } from "./serialization.ts";
 
@@ -32,12 +35,16 @@ type TextStyle = Parameters<typeof styleText>[0];
 
 interface PrettySymbols {
   bar: string;
+  selected: string;
+  unselected: string;
   spinner: readonly string[];
   marks: Record<PrettyMark, string>;
 }
 
 const unicodeSymbols: PrettySymbols = {
   bar: "│",
+  selected: "●",
+  unselected: "○",
   spinner: ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"],
   marks: {
     trace: "·",
@@ -60,6 +67,8 @@ const unicodeSymbols: PrettySymbols = {
 
 const asciiSymbols: PrettySymbols = {
   bar: "|",
+  selected: "*",
+  unselected: "o",
   spinner: ["|", "/", "-", "\\"],
   marks: {
     trace: ".",
@@ -307,6 +316,82 @@ export function createPrettyPrinter(options: PrettyPrinterOptions): Printer {
       : options.color;
   let activePrompt: ActivePrompt | undefined;
 
+  function promptHeaderLines(
+    message: string,
+    bar: string,
+    accent: (text: string) => string,
+  ): string[] {
+    const messageLines = message.split("\n");
+    return [
+      `${accent(symbols.marks.prompt)}  ${messageLines[0] ?? ""}`,
+      ...messageLines.slice(1).map((line) => `${bar}${line ? `  ${line}` : ""}`),
+    ];
+  }
+
+  function renderConfirm(prompt: ConfirmPromptState, color: boolean): string {
+    const bar = colorize(color, "gray", symbols.bar);
+    const accent = (text: string): string => colorize(color, "cyan", text);
+    const muted = (text: string): string => colorize(color, "gray", text);
+    const option = (word: string, selected: boolean): string => {
+      const head = word[0]!;
+      const rest = word.slice(1);
+      if (selected) {
+        return `${accent(symbols.selected)} ${colorize(color, ["cyan", "underline"], head)}${accent(rest)}`;
+      }
+      return `${muted(symbols.unselected)} ${colorize(color, ["gray", "underline"], head)}${muted(rest)}`;
+    };
+    const lines = [
+      ...promptHeaderLines(prompt.message, bar, accent),
+      `${bar}  ${option("Yes", prompt.value)}   ${option("No", !prompt.value)}`,
+      bar,
+      `${bar}  ${muted("←/→ switch · y/n choose · Enter confirm · Esc cancel")}`,
+    ];
+    if (prompt.error) {
+      lines.push(
+        `${bar}  ${colorize(color, "yellow", `${symbols.marks.warning} ${prompt.error}`)}`,
+      );
+    }
+    return lines.join("\n");
+  }
+
+  function renderSelect(prompt: SelectPromptState, color: boolean): string {
+    const bar = colorize(color, "gray", symbols.bar);
+    const accent = (text: string): string => colorize(color, "cyan", text);
+    const muted = (text: string): string => colorize(color, "gray", text);
+    const lines = promptHeaderLines(prompt.message, bar, accent);
+    for (const choice of prompt.choices) {
+      lines.push(
+        `${bar}  ${choice.selected ? accent(">") : " "} ${choice.selected ? accent(choice.label) : choice.label}${choice.hint ? ` ${muted(`— ${choice.hint}`)}` : ""}`,
+      );
+    }
+    lines.push(bar);
+    lines.push(`${bar}  ${muted("↑/↓ move · Enter select · Esc cancel")}`);
+    if (prompt.error) {
+      lines.push(
+        `${bar}  ${colorize(color, "yellow", `${symbols.marks.warning} ${prompt.error}`)}`,
+      );
+    }
+    return lines.join("\n");
+  }
+
+  function renderText(prompt: TextPromptState, color: boolean): string {
+    const bar = colorize(color, "gray", symbols.bar);
+    const accent = (text: string): string => colorize(color, "cyan", text);
+    const muted = (text: string): string => colorize(color, "gray", text);
+    const lines = [
+      ...promptHeaderLines(prompt.message, bar, accent),
+      `${bar}  ${accent(">")} ${prompt.value || muted(prompt.placeholder ?? "")} `,
+    ];
+    if (prompt.error) {
+      lines.push(
+        `${bar}  ${colorize(color, "yellow", `${symbols.marks.warning} ${prompt.error}`)}`,
+      );
+    }
+    lines.push(bar);
+    lines.push(`${bar}  ${muted("type to edit · Enter submit · Esc cancel")}`);
+    return lines.join("\n");
+  }
+
   function renderAutocomplete(prompt: AutocompletePromptState, color: boolean): string {
     const bar = colorize(color, "gray", symbols.bar);
     const accent = (text: string): string => colorize(color, "cyan", text);
@@ -335,12 +420,11 @@ export function createPrettyPrinter(options: PrettyPrinterOptions): Printer {
 
   function render(event: DecoratedEvent): string {
     const color = colors[eventStream(event)];
-    if (
-      event.type === "prompt" &&
-      event.prompt.kind === "autocomplete" &&
-      event.prompt.status !== "submitted"
-    ) {
-      return renderAutocomplete(event.prompt, color);
+    if (event.type === "prompt" && event.prompt.status !== "submitted") {
+      if (event.prompt.kind === "autocomplete") return renderAutocomplete(event.prompt, color);
+      if (event.prompt.kind === "confirm") return renderConfirm(event.prompt, color);
+      if (event.prompt.kind === "select") return renderSelect(event.prompt, color);
+      if (event.prompt.kind === "text") return renderText(event.prompt, color);
     }
     const mark = eventMark(event);
     const lines = eventLines(event);
@@ -417,17 +501,22 @@ export function createPrettyPrinter(options: PrettyPrinterOptions): Printer {
           stdout.write(`${erase}${restore}${rendered}\n`);
           return;
         }
-        const restore =
-          activePrompt?.cursor && event.prompt.kind !== "autocomplete" ? "\u001b[?25h" : "";
+        const hasCursor = event.prompt.kind === "autocomplete" || event.prompt.kind === "text";
+        const restore = activePrompt?.cursor && !hasCursor ? "\u001b[?25h" : "";
         activePrompt = {
           kind: event.prompt.kind,
           rendered,
           lines: renderedRows(rendered, stdout.columns),
         };
-        if (event.prompt.kind === "autocomplete") {
+        if (event.prompt.kind === "autocomplete" || event.prompt.kind === "text") {
           const { prompt } = event;
+          const inputText = prompt.kind === "autocomplete" ? prompt.query : prompt.value;
+          const header =
+            prompt.kind === "autocomplete"
+              ? `${symbols.marks.prompt}  ${prompt.message}`
+              : promptHeaderLines(prompt.message, symbols.bar, (text) => text).join("\n");
           const cursor = terminalPosition(
-            `${symbols.marks.prompt}  ${prompt.message}\n${symbols.bar}  > ${prompt.query}`,
+            `${header}\n${symbols.bar}  > ${inputText}`,
             stdout.columns,
           );
           // The input's trailing space resolves pending wrap at an exact right edge.
@@ -435,7 +524,10 @@ export function createPrettyPrinter(options: PrettyPrinterOptions): Printer {
             cursor.row += 1;
             cursor.column = 0;
           }
-          activePrompt.cursor = { ...cursor, visible: prompt.phase === "input" };
+          activePrompt.cursor = {
+            ...cursor,
+            visible: prompt.kind === "text" || prompt.phase === "input",
+          };
         }
         stdout.write(`${erase}${restore}${drawActivePrompt()}`);
         return;

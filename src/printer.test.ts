@@ -435,7 +435,7 @@ describe("pretty printer", () => {
     expect(output.chunks.at(-1)).toBe("after\n");
   });
 
-  it("redraws select, confirm, and text states in place and collapses submitted results", () => {
+  it("redraws select, confirm, and text states in place and collapses submitted results", async () => {
     const output = memoryWriters();
     const printer = createPrettyPrinter({ color: false, unicode: true, ...output.writers });
     const events: PrintEvent[] = [
@@ -508,11 +508,51 @@ describe("pretty printer", () => {
     for (const event of events) void printer.print(event);
 
     expect(output.stdout.join("")).toContain("\u001b[1A\u001b[2K");
-    expect(effectiveTerminalLines(output.stdout)).toEqual([
+    expect(await terminalLines(output.stdout)).toEqual([
       "✔  Environment: Production",
       "✔  Continue?: Yes",
       "✔  Name: fox",
     ]);
+  });
+
+  it("renders confirm with underlined mnemonics, select with hints, and text with cursor and validation error", () => {
+    const colorOut = memoryWriters();
+    const colorPrinter = createPrettyPrinter({ color: true, unicode: true, ...colorOut.writers });
+    void colorPrinter.print({
+      type: "prompt",
+      prompt: { kind: "confirm", message: "Deploy?", status: "active", value: false },
+    });
+    expect(colorOut.stdout[0]).toContain("\u001b[4mY\u001b[24m");
+    expect(colorOut.stdout[0]).toContain("\u001b[4mN\u001b[24m");
+    expect(colorOut.stdout[0]).toContain("←/→ switch · y/n choose · Enter confirm · Esc cancel");
+
+    const asciiOut = memoryWriters();
+    const asciiPrinter = createPrettyPrinter({ color: false, unicode: false, ...asciiOut.writers });
+    void asciiPrinter.print({
+      type: "prompt",
+      prompt: { kind: "confirm", message: "Deploy?", status: "active", value: true },
+    });
+    expect(asciiOut.stdout[0]).toBe(
+      "?  Deploy?\n|  * Yes   o No\n|\n|  ←/→ switch · y/n choose · Enter confirm · Esc cancel\n",
+    );
+
+    const textOut = memoryWriters();
+    const textPrinter = createPrettyPrinter({ color: false, unicode: true, ...textOut.writers });
+    void textPrinter.print({
+      type: "prompt",
+      prompt: {
+        kind: "text",
+        message: "Release note",
+        status: "error",
+        value: "ab",
+        placeholder: "at least 3 chars",
+        error: "Too short",
+      },
+    });
+    expect(textOut.stdout[0]).toBe(
+      "?  Release note\n│  > ab \n│  ▲ Too short\n│\n│  type to edit · Enter submit · Esc cancel\n" +
+        "\u001b[4A\u001b[8G\u001b[?25h",
+    );
   });
 
   it("removes and redraws an active prompt around interleaved logs", () => {
@@ -597,7 +637,7 @@ describe("pretty printer", () => {
     expect(output.stderr[0]).toContain("\u001b[");
   });
 
-  it("closes an unsuccessful prompt before later logs", () => {
+  it("closes an unsuccessful prompt before later logs", async () => {
     const output = sharedTerminal();
     const printer = createPrettyPrinter({ color: false, unicode: true, ...output.writers });
     void printer.print({
@@ -623,7 +663,7 @@ describe("pretty printer", () => {
       });
     }
 
-    expect(effectiveTerminalLines(output.chunks)).toEqual(["●  first log", "●  second log"]);
+    expect(await terminalLines(output.chunks)).toEqual(["●  first log", "●  second log"]);
   });
 
   it("counts wrapped, multiline, ANSI, and wide-character terminal rows", () => {
@@ -670,7 +710,8 @@ describe("pretty printer", () => {
       prompt: { kind: "text", message: "Long", status: "submitted", value: "x".repeat(36) },
     });
 
-    expect(output.stdout[1]!.startsWith("\u001b[1A\u001b[2K".repeat(2))).toBe(true);
+    expect(output.stdout[0]!.endsWith("\u001b[3A\u001b[42G\u001b[?25h")).toBe(true);
+    expect(output.stdout[1]!.startsWith("\u001b[?25l\u001b[1A\r\u001b[0J\u001b[?25h")).toBe(true);
   });
   it("distinguishes every level, step, and success without color", () => {
     const output = memoryWriters();

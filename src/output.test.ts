@@ -332,7 +332,10 @@ describe("invocation output selection", () => {
       prompt: { kind: "text", message: "Cancelled", status: "closed", value: "partial" },
     });
 
-    expect(bytes.join("")).toBe(`?  Cancelled\n│  partial\n${"\u001b[1A\u001b[2K".repeat(2)}`);
+    const renderedPrompt =
+      "?  Cancelled\n│  > partial \n│\n│  type to edit · Enter submit · Esc cancel\n" +
+      "\u001b[3A\u001b[13G\u001b[?25h";
+    expect(bytes.join("")).toBe(`${renderedPrompt}\u001b[?25l\u001b[1A\r\u001b[0J\u001b[?25h`);
   });
 
   it("does not insert blank rows while interleaving default-writer logs", () => {
@@ -371,8 +374,9 @@ describe("invocation output selection", () => {
       prompt: { kind: "confirm", message: "Continue?", status: "closed", value: false },
     });
 
-    const erase = "\u001b[1A\u001b[2K".repeat(2);
-    const renderedPrompt = "?  Continue?\n│  No\n";
+    const erase = "\u001b[1A\u001b[2K".repeat(4);
+    const renderedPrompt =
+      "?  Continue?\n│  ○ Yes   ● No\n│\n│  ←/→ switch · y/n choose · Enter confirm · Esc cancel\n";
     expect(bytes.join("")).toBe(
       `${renderedPrompt}${erase}●  background update\n${renderedPrompt}${erase}`,
     );
