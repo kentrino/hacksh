@@ -365,10 +365,11 @@ describe("help and version", () => {
     ).rejects.toMatchObject({
       issues: [{ arg: "--child-flag", message: "expects true or false" }],
     });
-    await expect(runCommand(root, ["child", "--enabled=no"])).resolves.toBe(0);
-    expect(childRun).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ input: expect.objectContaining({ unknown: ["--enabled=no"] }) }),
-    );
+    await expect(runCommand(root, ["child", "--enabled=no"])).rejects.toMatchObject({
+      usage: { commandPath: [] },
+      issues: [{ arg: "--enabled", message: "expects true or false" }],
+    });
+    expect(childRun).not.toHaveBeenCalled();
     await expect(
       runCommand(root, ["--enabled=no", "child", "--help"], { output: "pretty" }),
     ).resolves.toBe(0);

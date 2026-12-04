@@ -3,7 +3,7 @@ import type { Output } from "./command-output.ts";
 import type { Exec } from "./exec.ts";
 import type { Logger } from "./logger.ts";
 import type { Prompter } from "./prompts.ts";
-import { aliasList } from "./options.ts";
+import { aliasList, kebabCase } from "./options.ts";
 import {
   isArrayInput,
   namedOptionForm,
@@ -16,9 +16,11 @@ import {
   type EmptyArgs,
 } from "./schema.ts";
 
-export interface CommandContext<S extends ArgsSchema, Data = unknown> {
+export interface CommandContext<S extends ArgsSchema, Data = unknown, Parent = unknown> {
   command: CommandDef<S>;
   args: output<S>;
+  /** Named options parsed for every ancestor, outermost first. `{}` at the root. */
+  parentArgs: Parent;
   input: {
     argv: string[];
     unknown: string[];
@@ -32,10 +34,14 @@ export interface CommandContext<S extends ArgsSchema, Data = unknown> {
   data: Data;
 }
 
+/** Named options of a command schema. Positional arguments stay on `args`. */
+type ResolvedParentNamedArgs<S extends ArgsSchema> = Omit<output<S>, typeof POSITIONALS_KEY>;
+
 export interface CommandDef<
   S extends ArgsSchema = EmptyArgs,
   Children extends Record<string, AnyCommandDef> = Record<string, AnyCommandDef>,
   in Data = unknown,
+  in Parent = unknown,
 > {
   name?: string;
   version?: string;
@@ -45,17 +51,26 @@ export interface CommandDef<
   allowUnknownArgs?: boolean;
   args?: S;
   subCommands?: Children;
-  run?(context: CommandContext<S, Data>): number | void | Promise<number | void>;
+  run?(context: CommandContext<S, Data, Parent>): number | void | Promise<number | void>;
 }
 
-export type AnyCommandDef = CommandDef<ArgsSchema, Record<string, any>, any>;
+export type AnyCommandDef = CommandDef<ArgsSchema, Record<string, any>, any, any>;
 
-type ChildCommand<Data> = CommandDef<ArgsSchema, Record<string, AnyCommandDef>, Data>;
+type ChildCommand<Data, Parent> = CommandDef<
+  ArgsSchema,
+  Record<string, AnyCommandDef>,
+  Data,
+  Parent
+>;
 
-export interface DefineCommand<Data> {
-  <S extends ArgsSchema = EmptyArgs, Children extends Record<string, ChildCommand<Data>> = {}>(
-    def: CommandDef<S, Children, Data>,
-  ): NoInfer<CommandDef<S, Children, Data>>;
+export interface DefineCommand<Data, ParentArgs = unknown> {
+  <
+    S extends ArgsSchema = EmptyArgs,
+    Children extends Record<string, ChildCommand<Data, ParentArgs & ResolvedParentNamedArgs<S>>> =
+      {},
+  >(
+    def: CommandDef<S, Children, Data, ParentArgs>,
+  ): NoInfer<CommandDef<S, Children, Data, ParentArgs>>;
 }
 
 const COMMAND_NAME_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
@@ -74,7 +89,8 @@ function validateCommand<
   S extends ArgsSchema,
   Children extends Record<string, AnyCommandDef>,
   Data,
->(def: CommandDef<S, Children, Data>): NoInfer<CommandDef<S, Children, Data>> {
+  Parent,
+>(def: CommandDef<S, Children, Data, Parent>): NoInfer<CommandDef<S, Children, Data, Parent>> {
   if (def.name !== undefined) {
     assertValidCommandName(def.name, "Command name");
   }
@@ -176,12 +192,77 @@ function validateCommand<
     }
   }
 
+  assertAncestorOptionCollisions(def, new Map(), []);
   return def;
+}
+
+function commandLabel(path: readonly string[], command: AnyCommandDef): string {
+  if (path.length > 0) return path.join(" ");
+  return command.name ?? "command";
+}
+
+function optionFlags(command: AnyCommandDef): readonly string[] {
+  if (!command.args) return [];
+  const flags: string[] = [];
+  for (const [key, schema] of Object.entries(schemaShape(command.args))) {
+    if (key === POSITIONALS_KEY) continue;
+    const name = kebabCase(key);
+    const info = readArgInfo(schema);
+    flags.push(`--${name}`);
+    if (!info.takesValue) flags.push(`--no-${name}`);
+    if (info.alias !== undefined) {
+      for (const short of aliasList(info.alias)) flags.push(`-${short}`);
+    }
+  }
+  return flags;
+}
+
+function claimOptionFlags(
+  command: AnyCommandDef,
+  label: string,
+  inherited: ReadonlyMap<string, string>,
+): Map<string, string> {
+  const claimed = new Map(inherited);
+  for (const flag of optionFlags(command)) {
+    const previous = inherited.get(flag);
+    if (previous !== undefined) {
+      throw new TypeError(
+        `Option \`${flag}\` on \`${label}\` collides with \`${flag}\` on \`${previous}\``,
+      );
+    }
+    claimed.set(flag, label);
+  }
+  return claimed;
+}
+
+function assertAncestorOptionCollisions(
+  command: AnyCommandDef,
+  inherited: ReadonlyMap<string, string>,
+  path: readonly string[],
+): void {
+  const claimed = claimOptionFlags(command, commandLabel(path, command), inherited);
+  for (const [key, child] of Object.entries(command.subCommands ?? {})) {
+    assertAncestorOptionCollisions(child, claimed, [...path, key]);
+  }
+}
+
+/** Reject ancestor and descendant option collisions along one resolved route. */
+export function assertRouteOptionCollisions(
+  segments: readonly { command: AnyCommandDef; path: readonly string[] }[],
+): void {
+  let inherited = new Map<string, string>();
+  for (const segment of segments) {
+    inherited = claimOptionFlags(
+      segment.command,
+      commandLabel(segment.path, segment.command),
+      inherited,
+    );
+  }
 }
 
 export function defineCommand<
   S extends ArgsSchema = EmptyArgs,
-  Children extends Record<string, ChildCommand<unknown>> = {},
+  Children extends Record<string, ChildCommand<unknown, ResolvedParentNamedArgs<S>>> = {},
 >(def: CommandDef<S, Children, unknown>): NoInfer<CommandDef<S, Children, unknown>> {
   return validateCommand(def);
 }
@@ -191,7 +272,12 @@ export function defineCommand<
  * Each `runCommand` or `runMain` call passes that value as `options.data`.
  * The command definition does not store it.
  * A parent accepts a child that expects `Data`, a supertype of `Data`, or `unknown`.
+ * `ParentArgs` is the named options this command reads from its ancestors.
+ * Each child must accept `ParentArgs` plus this command's own named options.
  */
-export function defineCommandWith<Data>(): DefineCommand<Data> {
+export function defineCommandWith<Data = unknown, ParentArgs = unknown>(): DefineCommand<
+  Data,
+  ParentArgs
+> {
   return (def) => validateCommand(def);
 }

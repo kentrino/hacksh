@@ -1,5 +1,10 @@
 import type { AnyCommandDef } from "./command.ts";
-import { commandEnvPath, descendCommand, optionEnvNames } from "./environment.ts";
+import {
+  commandAncestorsOf,
+  commandEnvPath,
+  descendCommand,
+  optionEnvNames,
+} from "./environment.ts";
 import { summarizeErrors } from "./errors.ts";
 import { aliasList, kebabCase } from "./options.ts";
 import type { Printer, PrintStream } from "./printer.ts";
@@ -102,6 +107,12 @@ export interface UsageSummary {
   synopsis: string;
   arguments: readonly UsageArgumentSummary[];
   options: readonly UsageOptionSummary[];
+  /**
+   * Named options inherited from ancestor commands.
+   * Empty for a command that was not reached by subcommand routing.
+   * `describeCommandTree` does not copy this field. Ancestor nodes already list those options.
+   */
+  globalOptions: readonly UsageOptionSummary[];
   commands: readonly UsageCommandSummary[];
 }
 
@@ -114,6 +125,7 @@ export interface UsageSummary {
  * Arguments after `--` are passthrough for every command and are not a field here.
  * `opaque` is true when the args object itself has a check, refinement, or transform.
  * Field-level checks are `opaque` on `arguments` and `options` instead.
+ * `options` are this command's own options. Walk ancestor nodes for options they define.
  * `describeCommandTree` does not reject duplicate environment names. `runCommand` checks the path it actually routes.
  */
 export interface CommandTreeNode {
@@ -288,8 +300,34 @@ export function summarizeUsage(command: AnyCommandDef): UsageSummary {
     synopsis: `${described.name} [OPTIONS]${syntax.length ? ` ${syntax.join(" ")}` : ""}`,
     arguments: described.arguments,
     options: described.options,
+    globalOptions: commandAncestorsOf(command).flatMap(
+      (ancestor) => describeCommand(ancestor).options,
+    ),
     commands,
   };
+}
+
+function appendOptions(
+  lines: string[],
+  title: string,
+  options: readonly UsageOptionSummary[],
+): void {
+  if (options.length === 0) return;
+  lines.push("", title, "");
+  for (const option of options) {
+    const flags = option.flags.map((flag) => {
+      if (!flag.startsWith("--")) return flag;
+      if (option.takesValue) {
+        return `${flag}=<${option.valueName}>${option.repeatable ? "..." : ""}`;
+      }
+      if (option.negatable) return `--[no-]${flag.slice(2)}`;
+      return flag;
+    });
+    const note = optionNote(option.repeatable, option.valueType);
+    lines.push(
+      `  ${flags.join(", ")}  ${details(option.description, option.required, option.defaultValue, option.choices, option.env, note)}`.trimEnd(),
+    );
+  }
 }
 
 function formatUsage(summary: UsageSummary): string {
@@ -306,23 +344,8 @@ function formatUsage(summary: UsageSummary): string {
     }
   }
 
-  if (summary.options.length > 0) {
-    lines.push("", "OPTIONS", "");
-    for (const option of summary.options) {
-      const flags = option.flags.map((flag) => {
-        if (!flag.startsWith("--")) return flag;
-        if (option.takesValue) {
-          return `${flag}=<${option.valueName}>${option.repeatable ? "..." : ""}`;
-        }
-        if (option.negatable) return `--[no-]${flag.slice(2)}`;
-        return flag;
-      });
-      const note = optionNote(option.repeatable, option.valueType);
-      lines.push(
-        `  ${flags.join(", ")}  ${details(option.description, option.required, option.defaultValue, option.choices, option.env, note)}`.trimEnd(),
-      );
-    }
-  }
+  appendOptions(lines, "OPTIONS", summary.options);
+  appendOptions(lines, "GLOBAL OPTIONS", summary.globalOptions);
 
   if (summary.commands.length > 0) {
     lines.push("", "COMMANDS", "");

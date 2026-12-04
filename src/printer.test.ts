@@ -820,7 +820,14 @@ describe("pretty printer", () => {
 
     void printer.print({
       type: "usage",
-      usage: { name: "tool", synopsis: "tool", arguments: [], options: [], commands: [] },
+      usage: {
+        name: "tool",
+        synopsis: "tool",
+        arguments: [],
+        options: [],
+        globalOptions: [],
+        commands: [],
+      },
       text: "USAGE tool\n\nOPTIONS\n  --help",
       stream: "stdout",
     });
@@ -875,6 +882,7 @@ describe("JSON printer", () => {
           synopsis: "tool [OPTIONS]",
           arguments: [],
           options: [],
+          globalOptions: [],
           commands: [],
         },
         text: "\u001b[31mUSAGE\u001b[0m tool",
@@ -913,6 +921,7 @@ describe("JSON printer", () => {
           synopsis: "tool [OPTIONS]",
           arguments: [],
           options: [],
+          globalOptions: [],
           commands: [],
         },
         text: "USAGE tool",

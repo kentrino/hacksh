@@ -37,6 +37,9 @@ interface OptionModel {
 interface KnownOptionToken {
   readonly kind: "known-option";
   readonly index: number;
+  readonly span: number;
+  /** Ancestor index passed to `tokenizeCommandArgs`. Absent when the current command owns the option. */
+  readonly owner: number | undefined;
   readonly definition: OptionDefinition;
   readonly value: string | boolean;
 }
@@ -44,12 +47,14 @@ interface KnownOptionToken {
 interface UnknownOptionToken {
   readonly kind: "unknown-option";
   readonly index: number;
+  readonly span: number;
   readonly value: string;
 }
 
 interface PositionalToken {
   readonly kind: "positional";
   readonly index: number;
+  readonly span: number;
   readonly value: string;
 }
 
@@ -99,6 +104,44 @@ function optionModel(command: AnyCommandDef): OptionModel {
     }
   }
   return { definitions, parserOptions, aliases: allAliases };
+}
+
+function modelWithAncestors(
+  command: AnyCommandDef,
+  ancestors: readonly AnyCommandDef[],
+): OptionModel & { readonly owners: ReadonlyMap<string, number> } {
+  const self = optionModel(command);
+  const definitions = new Map(self.definitions);
+  const parserOptions = { ...self.parserOptions };
+  const aliases = new Set(self.aliases);
+  const owners = new Map<string, number>();
+  ancestors.forEach((ancestor, owner) => {
+    const model = optionModel(ancestor);
+    for (const [key, definition] of model.definitions) {
+      if (definitions.has(key)) continue;
+      definitions.set(key, definition);
+      owners.set(key, owner);
+    }
+    for (const [name, option] of Object.entries(model.parserOptions)) {
+      if (parserOptions[name] === undefined) parserOptions[name] = option;
+    }
+    for (const alias of model.aliases) aliases.add(alias);
+  });
+  return { definitions, parserOptions, aliases, owners };
+}
+
+function optionSpan(
+  args: readonly string[],
+  index: number,
+  takesValue: boolean,
+  inlineValue: boolean | undefined,
+  value: string | undefined,
+): number {
+  if (!takesValue || inlineValue) return 1;
+  const next = args[index + 1];
+  if (next === undefined || value === undefined || value === "") return 1;
+  if (value.startsWith("-") && value !== "-") return 1;
+  return 2;
 }
 
 function commandPositionals(command: AnyCommandDef): Positionals | undefined {
@@ -162,8 +205,9 @@ function displayName(command: AnyCommandDef, path: readonly PropertyKey[]): stri
 export function tokenizeCommandArgs(
   command: AnyCommandDef,
   rawArgs: readonly string[],
+  ancestors: readonly AnyCommandDef[] = [],
 ): TokenizedCommandArgs {
-  const model = optionModel(command);
+  const model = modelWithAncestors(command, ancestors);
   const separator = rawArgs.indexOf("--");
   const beforeSeparator = separator === -1 ? [...rawArgs] : rawArgs.slice(0, separator);
   const passthrough = separator === -1 ? [] : rawArgs.slice(separator + 1);
@@ -200,7 +244,7 @@ export function tokenizeCommandArgs(
   let versionIndex: number | undefined;
   for (const token of parsed.tokens) {
     if (token.kind === "positional") {
-      tokens.push({ kind: "positional", index: token.index, value: token.value });
+      tokens.push({ kind: "positional", index: token.index, span: 1, value: token.value });
       continue;
     }
     if (token.kind !== "option") continue;
@@ -268,17 +312,27 @@ export function tokenizeCommandArgs(
           }
         }
       }
+      const parsedValue = definition.takesValue ? (token.value ?? "") : value;
       tokens.push({
         kind: "known-option",
         index: token.index,
+        span: optionSpan(
+          beforeSeparator,
+          token.index,
+          definition.takesValue,
+          token.inlineValue,
+          typeof parsedValue === "string" ? parsedValue : undefined,
+        ),
+        owner: model.owners.get(token.name),
         definition,
-        value: definition.takesValue ? (token.value ?? "") : value,
+        value: parsedValue,
       });
     } else if (!unknownIndexes.has(token.index)) {
       unknownIndexes.add(token.index);
       tokens.push({
         kind: "unknown-option",
         index: token.index,
+        span: 1,
         value: beforeSeparator[token.index]!,
       });
     }
@@ -295,21 +349,29 @@ export function tokenizeCommandArgs(
   };
 }
 
-export function tokenizedBefore(
+/** Argv elements owned by `owner`. `undefined` keeps the command currently being tokenized. */
+export function ownedArgv(
+  rawArgs: readonly string[],
   tokenized: TokenizedCommandArgs,
-  endIndex: number,
-): TokenizedCommandArgs {
-  const help = tokenized.helpIndex !== undefined && tokenized.helpIndex < endIndex;
-  const version = tokenized.versionIndex !== undefined && tokenized.versionIndex < endIndex;
-  return {
-    tokens: tokenized.tokens.filter((token) => token.index < endIndex),
-    passthrough: [],
-    issues: tokenized.issues.filter(({ index }) => index < endIndex),
-    help,
-    helpIndex: help ? tokenized.helpIndex : undefined,
-    version,
-    versionIndex: version ? tokenized.versionIndex : undefined,
-  };
+  owner: number | undefined,
+): string[] {
+  const covered = new Set<number>();
+  for (const token of tokenized.tokens) {
+    if (token.kind !== "known-option") continue;
+    for (let index = token.index; index < token.index + token.span; index++) covered.add(index);
+  }
+  const pieces: string[] = [];
+  const emitted = new Set<number>();
+  for (const token of tokenized.tokens) {
+    if (emitted.has(token.index)) continue;
+    const tokenOwner = token.kind === "known-option" ? token.owner : undefined;
+    if (tokenOwner !== owner) continue;
+    if (token.kind !== "known-option" && covered.has(token.index)) continue;
+    const end = token.index + token.span;
+    for (let index = token.index; index < end; index++) emitted.add(index);
+    pieces.push(...rawArgs.slice(token.index, end));
+  }
+  return pieces;
 }
 
 function positionalIndex(command: AnyCommandDef, path: readonly PropertyKey[]): number | undefined {
