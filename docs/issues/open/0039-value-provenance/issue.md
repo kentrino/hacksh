@@ -29,5 +29,5 @@ hacksh は各レイヤーの優先順位とスキーマメタデータを把握�
 - `src/environment.ts` — 環境変数マッピング
 - `src/schema.ts` — スキーマメタデータ
 - `docs/issues/closed/0030-argument-environment/issue.md`
-- `docs/issues/open/0038-config-layer/issue.md`
+- `docs/issues/closed/0038-config-layer/issue.md`
 - `docs/issues/parked/0044-standard-flag-presets/issue.md`

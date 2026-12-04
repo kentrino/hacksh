@@ -26,6 +26,7 @@ import type {
   TextOptions,
   WaitOptions,
 } from "./prompts.ts";
+import { isLoadedConfig } from "./config.ts";
 import { runCommand, type RunCommandOptions } from "./run.ts";
 import type { ArgsSchema, EmptyArgs } from "./schema.ts";
 
@@ -354,9 +355,16 @@ export async function runTestCommand<
   const queue = createPrintQueue(printer);
   // The public signature already requires `data` when Data requires it. Spreading that
   // generic parameter makes `data` look optional to the checker.
+  const platform = options?.platform ?? process.platform;
+  const isolated =
+    platform === "win32" ? "C:\\hacksh-test-unavailable" : "/hacksh-test-unavailable";
+  const config = options?.config;
+  const loadsFiles = config === true || (config !== undefined && !isLoadedConfig(config));
   const invocation = {
     ...options,
     env: options?.env ?? {},
+    cwd: options?.cwd ?? (loadsFiles ? isolated : undefined),
+    homeDir: options?.homeDir ?? isolated,
     stdin: inputStream(options?.stdin),
     stdout: options?.stdout ?? outputStream(),
     stderr: options?.stderr ?? outputStream(),

@@ -6,6 +6,7 @@ export type {
   ResolvedRootNamedArgs,
 } from "./command.ts";
 export {
+  HackshConfigError,
   HackshError,
   HackshExecError,
   HackshExitError,
@@ -13,6 +14,8 @@ export {
   HackshStdinError,
   HackshUsageError,
   HackshValidationError,
+  type ConfigErrorReason,
+  type HackshConfigErrorOptions,
   type HackshPromptErrorReason,
   type HackshStdinErrorOptions,
   type StdinErrorReason,
@@ -37,6 +40,17 @@ export type {
   ExecSuccess,
 } from "./exec.ts";
 export type { Stdin, StdinReadOptions } from "./stdin.ts";
+export { loadConfig } from "./config.ts";
+export type {
+  ConfigLayer,
+  ConfigLoader,
+  ConfigLoaderContext,
+  ConfigScope,
+  LoadConfigOptions,
+  LoadedConfig,
+} from "./config.ts";
+export { resolveAppPaths } from "./paths.ts";
+export type { AppPaths, ResolveAppPathsOptions } from "./paths.ts";
 export type { Output } from "./command-output.ts";
 export type {
   LogDestination,

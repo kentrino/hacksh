@@ -12,6 +12,7 @@ interactive input with `prompt`.
   - [Positional arguments](#positional-arguments)
   - [Argument metadata](#argument-metadata)
   - [Environment variables](#environment-variables)
+  - [Config files](#config-files)
   - [Unknown arguments and forwarding](#unknown-arguments-and-forwarding)
 - [Subcommands](#subcommands)
 - [The run context](#the-run-context)
@@ -196,6 +197,7 @@ OPTIONS
   the default `-v` version shorthand, so `convert -v` sets `verbose`.
 - `valueName` sets the value label of a named option.
 - `env` overrides an option's automatic environment variable name, or disables it with `false`.
+- `config` maps a named option to a config key such as `auth.token`, or disables it with `false`.
 - `title` labels a positional argument; `description` supplies its help text.
 
 Place metadata on the outer schema to override metadata inherited through wrappers. Zod's native
@@ -203,7 +205,7 @@ Place metadata on the outer schema to override metadata inherited through wrappe
 With `zod/mini`, use `.check(mini.meta({ ... }))`.
 
 `defineCommand` validates metadata types and throws a `TypeError` for empty or multi-character
-aliases, duplicate aliases, and option-only metadata (`alias`, `env`, `valueName`) on positional
+aliases, duplicate aliases, and option-only metadata (`alias`, `env`, `config`, `valueName`) on positional
 schemas.
 
 For repeatable named options, use a scalar array. For example, `tag: z.array(z.string())` collects
@@ -234,8 +236,8 @@ MY_CLI_DEPLOY_TARGET=prod MY_CLI_DEPLOY_DRY_RUN=true GITHUB_TOKEN=t my-cli deplo
 # { target: "prod", dryRun: true, token: "t" }
 ```
 
-- A command-line argument wins over the environment, and the environment wins over the schema
-  default. `--no-dry-run` overrides `MY_CLI_DEPLOY_DRY_RUN=true`.
+- A command-line argument wins over the environment, and the environment wins over a config file
+  and the schema default. `--no-dry-run` overrides `MY_CLI_DEPLOY_DRY_RUN=true`.
 - Values go through the same schema as command-line values. Boolean options accept only `true`
   and `false`. An empty value is a value, not an unset variable.
 - `env: "NAME"` replaces the derived name and `env: false` turns it off. Array and object options,
@@ -250,6 +252,43 @@ MY_CLI_DEPLOY_TARGET=prod MY_CLI_DEPLOY_DRY_RUN=true GITHUB_TOKEN=t my-cli deplo
   `<CLI_NAME>_LOG_FILE`, and `<CLI_NAME>_LOG_DIR` (for example `MY_CLI_OUTPUT`) are reserved; an
   option that resolves to one of them also throws a `TypeError` unless it sets `env: false` or an
   explicit non-conflicting `env` name.
+
+### Config files
+
+Config files are off until an invocation opts in. `runCommand` and `runMain` accept `config: true`,
+or a `LoadedConfig` when the caller already has the layers. `parseArgs` accepts only `LoadedConfig`
+and does not read files. Help and version return before any config file is read.
+
+```ts
+await runCommand(main, process.argv.slice(2), { config: true });
+```
+
+With `name: "my-cli"`, the nearest project file is `my-cli.config.json` or `.my-clirc.json`,
+walking from `cwd` toward the home directory. The walk stops at the home directory when `cwd` is
+inside it, and otherwise continues to the filesystem root. The first matching file wins. Ancestor
+files are not merged. The user file is `config.json` in the app config directory from
+`resolveAppPaths` (`~/.config/my-cli` on Linux and macOS, `%APPDATA%\my-cli` on Windows). Absolute
+`XDG_*_HOME` values win on every platform. Relative XDG values are ignored.
+
+Layers come back as `{ scope, file, data }` with the project layer before the user layer. hacksh
+does not merge those objects. Each named option takes the first layer that has its key. The default
+key is the subcommand path without the root name, then the option key: `--profile` is `profile`,
+and `my-cli deploy --dry-run` is `deploy.dryRun`. `.meta({ config: "auth.token" })` replaces that
+path. `.meta({ config: false })` skips the option. Arrays and objects are replaced as a whole.
+Unknown keys are ignored. Positional arguments are not filled from config.
+
+The same option key, or a key that occupies a subcommand name, throws `TypeError` when config is
+enabled. A broken file, a non-object document, or a file that cannot be read throws
+`HackshConfigError`. The error names the file and a `reason` of `parse`, `invalid-shape`, or `read`.
+It does not include the file contents or the parser's own message, and reporting it does not print
+usage.
+
+Pass `loaders: { ".toml": loader }` to read other extensions. A loader receives `{ path, read }` and
+returns the parsed value. `.json` stays first. `cwd`, `homeDir`, `platform`, and `env` on the
+invocation replace the process defaults, for tests as well as embedded runs.
+
+`ctx.paths` returns `{ config, cache, data, state }` for the root command name. It does not read
+those directories. Accessing it without a root `name` throws `TypeError`.
 
 ### Unknown arguments and forwarding
 
@@ -356,6 +395,7 @@ Every `run` handler receives a `CommandContext` with:
 - `logger` — emits structured log records to stderr through the invocation's printer.
 - `prompt` — requests interactive `select`, `confirm`, or `text` input.
 - `signal` — an `AbortSignal` for the invocation.
+- `paths` — config, cache, data, and state directories for the root command name.
 - `data` — the value for this call. `defineCommand` types it as `unknown`.
   `defineCommandWith<Data>()` types it as `Data`. Pass it to `runCommand` or `runMain`. The
   command definition does not store it, so repeated and overlapping calls can pass different values.
@@ -1097,6 +1137,9 @@ await showUsage(main, {
 - `HackshStdinError` — standard input failures (`tty`, `empty`, `invalid-json`, `invalid-value`,
   `consumed`, `overlapping`, `aborted`, `input-error`). Summaries place `reason` on the summary,
   plus `line` and `issues` when a JSON value names them. This error does not print usage.
+- `HackshConfigError` — config file failures (`read`, `parse`, `invalid-shape`). Summaries place
+  `reason`, `file`, and, when known, `line` and `column` on the summary. The message does not
+  include file contents. This error does not print usage.
 - `HackshExecError` — external command failures when `reject` is not `false`, with the full failure
   in `error.result`.
 - `HackshExitError` — thrown by a command handler to exit with a specific status code (`0`–`255`)

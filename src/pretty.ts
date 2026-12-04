@@ -155,9 +155,11 @@ function errorLines(error: HackshErrorSummary): string[] {
   const details: Record<string, unknown> = {};
   if (error.properties !== undefined) Object.assign(details, error.properties);
   if (error.reason !== undefined) details.reason = error.reason;
+  if (error.file !== undefined) details.file = error.file;
   if (error.usage !== undefined) details.usage = error.usage;
   if (error.prompt !== undefined) details.prompt = error.prompt;
   if (error.line !== undefined) details.line = error.line;
+  if (error.column !== undefined) details.column = error.column;
   if (error.kind === "stdin" && error.issues !== undefined) details.issues = error.issues;
   if (error.cause !== undefined) details.cause = error.cause;
   if (error.value !== undefined) details.value = error.value;

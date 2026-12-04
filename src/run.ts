@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import type { ArgsSchema, EmptyArgs } from "./schema.ts";
 import {
   assertRootCommandTree,
@@ -6,6 +7,14 @@ import {
   type CommandDef,
   type ResolvedRootNamedArgs,
 } from "./command.ts";
+import {
+  assertUniqueConfigKeys,
+  isLoadedConfig,
+  loadConfig,
+  type LoadedConfig,
+  type LoadConfigOptions,
+} from "./config.ts";
+import { resolveAppPaths, type AppPaths } from "./paths.ts";
 import {
   assertUniqueEnvNames,
   commandEnvPath,
@@ -239,6 +248,7 @@ async function executeCommand<Data>(
   signal: AbortSignal,
   data: Data,
   hooks?: { prompt?: Prompter; exec?: Exec },
+  location: ConfigRunOptions = {},
   fallbackVersion: () => Promise<string | undefined> = async () => undefined,
 ): Promise<number> {
   const { printer } = output;
@@ -254,6 +264,7 @@ async function executeCommand<Data>(
     return 0;
   }
 
+  const loadedConfig = await invocationConfig(root, argEnv, location);
   const parseSegment = (
     segment: CommandSegment,
     path: readonly string[],
@@ -265,6 +276,7 @@ async function executeCommand<Data>(
       argEnv,
       commandEnvPath(segment.command),
       path,
+      loadedConfig,
     );
   const rootSegment = resolved.parents[0];
   let rootArgs: Record<string, unknown>;
@@ -294,6 +306,7 @@ async function executeCommand<Data>(
   );
   output.setCategory(category);
   const stdin = createStdin(output.input, output.terminal, signal);
+  let resolvedPaths: AppPaths | undefined;
   const execContext: ExecContext = {
     env,
     mode: { format: output.format, interactive: output.interactive },
@@ -327,6 +340,20 @@ async function executeCommand<Data>(
       stdin,
       signal,
       data,
+      get paths() {
+        if (resolvedPaths) return resolvedPaths;
+        const name = root.name;
+        if (name === undefined) {
+          throw new TypeError("Cannot resolve app paths without a root command name");
+        }
+        resolvedPaths = resolveAppPaths({
+          name,
+          env: argEnv,
+          homeDir: location.homeDir ?? homedir(),
+          platform: location.platform ?? process.platform,
+        });
+        return resolvedPaths;
+      },
     }),
   );
   if (result === undefined) return 0;
@@ -351,7 +378,51 @@ type RunCommandFields = {
   exec?: Exec;
 };
 
-export type RunCommandOptions<Data = unknown> = OutputOptions & RunCommandFields & DataOption<Data>;
+export interface ConfigRunOptions {
+  /** Project config search starts here. Defaults to `process.cwd()` when config is loaded. */
+  cwd?: string;
+  /** Home directory used for config search and `ctx.paths`. Defaults to `os.homedir()`. */
+  homeDir?: string;
+  /** Path style for app directories and config search. Defaults to `process.platform`. */
+  platform?: NodeJS.Platform;
+  /**
+   * Opt in to config files.
+   * Omitted means no config file is read. `true` loads them.
+   * Pass `LoadedConfig` to supply layers without file I/O.
+   */
+  config?: true | Omit<LoadConfigOptions, "name"> | LoadedConfig;
+}
+
+export type RunCommandOptions<Data = unknown> = OutputOptions &
+  RunCommandFields &
+  ConfigRunOptions &
+  DataOption<Data>;
+
+async function invocationConfig(
+  root: AnyCommandDef,
+  env: Readonly<Record<string, string | undefined>>,
+  location: ConfigRunOptions,
+): Promise<LoadedConfig | undefined> {
+  const config = location.config;
+  if (config === undefined) return undefined;
+  if (config !== true && isLoadedConfig(config)) {
+    assertUniqueConfigKeys(root);
+    return config;
+  }
+  if (root.name === undefined) {
+    throw new TypeError("Cannot load config without a root command name");
+  }
+  assertUniqueConfigKeys(root);
+  const overrides = config === true ? {} : config;
+  return loadConfig({
+    name: root.name,
+    cwd: overrides.cwd ?? location.cwd ?? process.cwd(),
+    env: overrides.env ?? env,
+    homeDir: overrides.homeDir ?? location.homeDir ?? homedir(),
+    platform: overrides.platform ?? location.platform ?? process.platform,
+    loaders: overrides.loaders,
+  });
+}
 
 interface PreparedOutput extends PrintQueue {
   format: OutputFormat;
@@ -450,17 +521,24 @@ export async function runCommand<
       options?.signal ?? new AbortController().signal,
       invocationData(options),
       { prompt: options?.prompt, exec: options?.exec },
+      {
+        cwd: options?.cwd,
+        homeDir: options?.homeDir,
+        platform: options?.platform,
+        config: options?.config,
+      },
     );
   } finally {
     await output.drain();
   }
 }
 
-export type RunMainOptions<Data = unknown> = OutputOptions & {
-  onError?: (error: HackshError) => void | Promise<void>;
-  argv?: string[];
-  printer?: Printer;
-} & DataOption<Data>;
+export type RunMainOptions<Data = unknown> = OutputOptions &
+  ConfigRunOptions & {
+    onError?: (error: HackshError) => void | Promise<void>;
+    argv?: string[];
+    printer?: Printer;
+  } & DataOption<Data>;
 
 const SIGNAL_EXIT_CODES = { SIGINT: 130, SIGTERM: 143 } as const;
 
@@ -507,6 +585,12 @@ export async function runMain<
         signals.signal,
         invocationData(options),
         undefined,
+        {
+          cwd: options?.cwd,
+          homeDir: options?.homeDir,
+          platform: options?.platform,
+          config: options?.config,
+        },
         () => findPackageVersion(process.argv[1]),
       );
       if (result !== 0) exitCode = result;
