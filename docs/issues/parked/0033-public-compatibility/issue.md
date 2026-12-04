@@ -34,4 +34,4 @@ parked: needs-decision
 - `package.json`
 - `src/index.ts`
 - `docs/issues/closed/0013-release-workflow/issue.md`
-- `docs/issues/open/0014-ci-packed-consumers/issue.md`
+- `docs/issues/closed/0014-ci-packed-consumers/issue.md`
