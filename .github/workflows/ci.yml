@@ -14,8 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  ready:
-    name: Ready
+  ready-matrix:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -47,3 +46,19 @@ jobs:
           pnpm_dir="$(dirname "$(vp env which pnpm | head -n 1)")"
           export PATH="${pnpm_dir}:${PATH}"
           vp run test:packed
+
+  # The main ruleset requires a check named Ready. A matrix job is reported
+  # as "ready-matrix (22)" instead. GitHub treats a skipped job as success,
+  # so this job runs after a failure and fails unless every needed job succeeded.
+  ready:
+    name: Ready
+    needs: [ready-matrix, packed-consumers]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail unless both jobs succeeded
+        if: needs.ready-matrix.result != 'success' || needs.packed-consumers.result != 'success'
+        run: |
+          echo "ready-matrix=${{ needs.ready-matrix.result }}"
+          echo "packed-consumers=${{ needs.packed-consumers.result }}"
+          exit 1
