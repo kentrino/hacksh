@@ -31,6 +31,10 @@
     "./printer": {
       "types": "./dist/printer-api.d.ts",
       "default": "./dist/printer-api.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
     }
   },
   "scripts": {

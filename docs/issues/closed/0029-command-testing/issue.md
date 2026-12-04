@@ -28,10 +28,17 @@ runCommand と printer の差し替えはあるが、結果・出力・エラー
 - hacksh/testing として公開するか、まず例とfactoryのみで十分か。
 - 結果出力0026・終了状態0028の確定前に提供できる最小範囲。
 
+# Resolution
+
+`hacksh/testing` が `runTestCommand`、`createStubExec`、`createStubPrompter` を公開する。観測は本番の `runCommand` と同じ経路で行う。
+
+0023 は `runCommand` に差し替えオプションを足さないとしていた。テストに限ってその決定を取り消した。`prompt` と `exec` は `RunCommandOptions` に置き、`runMain` は受け取らない。省略した stub は想定外の exec と未指定の prompt 回答で失敗し、実プロセスや実端末には進まない。
+
 # Related Files
 
 - `src/run.ts`
-- `src/public-api.test.ts`
+- `src/testing.ts`
+- `src/exec.ts`
 - `docs/issues/closed/0023-context-exec/issue.md`
 - `docs/issues/closed/0026-command-results/issue.md`
 - `docs/issues/closed/0028-invocation-cancellation/issue.md`

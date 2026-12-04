@@ -4,7 +4,11 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import process from "node:process";
-import { consumerSource, typeConsumerSource } from "./packed-consumer-sources.mjs";
+import {
+  consumerSource,
+  testingConsumerSource,
+  typeConsumerSource,
+} from "./packed-consumer-sources.mjs";
 
 const repository = resolve(import.meta.dirname, "..");
 const temporaryRoot = await mkdtemp(join(tmpdir(), "hacksh-packed-consumers-"));
@@ -38,6 +42,14 @@ function run(command, args, options = {}) {
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
+}
+
+async function verifyTestingConsumer(label, command, args, options) {
+  const result = await run(command, [...args, "testing-consumer.mjs"], options);
+  assert(
+    result.code === 0 && result.stdout.includes("testing-consumer-ok"),
+    `${label}: hacksh/testing failed (${result.code})\n${result.stdout}${result.stderr}`,
+  );
 }
 
 function runtimeEnvironment(base, overrides = {}) {
@@ -543,6 +555,7 @@ try {
   await mkdir(nodeDirectory);
   await writeFile(join(nodeDirectory, "package.json"), JSON.stringify({ type: "module" }));
   await writeFile(join(nodeDirectory, "consumer.mjs"), consumerSource("zod", "zod/mini", "hacksh"));
+  await writeFile(join(nodeDirectory, "testing-consumer.mjs"), testingConsumerSource("hacksh"));
   await writeFile(join(nodeDirectory, "consumer-types.ts"), typeConsumerSource());
   await runChecked(
     "npm",
@@ -575,6 +588,10 @@ try {
       env: runtimeEnvironment(minimumNodeEnvironment, environment),
     }),
   );
+  await verifyTestingConsumer("Node 22.18.0", minimumNodeExecutable, [], {
+    cwd: nodeDirectory,
+    env: minimumNodeEnvironment,
+  });
   const hostNode = await run(process.execPath, ["--version"]);
   assert(hostNode.code === 0, `Host Node failed: ${hostNode.stderr}`);
   const hostNodeEnvironment = {
@@ -590,6 +607,10 @@ try {
         env: runtimeEnvironment(hostNodeEnvironment, environment),
       }),
   );
+  await verifyTestingConsumer(`Node ${hostNode.stdout.trim()}`, process.execPath, [], {
+    cwd: nodeDirectory,
+    env: hostNodeEnvironment,
+  });
 
   const packageJson = JSON.parse(await readFile(join(repository, "package.json"), "utf8"));
   const archive = await readFile(archivePath);
@@ -674,6 +695,14 @@ try {
       },
     ),
   );
+  await writeFile(
+    join(denoDirectory, "testing-consumer.mjs"),
+    testingConsumerSource(`npm:hacksh@${packageJson.version}`),
+  );
+  await verifyTestingConsumer("Deno", "deno", ["run", "--node-modules-dir=auto"], {
+    cwd: denoDirectory,
+    env: denoEnvironment,
+  });
 
   console.log(`Packed consumers passed: Node 22.18.0, host ${hostNode.stdout.trim()}, and Deno`);
 } finally {

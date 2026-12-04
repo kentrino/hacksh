@@ -6,15 +6,10 @@ import {
   commandEnvPrefix,
   descendCommand,
 } from "./environment.ts";
-import {
-  HackshError,
-  HackshExitError,
-  HackshPromptError,
-  summarizeError,
-  HackshUsageError,
-} from "./errors.ts";
+import { HackshError, HackshUsageError } from "./errors.ts";
+import { commandErrorExitCode, reportCommandError } from "./command-error.ts";
 import { createOutput } from "./command-output.ts";
-import { createExec, type ExecContext } from "./exec.ts";
+import { createExec, runWithExecContext, type Exec, type ExecContext } from "./exec.ts";
 import {
   combinePrinters,
   createFileLogPrinter,
@@ -37,7 +32,7 @@ import {
   type PrintQueue,
   type TerminalInput,
 } from "./printer.ts";
-import { PromptController } from "./prompts.ts";
+import { PromptController, type Prompter } from "./prompts.ts";
 import { TerminalLock } from "./terminal.ts";
 import { selectOutputPrinter, type OutputOptions } from "./output.ts";
 import { showUsage } from "./usage.ts";
@@ -146,6 +141,7 @@ async function executeCommand<Data>(
   env: ExecContext["env"],
   signal: AbortSignal,
   data: Data,
+  hooks?: { prompt?: Prompter; exec?: Exec },
   fallbackVersion: () => Promise<string | undefined> = async () => undefined,
 ): Promise<number> {
   const { printer } = output;
@@ -191,33 +187,38 @@ async function executeCommand<Data>(
     command.name === undefined ? [] : [command.name],
   );
   output.setCategory(category);
-  const result = await resolved.command.run({
-    command: resolved.command,
-    args: parsed.args,
-    input: {
-      argv: resolved.rawArgs,
-      unknown: parsed.extraArgs,
-      passthrough: parsed.passthrough,
-    },
-    output: createOutput(printer),
-    logger: createLogger(printer, category),
-    prompt: new PromptController({
-      interactive: output.interactive,
-      input: output.input,
-      print: (event) => output.printChecked(event),
-      terminal: output.terminal,
-      signal,
-    }),
-    exec: createExec({
-      env,
-      mode: { format: output.format, interactive: output.interactive },
-      print: (event) => printer.print(event),
-      terminal: output.terminal,
-      signal,
-    }),
+  const execContext: ExecContext = {
+    env,
+    mode: { format: output.format, interactive: output.interactive },
+    print: (event) => printer.print(event),
+    terminal: output.terminal,
     signal,
-    data,
-  });
+  };
+  const result = await runWithExecContext(execContext, () =>
+    resolved.command.run?.({
+      command: resolved.command,
+      args: parsed.args,
+      input: {
+        argv: resolved.rawArgs,
+        unknown: parsed.extraArgs,
+        passthrough: parsed.passthrough,
+      },
+      output: createOutput(printer),
+      logger: createLogger(printer, category),
+      prompt:
+        hooks?.prompt ??
+        new PromptController({
+          interactive: output.interactive,
+          input: output.input,
+          print: (event) => output.printChecked(event),
+          terminal: output.terminal,
+          signal,
+        }),
+      exec: hooks?.exec ?? createExec(execContext),
+      signal,
+      data,
+    }),
+  );
   if (result === undefined) return 0;
   if (typeof result !== "number" || !Number.isInteger(result) || result < 0 || result > 255) {
     throw new TypeError("Exit code must be an integer from 0 to 255");
@@ -236,6 +237,8 @@ type OptionsArg<O> = {} extends O ? [options?: O] : [options: O];
 type RunCommandFields = {
   printer?: Printer;
   signal?: AbortSignal;
+  prompt?: Prompter;
+  exec?: Exec;
 };
 
 export type RunCommandOptions<Data = unknown> = OutputOptions & RunCommandFields & DataOption<Data>;
@@ -332,6 +335,7 @@ export async function runCommand<Data = unknown>(
       options?.env,
       options?.signal ?? new AbortController().signal,
       invocationData(options),
+      { prompt: options?.prompt, exec: options?.exec },
     );
   } finally {
     await output.drain();
@@ -343,11 +347,6 @@ export type RunMainOptions<Data = unknown> = OutputOptions & {
   argv?: string[];
   printer?: Printer;
 } & DataOption<Data>;
-
-function commandErrorExitCode(error: HackshError): number {
-  if (error instanceof HackshExitError) return error.exitCode;
-  return error instanceof HackshPromptError && error.reason === "cancelled" ? 130 : 1;
-}
 
 const SIGNAL_EXIT_CODES = { SIGINT: 130, SIGTERM: 143 } as const;
 
@@ -372,14 +371,6 @@ function listenForExitSignals() {
   };
 }
 
-async function reportCommandError(error: HackshError, output: PrintQueue): Promise<void> {
-  if (error instanceof HackshExitError && error.message === "") return;
-  await output.printer.print({ type: "error", error: summarizeError(error) });
-  if (error instanceof HackshUsageError) {
-    await showUsage(error.command, { printer: output.printer, stream: "stderr" });
-  }
-}
-
 // NoInfer reads `Data` from the command. Inferring it from options would accept a payload for `unknown`.
 export async function runMain<Data = unknown>(
   command: CommandDef<ArgsSchema, Record<string, any>, Data>,
@@ -397,6 +388,7 @@ export async function runMain<Data = unknown>(
         options?.env,
         signals.signal,
         invocationData(options),
+        undefined,
         () => findPackageVersion(process.argv[1]),
       );
       if (result !== 0) exitCode = result;

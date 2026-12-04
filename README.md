@@ -1047,6 +1047,40 @@ await showUsage(main, {
 - `HackshExitError` — thrown by a command handler to exit with a specific status code (`0`–`255`)
   and optional message.
 
+### Test a command
+
+Import `runTestCommand`, `createStubExec`, and `createStubPrompter` from `hacksh/testing`.
+`runTestCommand` calls `runCommand` and resolves with the exit code, any `HackshError`, and the
+`PrintEvent` values from that call. The default environment is empty, and the default streams are
+not a terminal. The module does not import a test runner.
+
+`prompt` and `exec` default to stubs that throw when the command asks for an answer or runs a
+command you did not describe. The test still fails when the command catches that error.
+Pass answers and an exec handler for the calls you expect. `calls` lists each prompt and each
+external command in order.
+
+```ts
+import { defineCommand } from "hacksh";
+import { createStubExec, createStubPrompter, runTestCommand } from "hacksh/testing";
+
+const deploy = defineCommand({
+  async run({ prompt, exec, output }) {
+    const confirmed = await prompt.confirm({ message: "Deploy?" });
+    if (!confirmed) return 1;
+    const built = await exec("make", ["build"]);
+    output.println(built.stdout);
+  },
+});
+
+const prompt = createStubPrompter([{ kind: "confirm", value: true }]);
+const exec = createStubExec(() => ({ stdout: "built\n" }));
+const result = await runTestCommand(deploy, [], { prompt, exec });
+
+result.exitCode; // 0
+result.events; // includes { type: "output", kind: "text", text: "built\n" }
+exec.calls; // [{ file: "make", args: ["build"], options: undefined }]
+```
+
 ## Development
 
 | Command                | Description                                           |
@@ -1054,7 +1088,7 @@ await showUsage(main, {
 | `vp check`             | Format, lint, and type check                          |
 | `vp test`              | Run tests                                             |
 | `pnpm test:prompt-pty` | Probe prompts in a real terminal                      |
-| `vp pack`              | Build `src/index.ts` into `dist`                      |
+| `vp pack`              | Build the package entry points into `dist`            |
 | `vp run ready`         | Run check, test, and build                            |
 | `pnpm test:packed`     | Test the tarball with Node 22.18, host Node, and Deno |
 
