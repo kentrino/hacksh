@@ -573,6 +573,21 @@ describe("runCommand config", () => {
       /Cannot resolve app paths without a root command name/,
     );
 
+    let copied = false;
+    const copiedContext = defineCommand({
+      run(ctx) {
+        const copy = { ...ctx };
+        Object.assign({}, ctx);
+        Object.entries(ctx);
+        expect("paths" in ctx).toBe(true);
+        expect("paths" in copy).toBe(false);
+        expect(() => ctx.paths).toThrow(/Cannot resolve app paths without a root command name/);
+        copied = true;
+      },
+    });
+    await runTestCommand(copiedContext, []);
+    expect(copied).toBe(true);
+
     await withTemp(async (root) => {
       const project = join(root, "app");
       await mkdir(project, { recursive: true });

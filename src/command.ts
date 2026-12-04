@@ -35,7 +35,11 @@ export interface CommandContext<S extends ArgsSchema, Data = unknown, Root = unk
   stdin: Stdin;
   signal: AbortSignal;
   data: Data;
-  /** OS config, cache, data, and state directories. Computed on first access. */
+  /**
+   * OS config, cache, data, and state directories for the root command name.
+   * Computed on first read, and omitted from enumeration so copying the context does not read it.
+   * Reading it without a root command name throws `TypeError`.
+   */
   paths: AppPaths;
 }
 

@@ -315,47 +315,49 @@ async function executeCommand<Data>(
     blocksInheritedStdin: () => stdin.blocksInheritedStdin,
     signal,
   };
-  const result = await runWithExecContext(execContext, () =>
-    resolved.command.run?.({
-      command: resolved.command,
-      args: parsed.args,
-      rootArgs,
-      input: {
-        argv: resolved.rawArgs,
-        unknown: parsed.extraArgs,
-        passthrough: parsed.passthrough,
-      },
-      output: createOutput(printer),
-      logger: createLogger(printer, category),
-      prompt:
-        hooks?.prompt ??
-        new PromptController({
-          interactive: output.interactive,
-          input: output.input,
-          print: (event) => output.printChecked(event),
-          terminal: output.terminal,
-          signal,
-        }),
-      exec: hooks?.exec ?? createExec(execContext),
-      stdin,
-      signal,
-      data,
-      get paths() {
-        if (resolvedPaths) return resolvedPaths;
-        const name = root.name;
-        if (name === undefined) {
-          throw new TypeError("Cannot resolve app paths without a root command name");
-        }
-        resolvedPaths = resolveAppPaths({
-          name,
-          env: argEnv,
-          homeDir: location.homeDir ?? homedir(),
-          platform: location.platform ?? process.platform,
-        });
-        return resolvedPaths;
-      },
-    }),
-  );
+  const context = {
+    command: resolved.command,
+    args: parsed.args,
+    rootArgs,
+    input: {
+      argv: resolved.rawArgs,
+      unknown: parsed.extraArgs,
+      passthrough: parsed.passthrough,
+    },
+    output: createOutput(printer),
+    logger: createLogger(printer, category),
+    prompt:
+      hooks?.prompt ??
+      new PromptController({
+        interactive: output.interactive,
+        input: output.input,
+        print: (event) => output.printChecked(event),
+        terminal: output.terminal,
+        signal,
+      }),
+    exec: hooks?.exec ?? createExec(execContext),
+    stdin,
+    signal,
+    data,
+    get paths() {
+      if (resolvedPaths) return resolvedPaths;
+      const name = root.name;
+      if (name === undefined) {
+        throw new TypeError("Cannot resolve app paths without a root command name");
+      }
+      resolvedPaths = resolveAppPaths({
+        name,
+        env: argEnv,
+        homeDir: location.homeDir ?? homedir(),
+        platform: location.platform ?? process.platform,
+      });
+      return resolvedPaths;
+    },
+  };
+  // Copying the context must not read paths. A nameless root throws only on an explicit read.
+  const pathsDescriptor = Object.getOwnPropertyDescriptor(context, "paths");
+  Object.defineProperty(context, "paths", { ...pathsDescriptor, enumerable: false });
+  const result = await runWithExecContext(execContext, () => resolved.command.run?.(context));
   if (result === undefined) return 0;
   if (typeof result !== "number" || !Number.isInteger(result) || result < 0 || result > 255) {
     throw new TypeError("Exit code must be an integer from 0 to 255");

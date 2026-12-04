@@ -288,7 +288,8 @@ returns the parsed value. `.json` stays first. `cwd`, `homeDir`, `platform`, and
 invocation replace the process defaults, for tests as well as embedded runs.
 
 `ctx.paths` returns `{ config, cache, data, state }` for the root command name. It does not read
-those directories. Accessing it without a root `name` throws `TypeError`.
+those directories. It is not enumerable, so copying the context does not read it. Accessing it
+without a root `name` throws `TypeError`.
 
 ### Unknown arguments and forwarding
 
