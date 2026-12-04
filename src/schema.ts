@@ -212,6 +212,8 @@ function checkKind(check: unknown): string | undefined {
 }
 
 function hasValidatingChecks(def: ZodDef): boolean {
+  // z.email() and z.int() store the constraint on the def. Method forms use def.checks.
+  if (def.check !== undefined || def.format !== undefined) return true;
   if (!Array.isArray(def.checks)) return false;
   return def.checks.some((check) => {
     const kind = checkKind(check);

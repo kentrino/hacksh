@@ -295,6 +295,8 @@ describe.each([
       pipe: z.string().pipe(z.coerce.number()),
       union: z.union([z.string(), z.number()]),
       date: z.date(),
+      email: z.email(),
+      int: z.int(),
       arrayMin: z.object({
         positionals: z.array(z.string().meta({ title: "FILES" })).min(1),
       }),
@@ -333,6 +335,8 @@ describe.each([
       pipe: mini.pipe(mini.string(), mini.coerce.number()),
       union: mini.union([mini.string(), mini.number()]),
       date: mini.date(),
+      email: mini.email(),
+      int: mini.int(),
       arrayMin: mini.object({
         positionals: mini
           .array(mini.string().check(mini.meta({ title: "FILES" })))
@@ -376,6 +380,8 @@ describe.each([
       ["pipe", api.pipe, { valueType: "string", opaque: true }],
       ["union", api.union, { opaque: true }],
       ["date", api.date, { opaque: true }],
+      ["email", api.email, { valueType: "string", opaque: true }],
+      ["int", api.int, { valueType: "number", opaque: true }],
       ["described", api.described, { valueType: "string", opaque: false }],
     ];
     for (const [label, schema, expected] of cases) {
