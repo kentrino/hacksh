@@ -199,7 +199,9 @@ describe("environment-backed options", () => {
       await expect(runCommand(root, [], { env: {} })).rejects.toThrow(
         new RegExp(`Environment variable \`${envName}\`.*conflicts with built-in runtime variable`),
       );
-      await expect(parseArgs(root, [], { env: {} })).rejects.toThrow(TypeError);
+      await expect(parseArgs(root, [], { env: { [envName]: "value" } })).resolves.toEqual({
+        [optionKey]: "value",
+      });
     },
   );
 

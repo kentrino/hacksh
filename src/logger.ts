@@ -1,5 +1,5 @@
 import type { Printer } from "./printer.ts";
-import { runtimeEnvNames } from "./environment.ts";
+import { runtimeEnvNames } from "./runtime-env.ts";
 import { summarizeErrors } from "./errors.ts";
 
 export const LOG_LEVELS = ["trace", "debug", "info", "warning", "error", "fatal"] as const;

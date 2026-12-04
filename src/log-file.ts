@@ -1,7 +1,7 @@
 import { mkdir, open, type FileHandle } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { inspect, stripVTControlCharacters } from "node:util";
-import { runtimeEnvNames } from "./environment.ts";
+import { runtimeEnvNames } from "./runtime-env.ts";
 import { meetsLogLevel, validateLogLevel, type LogLevel, type LogRecord } from "./logger.ts";
 import type { Printer, PrintEvent } from "./printer.ts";
 import { normalizeJson } from "./serialization.ts";

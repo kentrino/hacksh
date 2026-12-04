@@ -1,5 +1,5 @@
 import type { ArgsSchema } from "./schema.ts";
-import type { AnyCommandDef, CommandDef } from "./command.ts";
+import { assertValidCommandName, type AnyCommandDef, type CommandDef } from "./command.ts";
 import {
   assertUniqueEnvNames,
   commandEnvPath,
@@ -77,6 +77,8 @@ function resolveCommand(root: AnyCommandDef, rawArgs: string[]): ResolvedCommand
     const key = remaining[index]!;
     const child = command.subCommands?.[key];
     if (!child) throw new HackshUsageError(`Unknown command \`${key}\``, command);
+    assertValidCommandName(key, "Subcommand name");
+    if (child.name !== undefined) assertValidCommandName(child.name, "Command name");
     const prefix = remaining.slice(0, index);
     const segment = { command, rawArgs: prefix, tokenized: tokenizedBefore(tokenized, index) };
     parents.push(segment);
@@ -205,10 +207,7 @@ function prepareOutput(
     startedAt: new Date(),
     pid: process.pid,
   };
-  const primary = filterLogPrinter(
-    selectOutputPrinter(options, options.printer, mode, envPrefix),
-    logLevel,
-  );
+  const primary = filterLogPrinter(selectOutputPrinter(options, options.printer, mode), logLevel);
   const filePrinters = logDestinations.map((destination) =>
     createFileLogPrinter(destination, { runInfo: () => runInfo }),
   );

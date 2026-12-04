@@ -129,10 +129,22 @@ describe("invocation output selection", () => {
     expect(() => JSON.parse(unnamedLines[0]!)).toThrow();
   });
 
-  it("validates root.name on plain command objects passed to runCommand and runMain", async () => {
-    const invalidCommand = { name: "badName", run: () => undefined };
-    await expect(runCommand(invalidCommand, [])).rejects.toThrow(TypeError);
-    await expect(runMain(invalidCommand, { argv: [] })).rejects.toThrow(TypeError);
+  it("validates command and subcommand names on plain command objects passed to runCommand and runMain", async () => {
+    const invalidRoot = { name: "badName", run: () => undefined };
+    await expect(runCommand(invalidRoot, [])).rejects.toThrow(TypeError);
+    await expect(runMain(invalidRoot, { argv: [] })).rejects.toThrow(TypeError);
+
+    const invalidSubKey = {
+      name: "tool",
+      subCommands: { fooBar: { run: () => undefined } },
+    };
+    await expect(runCommand(invalidSubKey, ["fooBar"])).rejects.toThrow(TypeError);
+
+    const invalidSubName = {
+      name: "tool",
+      subCommands: { foo: { name: "Bad Name", run: () => undefined } },
+    };
+    await expect(runCommand(invalidSubName, ["foo"])).rejects.toThrow(TypeError);
   });
 
   it("runs identical command code with pretty and JSON output", async () => {

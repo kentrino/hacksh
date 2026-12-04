@@ -959,8 +959,10 @@ drained before `runCommand` or `runMain` completes or exits. A printer rejection
 Use `createPrettyPrinter({ color, unicode, stdout, stderr })` to reuse the built-in human-readable
 renderer with custom writable targets; `color` is one boolean or a `{ stdout, stderr }` pair, or `createJsonPrinter({ stdout, stderr })` to reuse the
 built-in JSON-lines behavior. The pretty renderer has no public theme API; replacing the fixed
-presentation requires a custom `Printer`. `resolveOutputMode(...)` exposes the selection contract
-for wrappers and presentation or prompting layers.
+presentation requires a custom `Printer`. `resolveOutputMode({ output, env, envPrefix, ... })`
+exposes the selection contract for wrappers and presentation or prompting layers; pass an uppercase
+`envPrefix` (such as `"MY_CLI"`) to read `<PREFIX>_OUTPUT`, or omit it to skip output-override
+environment variables while still honoring `CI` and `NO_COLOR`.
 
 ### Standalone parsing and help
 

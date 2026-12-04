@@ -343,7 +343,9 @@ export async function parseArgs<S extends ArgsSchema>(
   options?: { readonly env?: Readonly<Record<string, string | undefined>> },
 ): Promise<output<S>> {
   const envPath = command.name ? [command.name] : undefined;
-  if (options?.env !== undefined) assertUniqueEnvNames([{ command, path: envPath }]);
+  if (options?.env !== undefined) {
+    assertUniqueEnvNames([{ command, path: envPath }], { reserveRuntimeEnv: false });
+  }
   return (
     await parseCommandArgs(command, argv, tokenizeCommandArgs(command, argv), options?.env, envPath)
   ).args;
