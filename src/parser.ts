@@ -42,13 +42,19 @@ interface KnownOptionToken {
   readonly owner: number | undefined;
   readonly definition: OptionDefinition;
   readonly value: string | boolean;
+  /** Flag text from the tokenizer, such as `-V` or `--name`, without a separate value. */
+  readonly rawName: string;
+  readonly inlineValue: boolean;
 }
 
 interface UnknownOptionToken {
   readonly kind: "unknown-option";
   readonly index: number;
   readonly span: number;
+  /** Original argv element. Several unknown shorts in one element stay one value. */
   readonly value: string;
+  /** Each unknown flag in that element, in order. `-xy` is `["-x", "-y"]`. */
+  readonly rawNames: readonly string[];
 }
 
 interface PositionalToken {
@@ -139,7 +145,7 @@ function optionSpan(
 ): number {
   if (!takesValue || inlineValue) return 1;
   const next = args[index + 1];
-  if (next === undefined || value === undefined || value === "") return 1;
+  if (next === undefined || value === undefined) return 1;
   if (value.startsWith("-") && value !== "-") return 1;
   return 2;
 }
@@ -237,7 +243,7 @@ export function tokenizeCommandArgs(
     tokens: true,
   });
   const tokens: CommandToken[] = [];
-  const unknownIndexes = new Set<number>();
+  const unknownNames = new Map<number, string[]>();
   let help = false;
   let helpIndex: number | undefined;
   let version = false;
@@ -321,20 +327,29 @@ export function tokenizeCommandArgs(
           token.index,
           definition.takesValue,
           token.inlineValue,
-          typeof parsedValue === "string" ? parsedValue : undefined,
+          definition.takesValue ? token.value : undefined,
         ),
         owner: model.owners.get(token.name),
         definition,
         value: parsedValue,
+        rawName: token.rawName,
+        inlineValue: token.inlineValue === true,
       });
-    } else if (!unknownIndexes.has(token.index)) {
-      unknownIndexes.add(token.index);
-      tokens.push({
-        kind: "unknown-option",
-        index: token.index,
-        span: 1,
-        value: beforeSeparator[token.index]!,
-      });
+    } else {
+      const names = unknownNames.get(token.index);
+      if (names !== undefined) {
+        names.push(token.rawName);
+      } else {
+        const rawNames = [token.rawName];
+        unknownNames.set(token.index, rawNames);
+        tokens.push({
+          kind: "unknown-option",
+          index: token.index,
+          span: 1,
+          value: beforeSeparator[token.index]!,
+          rawNames,
+        });
+      }
     }
   }
 
@@ -347,6 +362,40 @@ export function tokenizeCommandArgs(
     version,
     versionIndex,
   };
+}
+
+function tokenOwner(token: CommandToken): number | undefined {
+  return token.kind === "known-option" ? token.owner : undefined;
+}
+
+function isOptionToken(token: CommandToken): token is KnownOptionToken | UnknownOptionToken {
+  return token.kind !== "positional";
+}
+
+function sameOwner(group: readonly CommandToken[]): boolean {
+  const owner = tokenOwner(group[0]!);
+  return group.every((token) => tokenOwner(token) === owner);
+}
+
+function inlineClusterValue(token: KnownOptionToken): string | undefined {
+  if (!token.definition.takesValue || !token.inlineValue) return undefined;
+  return typeof token.value === "string" ? token.value : "";
+}
+
+function clusterPieces(
+  token: KnownOptionToken | UnknownOptionToken,
+  rawArgs: readonly string[],
+): string[] {
+  if (token.kind === "unknown-option") return [...token.rawNames];
+  const attached = inlineClusterValue(token);
+  if (attached !== undefined) {
+    const flag = token.rawName.startsWith("--")
+      ? `${token.rawName}=${attached}`
+      : `${token.rawName}${attached}`;
+    return [flag];
+  }
+  if (!token.definition.takesValue || token.span === 1) return [token.rawName];
+  return [token.rawName, rawArgs[token.index + 1]!];
 }
 
 /** Argv elements owned by `owner`. `undefined` keeps the command currently being tokenized. */
@@ -364,12 +413,23 @@ export function ownedArgv(
   const emitted = new Set<number>();
   for (const token of tokenized.tokens) {
     if (emitted.has(token.index)) continue;
-    const tokenOwner = token.kind === "known-option" ? token.owner : undefined;
-    if (tokenOwner !== owner) continue;
+    const group = tokenized.tokens.filter((item) => item.index === token.index);
+    const clustered = group.length > 1 && group.every(isOptionToken) && !sameOwner(group);
+    if (clustered) {
+      for (const item of group) {
+        if (tokenOwner(item) !== owner) continue;
+        pieces.push(...clusterPieces(item, rawArgs));
+        for (let index = item.index + 1; index < item.index + item.span; index++) {
+          emitted.add(index);
+        }
+      }
+      emitted.add(token.index);
+      continue;
+    }
+    if (tokenOwner(token) !== owner) continue;
     if (token.kind !== "known-option" && covered.has(token.index)) continue;
-    const end = token.index + token.span;
-    for (let index = token.index; index < end; index++) emitted.add(index);
-    pieces.push(...rawArgs.slice(token.index, end));
+    for (let index = token.index; index < token.index + token.span; index++) emitted.add(index);
+    pieces.push(...rawArgs.slice(token.index, token.index + token.span));
   }
   return pieces;
 }

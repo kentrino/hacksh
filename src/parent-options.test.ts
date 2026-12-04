@@ -408,6 +408,98 @@ describe("parent command options", () => {
     expect(child).not.toHaveProperty("parentArgs");
     expect(child).not.toHaveProperty("name");
   });
+
+  it("keeps an empty option value given as its own argument", async () => {
+    const seen: unknown[] = [];
+    const root = defineCommand({
+      args: z.object({ name: z.string(), other: z.string().optional() }),
+      run({ args }) {
+        seen.push(args);
+      },
+    });
+    await expect(runCommand(root, ["--name", ""])).resolves.toBe(0);
+    await expect(runCommand(root, ["--name", "", "--other", "x"])).resolves.toBe(0);
+    await expect(runCommand(root, ["--name="])).resolves.toBe(0);
+    expect(seen).toEqual([{ name: "" }, { name: "", other: "x" }, { name: "" }]);
+
+    const child = defineCommand({
+      args: z.object({ name: z.string() }),
+      run({ args, parentArgs }) {
+        seen.push({ args, parentArgs });
+      },
+    });
+    const nested = defineCommand({
+      args: z.object({ repo: z.string() }),
+      subCommands: { create: child },
+    });
+    await expect(runCommand(nested, ["create", "--name", "a", "--repo", ""])).resolves.toBe(0);
+    expect(seen[3]).toEqual({ args: { name: "a" }, parentArgs: { repo: "" } });
+  });
+
+  it("splits a short cluster across the ancestor and the child", async () => {
+    const seen = vi.fn();
+    const root = defineCommand({
+      args: z.object({
+        verbose: z.boolean().default(false).meta({ alias: "V" }),
+      }),
+      subCommands: {
+        create: defineCommand({
+          args: z.object({
+            force: z.boolean().default(false).meta({ alias: "f" }),
+            extra: z.boolean().default(false).meta({ alias: "x" }),
+            label: z.string().optional().meta({ alias: "l" }),
+          }),
+          run({ args, parentArgs }) {
+            seen(args, parentArgs);
+          },
+        }),
+      },
+    });
+    await expect(runCommand(root, ["create", "-Vf"])).resolves.toBe(0);
+    await expect(runCommand(root, ["create", "-Vfx"])).resolves.toBe(0);
+    await expect(runCommand(root, ["create", "-Vl", "demo"])).resolves.toBe(0);
+    await expect(runCommand(root, ["create", "-Vlinline"])).resolves.toBe(0);
+    expect(seen).toHaveBeenNthCalledWith(1, { force: true, extra: false }, { verbose: true });
+    expect(seen).toHaveBeenNthCalledWith(2, { force: true, extra: true }, { verbose: true });
+    expect(seen).toHaveBeenNthCalledWith(
+      3,
+      { force: false, extra: false, label: "demo" },
+      { verbose: true },
+    );
+    expect(seen).toHaveBeenNthCalledWith(
+      4,
+      { force: false, extra: false, label: "inline" },
+      { verbose: true },
+    );
+
+    const unknownSeen = vi.fn();
+    const unknownRoot = defineCommand({
+      allowUnknownArgs: true,
+      args: z.object({ verbose: z.boolean().default(false).meta({ alias: "V" }) }),
+      subCommands: {
+        create: defineCommand({
+          args: z.object({ positionals: z.tuple([z.string()]) }),
+          run({ args, parentArgs, input }) {
+            unknownSeen(args, parentArgs, input.unknown);
+          },
+        }),
+      },
+    });
+    await expect(runCommand(unknownRoot, ["create", "a", "-Vx"])).resolves.toBe(0);
+    expect(unknownSeen).toHaveBeenCalledExactlyOnceWith({ positionals: ["a"] }, { verbose: true }, [
+      "-x",
+    ]);
+
+    const rejected = await runCommand(root, ["create", "-Vq"]).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+    expect(rejected).toBeInstanceOf(HackshValidationError);
+    expect(rejected).toMatchObject({
+      usage: { commandPath: ["create"] },
+      issues: [{ arg: "-q", reason: "unexpected-argument" }],
+    });
+  });
 });
 
 const plainChild = defineCommand({
