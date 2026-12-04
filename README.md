@@ -738,7 +738,9 @@ for await (const record of stdin.readJsonLines(z.object({ name: z.string() }))) 
 }
 ```
 
-`readText()` returns the decoded text, including `""` at immediate EOF. `readLines()` splits on
+`readText()` returns the decoded text, including `""` when the stream is empty or has already
+ended. If the stream is destroyed or closes before it ends, the read rejects with `input-error`.
+`readLines()` splits on
 `\n` or `\r\n` and does not yield an extra empty line after a final newline. `readJson()` rejects
 empty or whitespace-only input. `readJsonLines()` skips blank lines. JSON is parsed as-is, with no
 event envelope removed. A schema failure rejects with `invalid-value` and `issues`. A JSON Lines

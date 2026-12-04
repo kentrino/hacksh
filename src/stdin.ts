@@ -89,6 +89,10 @@ function aborted(signal: AbortSignal): HackshStdinError {
   return new HackshStdinError("aborted", "Standard input read aborted", { cause: signal.reason });
 }
 
+function closedBeforeEnd(): HackshStdinError {
+  return new HackshStdinError("input-error", "Standard input closed before it ended");
+}
+
 async function* readChunks(input: TerminalInput, signal: AbortSignal): AsyncGenerator<Uint8Array> {
   const queue: Uint8Array[] = [];
   let ended = false;
@@ -118,6 +122,13 @@ async function* readChunks(input: TerminalInput, signal: AbortSignal): AsyncGene
   const onAbort = (): void => {
     wake();
   };
+  const onClose = (): void => {
+    if (!failure) {
+      if (ended || input.readableEnded === true || input.destroyed !== true) ended = true;
+      else failure = closedBeforeEnd();
+    }
+    wake();
+  };
   const listen = input.on.bind(input) as (event: string, listener: StreamListener) => unknown;
   const unlisten = input.removeListener.bind(input) as (
     event: string,
@@ -126,18 +137,22 @@ async function* readChunks(input: TerminalInput, signal: AbortSignal): AsyncGene
   listen("data", onData);
   listen("end", onEnd);
   listen("error", onError);
+  listen("close", onClose);
   signal.addEventListener("abort", onAbort);
   const detach = (): void => {
     unlisten("data", onData);
     unlisten("end", onEnd);
     unlisten("error", onError);
+    unlisten("close", onClose);
     signal.removeEventListener("abort", onAbort);
     input.pause();
   };
 
   try {
     if (signal.aborted) throw aborted(signal);
-    input.resume();
+    if (input.readableEnded === true) ended = true;
+    else if (input.destroyed === true) failure = closedBeforeEnd();
+    else input.resume();
     while (true) {
       if (signal.aborted) throw aborted(signal);
       if (failure) throw failure;

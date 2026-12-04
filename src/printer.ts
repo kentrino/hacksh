@@ -209,6 +209,8 @@ export interface TerminalInput {
   readonly isTTY?: boolean;
   readonly isRaw?: boolean;
   readonly readableFlowing?: boolean | null;
+  readonly readableEnded?: boolean;
+  readonly destroyed?: boolean;
   setRawMode?(mode: boolean): unknown;
   resume(): unknown;
   pause(): unknown;

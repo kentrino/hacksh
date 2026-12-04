@@ -292,6 +292,7 @@ describe("context stdin", () => {
         expect(stream.listenerCount("data")).toBe(0);
         expect(stream.listenerCount("end")).toBe(0);
         expect(stream.listenerCount("error")).toBe(0);
+        expect(stream.listenerCount("close")).toBe(0);
         expect(getEventListeners(mid.signal, "abort")).toEqual([]);
         expect(pauses).toBeGreaterThan(0);
         await expect(stdin.readText()).rejects.toMatchObject({ reason: "consumed" });
@@ -314,6 +315,58 @@ describe("context stdin", () => {
       await expect(reading).rejects.toMatchObject({ reason: "input-error", cause: failure });
       expect(stream.listenerCount("data")).toBe(0);
       expect(stream.listenerCount("error")).toBe(0);
+      expect(stream.listenerCount("close")).toBe(0);
+    });
+  });
+
+  it("finishes a stream that already ended and rejects one that closed early", async () => {
+    const consumed = new PassThrough();
+    consumed.end("hello");
+    await invoke(consumed, async ({ stdin }) => {
+      await expect(stdin.readText()).resolves.toBe("hello");
+    });
+    await invoke(consumed, async ({ stdin }) => {
+      await expect(stdin.readText()).resolves.toBe("");
+    });
+    await invoke(consumed, async ({ stdin }) => {
+      await expect(collect(stdin.readLines())).resolves.toEqual([]);
+    });
+    await invoke(consumed, async ({ stdin }) => {
+      await expect(stdin.readJson()).rejects.toMatchObject({ reason: "empty" });
+    });
+
+    const destroyed = new PassThrough();
+    destroyed.destroy();
+    await invoke(destroyed, async ({ stdin }) => {
+      await expect(stdin.readText()).rejects.toMatchObject({
+        reason: "input-error",
+        message: "Standard input closed before it ended",
+      });
+      expect(destroyed.listenerCount("data")).toBe(0);
+      expect(destroyed.listenerCount("close")).toBe(0);
+    });
+
+    const mid = new PassThrough();
+    await invoke(mid, async ({ stdin }) => {
+      const reading = stdin.readText();
+      await turn();
+      mid.write("partial");
+      mid.destroy();
+      await expect(reading).rejects.toMatchObject({
+        reason: "input-error",
+        message: "Standard input closed before it ended",
+      });
+      expect(mid.listenerCount("close")).toBe(0);
+    });
+
+    const broken = new PassThrough();
+    const failure = new Error("boom");
+    await invoke(broken, async ({ stdin }) => {
+      const reading = stdin.readText();
+      await turn();
+      broken.destroy(failure);
+      await expect(reading).rejects.toMatchObject({ reason: "input-error", cause: failure });
+      expect(broken.listenerCount("close")).toBe(0);
     });
   });
 
