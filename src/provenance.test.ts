@@ -1,0 +1,583 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
+import { z } from "zod";
+import {
+  defineCommand,
+  describeCommandTree,
+  explainArgs,
+  explainCommand,
+  HackshConfigError,
+  HackshUsageError,
+  parseArgs,
+  renderProvenance,
+  renderUsage,
+  summarizeUsage,
+  type ArgsExplanation,
+  type CommandExplanation,
+  type UsageArgumentSummary,
+  type UsageOptionSummary,
+  type LoadedConfig,
+} from "./index.ts";
+
+const SECRET = "super-secret-token";
+const SECRET_FILE = "secret-from-file";
+const SECRET_DEFAULT = "secret-from-default";
+const OBJECT_SECRET = "object-secret";
+
+async function withTemp(run: (dir: string) => Promise<void>): Promise<void> {
+  const dir = await mkdtemp(join(tmpdir(), "hacksh-provenance-"));
+  try {
+    await run(dir);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+function layers(project?: Record<string, unknown>, user?: Record<string, unknown>): LoadedConfig {
+  return {
+    layers: [
+      ...(project
+        ? [{ scope: "project" as const, file: "/proj/hacksh-cfg.config.json", data: project }]
+        : []),
+      ...(user ? [{ scope: "user" as const, file: "/home/config.json", data: user }] : []),
+    ],
+  };
+}
+
+function byName(
+  explanation: ArgsExplanation | { values: ArgsExplanation["values"] },
+  name: string,
+) {
+  const found = explanation.values.find((item) => item.name === name);
+  expect(found, name).toBeDefined();
+  return found!;
+}
+
+describe("explainArgs", () => {
+  const command = defineCommand({
+    name: "hacksh-cfg",
+    args: z.object({
+      profile: z.string().default("fallback"),
+      port: z.number().optional(),
+      note: z.string().optional(),
+      tag: z.array(z.string()).optional(),
+      meta: z.object({ a: z.number() }).optional(),
+      verbose: z.boolean().default(true),
+      password: z.string().optional(),
+      token: z.string().default(SECRET_DEFAULT).meta({ secret: true }),
+      tags: z.array(z.string()).optional().meta({ secret: true }),
+      bag: z.object({ token: z.string() }).optional().meta({ secret: true }),
+      positionals: z.tuple(
+        [
+          z.string().meta({ title: "DEST" }),
+          z.string().meta({ title: "TOKEN", secret: true }),
+          z.string().optional().meta({ title: "NOTE" }),
+        ],
+        z.string().meta({ title: "FILES" }),
+      ),
+    }),
+  });
+
+  const config = layers(
+    { profile: "from-project", port: 8080, token: SECRET_FILE, bag: { token: OBJECT_SECRET } },
+    { profile: "from-user", port: 7, token: "secret-from-user" },
+  );
+  const env = { HACKSH_CFG_PROFILE: "from-env", HACKSH_CFG_TOKEN: SECRET };
+
+  it("reports the adopted layer and the shadowed candidates in priority order", async () => {
+    const explained = await explainArgs(command, ["--profile", "from-cli", "out", "hidden"], {
+      env,
+      config,
+    });
+    expect(explained.ok).toBe(true);
+    expect(explained.commandPath).toEqual(["hacksh-cfg"]);
+    expect(explained.issues).toEqual([]);
+    expect(byName(explained, "profile")).toEqual({
+      name: "profile",
+      kind: "option",
+      flag: "--profile",
+      status: "set",
+      source: { kind: "cli", flag: "--profile" },
+      value: "from-cli",
+      shadowed: [
+        { source: { kind: "env", name: "HACKSH_CFG_PROFILE" }, value: "from-env" },
+        {
+          source: {
+            kind: "config",
+            scope: "project",
+            file: "/proj/hacksh-cfg.config.json",
+            keyPath: ["profile"],
+          },
+          value: "from-project",
+        },
+        {
+          source: {
+            kind: "config",
+            scope: "user",
+            file: "/home/config.json",
+            keyPath: ["profile"],
+          },
+          value: "from-user",
+        },
+        { source: { kind: "default" }, value: "fallback" },
+      ],
+    });
+    expect(byName(explained, "port")).toEqual({
+      name: "port",
+      kind: "option",
+      flag: "--port",
+      status: "set",
+      source: {
+        kind: "config",
+        scope: "project",
+        file: "/proj/hacksh-cfg.config.json",
+        keyPath: ["port"],
+      },
+      value: 8080,
+      shadowed: [
+        {
+          source: { kind: "config", scope: "user", file: "/home/config.json", keyPath: ["port"] },
+          value: 7,
+        },
+      ],
+    });
+    expect(byName(explained, "note")).toEqual({
+      name: "note",
+      kind: "option",
+      flag: "--note",
+      status: "unset",
+      shadowed: [],
+    });
+    await expect(
+      parseArgs(command, ["--profile", "from-cli", "out", "hidden"], { env, config }),
+    ).resolves.toMatchObject({ profile: "from-cli", port: 8080 });
+
+    const fromEnv = await explainArgs(command, ["out", "hidden"], { env, config });
+    expect(byName(fromEnv, "profile").source).toEqual({ kind: "env", name: "HACKSH_CFG_PROFILE" });
+    expect(byName(fromEnv, "profile").value).toBe("from-env");
+    const fromDefault = await explainArgs(command, ["out", "hidden"], { config: layers({}, {}) });
+    expect(byName(fromDefault, "profile")).toMatchObject({
+      status: "default",
+      source: { kind: "default" },
+      value: "fallback",
+      shadowed: [],
+    });
+  });
+
+  it("explains positionals, repeatable options, JSON objects, and negation", async () => {
+    const explained = await explainArgs(
+      command,
+      [
+        "--tag",
+        "a",
+        "--tag",
+        "b",
+        "--meta",
+        '{"a":1}',
+        "--no-verbose",
+        "out",
+        "hidden-positional",
+        "note",
+        "file-a",
+        "file-b",
+      ],
+      { env: {} },
+    );
+    expect(explained.ok).toBe(true);
+    expect(byName(explained, "tag")).toMatchObject({
+      status: "set",
+      value: ["a", "b"],
+      source: { kind: "cli", flag: "--tag", count: 2 },
+    });
+    const once = await explainArgs(command, ["--tag", "a", "out", "hidden"], { env: {} });
+    expect(byName(once, "tag").source).toEqual({ kind: "cli", flag: "--tag" });
+    expect(byName(explained, "meta")).toMatchObject({
+      value: { a: 1 },
+      source: { kind: "cli", flag: "--meta" },
+    });
+    expect(byName(explained, "verbose")).toEqual({
+      name: "verbose",
+      kind: "option",
+      flag: "--no-verbose",
+      status: "set",
+      source: { kind: "cli", flag: "--no-verbose" },
+      value: false,
+      shadowed: [{ source: { kind: "default" }, value: true }],
+    });
+    expect(byName(explained, "DEST")).toMatchObject({
+      kind: "argument",
+      status: "set",
+      value: "out",
+      source: { kind: "cli", position: 1 },
+    });
+    expect(byName(explained, "NOTE")).toMatchObject({
+      value: "note",
+      source: { kind: "cli", position: 3 },
+    });
+    expect(byName(explained, "FILES")).toMatchObject({
+      value: ["file-a", "file-b"],
+      source: { kind: "cli", position: 4 },
+    });
+
+    const optional = await explainArgs(command, ["out", "hidden"], { env: {} });
+    expect(byName(optional, "FILES")).toEqual({
+      name: "FILES",
+      kind: "argument",
+      status: "unset",
+      shadowed: [],
+    });
+  });
+
+  it("redacts secret options and positionals without inferring secrecy from the name", async () => {
+    const explained = await explainArgs(
+      command,
+      [
+        "--password",
+        "visible-password",
+        "--token",
+        SECRET,
+        "--tags",
+        "secret-a",
+        "--tags",
+        "secret-b",
+        "--bag",
+        JSON.stringify({ token: OBJECT_SECRET }),
+        "out",
+        "positional-secret",
+        "note",
+      ],
+      { env, config },
+    );
+    expect(explained.ok).toBe(true);
+    expect(byName(explained, "password")).toMatchObject({
+      value: "visible-password",
+      status: "set",
+    });
+    expect(byName(explained, "password")).not.toHaveProperty("redacted");
+
+    const token = byName(explained, "token");
+    expect(token).toEqual({
+      name: "token",
+      kind: "option",
+      flag: "--token",
+      status: "set",
+      source: { kind: "cli", flag: "--token" },
+      redacted: true,
+      shadowed: [
+        { source: { kind: "env", name: "HACKSH_CFG_TOKEN" }, redacted: true },
+        {
+          source: {
+            kind: "config",
+            scope: "project",
+            file: "/proj/hacksh-cfg.config.json",
+            keyPath: ["token"],
+          },
+          redacted: true,
+        },
+        {
+          source: { kind: "config", scope: "user", file: "/home/config.json", keyPath: ["token"] },
+          redacted: true,
+        },
+        { source: { kind: "default" }, redacted: true },
+      ],
+    });
+    expect(token).not.toHaveProperty("value");
+    expect(byName(explained, "tags")).toMatchObject({
+      redacted: true,
+      source: { kind: "cli", flag: "--tags", count: 2 },
+    });
+    expect(byName(explained, "tags")).not.toHaveProperty("value");
+    expect(byName(explained, "bag")).toMatchObject({ redacted: true });
+    expect(byName(explained, "bag")).not.toHaveProperty("value");
+    expect(byName(explained, "bag").shadowed[0]).toEqual({
+      source: {
+        kind: "config",
+        scope: "project",
+        file: "/proj/hacksh-cfg.config.json",
+        keyPath: ["bag"],
+      },
+      redacted: true,
+    });
+    expect(byName(explained, "TOKEN")).toEqual({
+      name: "TOKEN",
+      kind: "argument",
+      status: "set",
+      source: { kind: "cli", position: 2 },
+      redacted: true,
+      shadowed: [],
+    });
+
+    const rendered = renderProvenance(explained);
+    const serialized = JSON.stringify(explained);
+    for (const secret of [
+      SECRET,
+      SECRET_FILE,
+      SECRET_DEFAULT,
+      OBJECT_SECRET,
+      "secret-a",
+      "secret-b",
+      "positional-secret",
+      "secret-from-user",
+    ]) {
+      expect(rendered).not.toContain(secret);
+      expect(serialized).not.toContain(secret);
+    }
+    expect(rendered).toContain("[REDACTED]");
+    expect(rendered).toContain("visible-password");
+    expect(rendered).toContain("HACKSH_CFG_TOKEN");
+    expect(summarizeUsage(command).options.find((option) => option.name === "token")).toMatchObject(
+      {
+        secret: true,
+        env: "HACKSH_CFG_TOKEN",
+      },
+    );
+    expect(
+      summarizeUsage(command).options.find((option) => option.name === "token"),
+    ).not.toHaveProperty("defaultValue");
+    expect(renderUsage(command)).not.toContain(SECRET_DEFAULT);
+    expect(renderUsage(command)).toContain("HACKSH_CFG_TOKEN");
+    expect(
+      describeCommandTree(command).options.find((option) => option.name === "token"),
+    ).not.toHaveProperty("defaultValue");
+    expect(
+      describeCommandTree(command).arguments.find((argument) => argument.name === "TOKEN"),
+    ).toMatchObject({
+      secret: true,
+    });
+    expectTypeOf<UsageOptionSummary["secret"]>().toEqualTypeOf<boolean>();
+    expectTypeOf<UsageArgumentSummary["secret"]>().toEqualTypeOf<boolean>();
+  });
+
+  it("keeps provenance when validation fails and throws definition and routing errors elsewhere", async () => {
+    const invalid = await explainArgs(command, ["--port", "nope", "out", "note", "hidden"], {
+      env: {},
+    });
+    expect(invalid.ok).toBe(false);
+    expect(invalid.issues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ option: "port", reason: "invalid-value" }),
+      ]),
+    );
+    expect(byName(invalid, "port")).toMatchObject({
+      status: "set",
+      value: "nope",
+      source: { kind: "cli", flag: "--port" },
+    });
+
+    const missing = await explainArgs(command, ["--profile"], { env: {} });
+    expect(missing.ok).toBe(false);
+    expect(missing.issues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ option: "profile", reason: "missing-value" }),
+      ]),
+    );
+    expect(byName(missing, "profile").value).toBeUndefined();
+
+    const brokenJson = await explainArgs(command, ["--meta", "nope", "out", "note", "hidden"], {
+      env: {},
+    });
+    expect(brokenJson.ok).toBe(false);
+    expect(brokenJson.issues).toEqual(
+      expect.arrayContaining([expect.objectContaining({ option: "meta", reason: "invalid-json" })]),
+    );
+
+    const collided = defineCommand({
+      name: "app",
+      args: z.object({
+        one: z.string().meta({ env: "SHARED" }),
+        two: z.string().meta({ env: "SHARED" }),
+      }),
+    });
+    await expect(explainArgs(collided, [], { env: {} })).rejects.toThrow(TypeError);
+    expect(() =>
+      defineCommand({
+        args: z.object({ token: z.string().meta({ secret: "yes" } as never) }),
+      }),
+    ).toThrow(TypeError);
+  });
+
+  it("renders adopted values, sources, and shadowed candidates", async () => {
+    const explained = await explainArgs(
+      command,
+      ["--profile", "from-cli", "out", "hidden", "note"],
+      { env, config },
+    );
+    expect(renderProvenance(explained)).toBe(`hacksh-cfg
+  --profile  from-cli  cli --profile
+    shadowed:
+      env HACKSH_CFG_PROFILE  from-env
+      project /proj/hacksh-cfg.config.json profile  from-project
+      user /home/config.json profile  from-user
+      default  fallback
+  --port  8080  project /proj/hacksh-cfg.config.json port
+    shadowed:
+      user /home/config.json port  7
+  --note  (unset)
+  --tag  (unset)
+  --meta  (unset)
+  --verbose  true  default
+  --password  (unset)
+  --token  [REDACTED]  env HACKSH_CFG_TOKEN
+    shadowed:
+      project /proj/hacksh-cfg.config.json token  [REDACTED]
+      user /home/config.json token  [REDACTED]
+      default  [REDACTED]
+  --tags  (unset)
+  --bag  [REDACTED]  project /proj/hacksh-cfg.config.json bag
+  DEST  out  cli position 1
+  TOKEN  [REDACTED]  cli position 2
+  NOTE  note  cli position 3
+  FILES  (unset)`);
+    expectTypeOf(explained).toEqualTypeOf<ArgsExplanation>();
+  });
+});
+
+describe("explainCommand", () => {
+  it("explains nested segments, preserves lifted flags, and does not run", async () => {
+    const ran = vi.fn();
+    const serve = defineCommand({
+      args: z.object({ name: z.string() }),
+      run: ran,
+    });
+    const root = defineCommand({
+      name: "app",
+      args: z.object({
+        repo: z.string().optional().meta({ alias: "r" }),
+        verbose: z.boolean().default(false).meta({ alias: "v" }),
+      }),
+      subCommands: { serve },
+      run: ran,
+    });
+
+    const explained = await explainCommand(root, ["--verbose", "serve", "--name", "demo"], {
+      env: {},
+    });
+    expect(ran).not.toHaveBeenCalled();
+    expect(explained.ok).toBe(true);
+    expect(explained.commandPath).toEqual(["serve"]);
+    expect(explained.segments.map((segment) => segment.commandPath)).toEqual([[], ["serve"]]);
+    expect(byName(explained.segments[0]!, "verbose")).toMatchObject({
+      flag: "--verbose",
+      value: true,
+      source: { kind: "cli", flag: "--verbose" },
+    });
+    expect(explained.segments[0]!.values.map((item) => item.name)).not.toContain("name");
+    expect(byName(explained.segments[1]!, "name")).toMatchObject({ value: "demo" });
+    expect(explained.segments[1]!.values.map((item) => item.name)).not.toContain("verbose");
+    expect(renderProvenance(explained)).toBe(`(root)
+  --repo  (unset)
+  --verbose  true  cli --verbose
+    shadowed:
+      default  false
+
+serve
+  --name  demo  cli --name`);
+
+    const after = await explainCommand(root, ["serve", "-v", "--name", "demo"], { env: {} });
+    expect(byName(after.segments[0]!, "verbose").flag).toBe("-v");
+    expect(byName(after.segments[0]!, "verbose").source).toEqual({ kind: "cli", flag: "-v" });
+    expect(byName(after.segments[1]!, "name").value).toBe("demo");
+
+    const both = await explainCommand(
+      root,
+      ["--repo", "earlier", "serve", "-r", "later", "--name", "demo"],
+      { env: {} },
+    );
+    expect(byName(both.segments[0]!, "repo")).toMatchObject({
+      flag: "-r",
+      value: "later",
+      source: { kind: "cli", flag: "-r" },
+      shadowed: [{ source: { kind: "cli", flag: "--repo" }, value: "earlier" }],
+    });
+    expect(ran).not.toHaveBeenCalled();
+    expectTypeOf(explained).toEqualTypeOf<CommandExplanation>();
+  });
+
+  it("explains a command that has no run and loads config without executing", async () => {
+    const ran = vi.fn();
+    const child = defineCommand({
+      args: z.object({ name: z.string().optional() }),
+    });
+    const root = defineCommand({
+      name: "app",
+      args: z.object({ profile: z.string().default("fallback") }),
+      subCommands: { child },
+      run: ran,
+    });
+    const bare = await explainCommand(root, ["child"], { env: {} });
+    expect(bare.ok).toBe(true);
+    expect(byName(bare.segments[1]!, "name").status).toBe("unset");
+    expect(ran).not.toHaveBeenCalled();
+
+    await withTemp(async (dir) => {
+      const home = join(dir, "home");
+      const work = join(dir, "work");
+      await mkdir(join(home, ".config", "app"), { recursive: true });
+      await mkdir(work, { recursive: true });
+      await writeFile(join(work, "app.config.json"), JSON.stringify({ profile: "from-project" }));
+      await writeFile(
+        join(home, ".config", "app", "config.json"),
+        JSON.stringify({ profile: "from-user" }),
+      );
+      const loaded = await explainCommand(root, ["child"], {
+        env: {},
+        config: true,
+        cwd: work,
+        homeDir: home,
+        platform: "linux",
+      });
+      expect(byName(loaded.segments[0]!, "profile")).toMatchObject({
+        value: "from-project",
+        source: {
+          kind: "config",
+          scope: "project",
+          file: join(work, "app.config.json"),
+          keyPath: ["profile"],
+        },
+      });
+      expect(byName(loaded.segments[0]!, "profile").shadowed).toEqual([
+        {
+          source: {
+            kind: "config",
+            scope: "user",
+            file: join(home, ".config", "app", "config.json"),
+            keyPath: ["profile"],
+          },
+          value: "from-user",
+        },
+        { source: { kind: "default" }, value: "fallback" },
+      ]);
+      const skipped = await explainCommand(root, ["child"], {
+        env: {},
+        cwd: work,
+        homeDir: home,
+        platform: "linux",
+      });
+      expect(byName(skipped.segments[0]!, "profile").value).toBe("fallback");
+
+      await writeFile(join(work, "app.config.json"), "{");
+      await expect(
+        explainCommand(root, ["child"], {
+          env: {},
+          config: true,
+          cwd: work,
+          homeDir: home,
+          platform: "linux",
+        }),
+      ).rejects.toBeInstanceOf(HackshConfigError);
+    });
+    expect(ran).not.toHaveBeenCalled();
+  });
+
+  it("throws HackshUsageError for an unknown command", async () => {
+    const root = defineCommand({
+      name: "app",
+      subCommands: { serve: defineCommand({ run() {} }) },
+    });
+    await expect(explainCommand(root, ["missing"], { env: {} })).rejects.toBeInstanceOf(
+      HackshUsageError,
+    );
+  });
+});

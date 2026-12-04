@@ -64,8 +64,24 @@ export type {
   WaitOptions,
 } from "./prompts.ts";
 export { parseArgs } from "./parser.ts";
-export { runCommand, runMain } from "./run.ts";
-export type { OutputOptions, RunCommandOptions, RunMainOptions } from "./run.ts";
+export type { ParseArgsOptions } from "./parser.ts";
+export { explainArgs, renderProvenance } from "./provenance.ts";
+export type {
+  ArgsExplanation,
+  CommandExplanation,
+  CommandSegmentExplanation,
+  ShadowedValue,
+  ValidationIssue,
+  ValueExplanation,
+  ValueSource,
+} from "./provenance.ts";
+export { explainCommand, runCommand, runMain } from "./run.ts";
+export type {
+  ExplainCommandOptions,
+  OutputOptions,
+  RunCommandOptions,
+  RunMainOptions,
+} from "./run.ts";
 export { describeCommandTree, renderUsage, showUsage, summarizeUsage } from "./usage.ts";
 export type {
   CommandTreeNode,

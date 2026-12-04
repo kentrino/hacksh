@@ -45,6 +45,7 @@ import { POSITIONALS_KEY } from "./schema.ts";
 import { createStdin } from "./stdin.ts";
 import { TerminalLock } from "./terminal.ts";
 import { selectOutputPrinter, type OutputOptions } from "./output.ts";
+import { explainResolvedArgs, type CommandExplanation } from "./provenance.ts";
 import { showUsage } from "./usage.ts";
 
 export type { OutputOptions } from "./output.ts";
@@ -388,6 +389,52 @@ export type RunCommandOptions<Data = unknown> = OutputOptions &
   RunCommandFields &
   ConfigRunOptions &
   DataOption<Data>;
+
+export interface ExplainCommandOptions extends ConfigRunOptions {
+  readonly env?: Readonly<Record<string, string | undefined>>;
+}
+
+/**
+ * Explain a routed invocation without calling `run`, prompting, or writing output.
+ * Config loads with the same rules as `runCommand`. Validation returns `ok: false`.
+ */
+export async function explainCommand(
+  root: AnyCommandDef,
+  argv: readonly string[],
+  options?: ExplainCommandOptions,
+): Promise<CommandExplanation> {
+  const env = options?.env ?? process.env;
+  const resolved = resolveCommand(root, [...argv]);
+  const loadedConfig = await invocationConfig(root, env, {
+    cwd: options?.cwd,
+    homeDir: options?.homeDir,
+    platform: options?.platform,
+    config: options?.config,
+  });
+  const segments: CommandExplanation["segments"][number][] = [];
+  const issues: CommandExplanation["issues"][number][] = [];
+  for (const [index, segment] of resolved.segments.entries()) {
+    const explained = await explainResolvedArgs(
+      segment.command,
+      segment.rawArgs,
+      segment.tokenized,
+      env,
+      commandEnvPath(segment.command),
+      loadedConfig,
+    );
+    segments.push({
+      commandPath: resolved.commandPath.slice(0, index),
+      values: explained.values,
+    });
+    issues.push(...explained.issues);
+  }
+  return {
+    ok: issues.length === 0,
+    commandPath: resolved.commandPath,
+    segments,
+    issues,
+  };
+}
 
 async function invocationConfig(
   root: AnyCommandDef,

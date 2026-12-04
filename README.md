@@ -1106,6 +1106,15 @@ and `opaque: true` when a check, refinement, or transform is not expressed by th
 those options under `ROOT OPTIONS` after `OPTIONS`. `describeCommandTree` does not reject colliding
 option names. Its nodes omit `rootOptions`.
 
+`explainArgs(command, argv, options)` explains that same segment. It returns `ArgsExplanation`
+with `ok: false` and `issues` when validation fails, and it does not throw `HackshValidationError`.
+Pass `env` to read environment variables and `config` as a `LoadedConfig`. It does not route
+subcommands or read config files. `explainCommand(root, argv, options)` routes like `runCommand`,
+loads config with the same rules, and explains each ancestor segment before the leaf. It never calls
+`run`. `renderProvenance` prints each adopted value, its source, and the shadowed candidates in
+priority order. `.meta({ secret: true })` on an option or positional argument omits that raw value
+from provenance and from help defaults. The environment variable name stays visible.
+
 `describeCommandTree(command)` returns that command and its nested subcommands as `CommandTreeNode`
 values. Each node has the invocation `commandPath`, `hidden`, `runnable`, the resolved
 `allowUnknownArgs` value, and the same argument and option summaries as `summarizeUsage`. Hidden

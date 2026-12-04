@@ -41,6 +41,13 @@ function optionNote(
   return undefined;
 }
 
+function defaultField(info: { secret: boolean; defaultValue: unknown }): {
+  defaultValue?: unknown;
+} {
+  if (info.secret || info.defaultValue === undefined) return {};
+  return { defaultValue: summarizeErrors(info.defaultValue) };
+}
+
 function formatDefault(value: unknown): string {
   if (typeof value === "string") return value;
   if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") {
@@ -65,6 +72,7 @@ export interface UsageArgumentSummary {
   description?: string;
   choices?: readonly string[];
   defaultValue?: unknown;
+  secret: boolean;
 }
 
 export interface UsageOptionSummary {
@@ -85,6 +93,7 @@ export interface UsageOptionSummary {
   choices?: readonly string[];
   defaultValue?: unknown;
   env?: string;
+  secret: boolean;
 }
 
 export interface UsageCommandSummary {
@@ -187,9 +196,8 @@ function describeCommand(command: AnyCommandDef): DescribedCommand {
       ...inputFields(schema),
       ...(info.description === undefined ? {} : { description: info.description }),
       ...(info.choices === undefined ? {} : { choices: info.choices }),
-      ...(info.defaultValue === undefined
-        ? {}
-        : { defaultValue: summarizeErrors(info.defaultValue) }),
+      ...defaultField(info),
+      secret: info.secret,
     };
   });
   if (positionals?.rest) {
@@ -201,6 +209,8 @@ function describeCommand(command: AnyCommandDef): DescribedCommand {
       ...inputFields(positionals.rest.schema, restOpaque),
       ...(info.description === undefined ? {} : { description: info.description }),
       ...(info.choices === undefined ? {} : { choices: info.choices }),
+      ...defaultField(info),
+      secret: info.secret,
     });
   }
 
@@ -229,10 +239,9 @@ function describeCommand(command: AnyCommandDef): DescribedCommand {
         repeatable: form === "repeatable",
         ...(info.description === undefined ? {} : { description: info.description }),
         ...(info.choices === undefined ? {} : { choices: info.choices }),
-        ...(info.defaultValue === undefined
-          ? {}
-          : { defaultValue: summarizeErrors(info.defaultValue) }),
+        ...defaultField(info),
         ...(envName === undefined ? {} : { env: envName }),
+        secret: info.secret,
       };
     });
 
