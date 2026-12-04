@@ -48,7 +48,16 @@ export type {
   WaitPromptState,
 } from "./printer.ts";
 export type { LogKind, LogLevel, LogProperties, LogRecord } from "./logger.ts";
-export type { HackshErrorKind, HackshErrorSummary, ValidationIssueSummary } from "./errors.ts";
+export type {
+  HackshErrorKind,
+  HackshErrorSummary,
+  HackshPromptErrorReason,
+  HackshUsageErrorReason,
+  PromptErrorDetails,
+  UsageErrorDetails,
+  ValidationIssueReason,
+  ValidationIssueSummary,
+} from "./errors.ts";
 export type {
   InputValueType,
   UsageArgumentSummary,

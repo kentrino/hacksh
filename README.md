@@ -948,9 +948,14 @@ await runCommand(main, ["--help"], { printer });
 The current events are `usage`, `version`, `error`, `log`, `prompt`, `output`, and `exec`. Usage events include the resolved
 command's schema-free name, version, description, synopsis, arguments, options, and visible child
 commands, plus rendered text and the intended `stdout` or `stderr` stream. Version events include
-the version string. Error events contain a schema-free summary with an explicit `kind`, structured
-validation issues, standard `Error` fields, custom enumerable properties, and recursively
-canonical causes; log events contain the structured record described above. Prompt events contain
+the version string. Error events contain a schema-free summary with an explicit `kind`, standard
+`Error` fields, custom enumerable properties, and recursively canonical causes. A usage error adds
+`reason` and, when the command path is known, `usage` with `commandPath`. An unknown command also
+adds `token` and the visible `candidates`. A prompt error adds `reason` and `prompt` on the summary.
+A validation error uses `reason` `invalid-arguments` and lists issues. Each issue has a hacksh
+`reason` and may name `option`, `positional`, or `env`. Zod's `code`, `path`, and `details` stay on
+the issue and can change with the Zod version. Summaries omit Zod's raw `input`. Log events contain
+the structured record described above. Prompt events contain
 the prompt kind, status, current value or choices, placeholder, and validation message. Output
 events carry `kind: "text"` with `text` or `kind: "json"` with `data`. Printer calls are serialized, may be asynchronous, and are
 drained before `runCommand` or `runMain` completes or exits. A printer rejection rejects
@@ -1004,10 +1009,17 @@ await showUsage(main, {
 
 - `HackshError` — base class for expected CLI failures. Extend it for application-specific errors;
   all error classes below inherit from it.
-- `HackshUsageError` — routing and usage failures (such as an unknown subcommand).
+- `HackshUsageError` — routing and usage failures (such as an unknown subcommand). `reason` is
+  `unknown-command`, `missing-command`, or `invalid-arguments`. `usage` is set when a command path
+  is supplied, and then carries `commandPath`, plus `token` and visible `candidates` for an unknown
+  command.
 - `HackshValidationError` — argument and option validation failures, whose `issues` identify CLI
-  names such as `--repo` or `<PR>` and rejected unknown tokens in `issues[].arg`.
-- `HackshPromptError` — interactive prompt failures, with structured `reason` and `prompt` fields.
+  names such as `--repo` or `<PR>` and rejected unknown tokens in `issues[].arg`. Each issue has a
+  hacksh `reason` (`missing-value`, `unexpected-value`, `invalid-boolean`, `unexpected-argument`,
+  `missing-argument`, or `invalid-value`) and may name `option`, `positional`, or `env`. Zod's
+  `code`, `path`, and `details` are not a stable contract.
+- `HackshPromptError` — interactive prompt failures. Summaries place `reason` and `prompt` on the
+  summary itself.
 - `HackshExecError` — external command failures when `reject` is not `false`, with the full failure
   in `error.result`.
 - `HackshExitError` — thrown by a command handler to exit with a specific status code (`0`–`255`)

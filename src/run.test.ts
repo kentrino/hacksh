@@ -1091,7 +1091,16 @@ describe("runMain", () => {
     await expect(runMain(defineCommand({ name: "empty" }), { output: "pretty" })).rejects.toThrow(
       "stopped",
     );
-    expect(error).toHaveBeenCalledWith("■  No command specified");
+    expect(error).toHaveBeenCalledWith(
+      [
+        "■  No command specified",
+        "│    reason: missing-command",
+        "│    usage: {",
+        "│        candidates: [],",
+        "│        commandPath: []",
+        "│      }",
+      ].join("\n"),
+    );
     expect(error).toHaveBeenCalledWith(expect.stringContaining("USAGE empty"));
     error.mockClear();
 

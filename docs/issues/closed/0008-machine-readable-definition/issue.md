@@ -46,7 +46,7 @@ terminal-output の実装により、`summarizeUsage` と JSON の `usage` イ�
 - `src/schema.ts` — 引数情報の取得（`readArgInfo`, `readPositionals`）
 - `src/run.ts` — `resolveCommand` の降下・ルーティング処理
 - `src/environment.ts` — 環境変数パス登録と名前導出
-- `docs/issues/open/0009-structured-cli-errors/issue.md`
+- `docs/issues/closed/0009-structured-cli-errors/issue.md`
 - `docs/issues/closed/0030-argument-environment/issue.md`
 - `docs/issues/parked/0004-lazy-command-definitions/issue.md`
 - `docs/issues/parked/0031-shell-completion/issue.md`

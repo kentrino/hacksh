@@ -8,9 +8,13 @@ export {
   HackshUsageError,
   HackshValidationError,
   type HackshPromptErrorReason,
+  type HackshUsageErrorOptions,
+  type HackshUsageErrorReason,
   type PromptErrorDetails,
   type PromptKind,
   type HackshIssue,
+  type UsageErrorDetails,
+  type ValidationIssueReason,
 } from "./errors.ts";
 export type {
   Exec,

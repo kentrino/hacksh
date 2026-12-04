@@ -5,22 +5,25 @@ import { defineCommand, HackshValidationError, parseArgs, runCommand } from "./i
 const printer = { print: () => undefined };
 
 describe("unknown argument policy", () => {
-  it.each(["--typo", "--typo=value", "-x", "-xy", "overflow"])(
-    "rejects %s before schema transforms and the handler",
-    async (token) => {
-      const transform = vi.fn((value: string) => value);
-      const run = vi.fn(() => undefined);
-      const command = defineCommand({
-        args: z.object({ positionals: z.tuple([z.string().transform(transform)]) }),
-        run,
-      });
-      await expect(runCommand(command, ["one", token], { printer })).rejects.toMatchObject({
-        issues: [{ arg: token, message: "unexpected argument" }],
-      });
-      expect(transform).not.toHaveBeenCalled();
-      expect(run).not.toHaveBeenCalled();
-    },
-  );
+  it.each([
+    ["--typo", "--typo"],
+    ["--typo=value", "--typo"],
+    ["-x", "-x"],
+    ["-xy", "-xy"],
+    ["overflow", "overflow"],
+  ])("rejects %s before schema transforms and the handler", async (token, arg) => {
+    const transform = vi.fn((value: string) => value);
+    const run = vi.fn(() => undefined);
+    const command = defineCommand({
+      args: z.object({ positionals: z.tuple([z.string().transform(transform)]) }),
+      run,
+    });
+    await expect(runCommand(command, ["one", token], { printer })).rejects.toMatchObject({
+      issues: [{ arg, message: "unexpected argument", reason: "unexpected-argument" }],
+    });
+    expect(transform).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+  });
 
   it("rejects unknown input without a schema and preserves every offending token", async () => {
     const run = vi.fn(() => undefined);

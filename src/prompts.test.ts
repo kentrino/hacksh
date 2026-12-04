@@ -1119,18 +1119,18 @@ describe("noninteractive prompt subprocess", () => {
     expect(result.stderr).toContain("staging");
     expect(result.stderr).toContain("production");
     if (_name === "JSON") {
-      expect(JSON.parse(result.stderr)).toMatchObject({
+      const event = JSON.parse(result.stderr);
+      expect(event.error).not.toHaveProperty("properties");
+      expect(event).toMatchObject({
         type: "error",
         error: {
           kind: "prompt",
           name: "HackshPromptError",
-          properties: {
-            reason: "non-interactive",
-            prompt: {
-              kind: "select",
-              message: "Environment",
-              choices: ["staging", "production"],
-            },
+          reason: "non-interactive",
+          prompt: {
+            kind: "select",
+            message: "Environment",
+            choices: ["staging", "production"],
           },
         },
       });

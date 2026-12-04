@@ -37,4 +37,4 @@ theme: reliable-invocation
 
 - `src/parser.ts`
 - `src/run.ts`
-- `docs/issues/open/0009-structured-cli-errors/issue.md`
+- `docs/issues/closed/0009-structured-cli-errors/issue.md`

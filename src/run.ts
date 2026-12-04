@@ -117,10 +117,21 @@ export function resolveCommandRoute(root: AnyCommandDef, rawArgs: readonly strin
   }
 }
 
+function visibleCommandKeys(command: AnyCommandDef): readonly string[] {
+  return Object.entries(command.subCommands ?? {})
+    .filter(([, child]) => child.hidden !== true)
+    .map(([key]) => key);
+}
+
 function resolveCommand(root: AnyCommandDef, rawArgs: string[]): CommandRoute {
   const route = resolveCommandRoute(root, rawArgs);
   if (route.unknownToken !== undefined) {
-    throw new HackshUsageError(`Unknown command \`${route.unknownToken}\``, route.command);
+    throw new HackshUsageError(`Unknown command \`${route.unknownToken}\``, route.command, {
+      reason: "unknown-command",
+      commandPath: route.commandPath,
+      token: route.unknownToken,
+      candidates: visibleCommandKeys(route.command),
+    });
   }
   assertUniqueEnvNames(
     route.segments.map(({ command }) => ({ command, path: commandEnvPath(command) })),
@@ -149,13 +160,14 @@ async function executeCommand<S extends ArgsSchema>(
     return 0;
   }
 
-  for (const parent of resolved.parents) {
+  for (const [index, parent] of resolved.parents.entries()) {
     await parseCommandArgs(
       parent.command,
       parent.rawArgs,
       parent.tokenized,
       argEnv,
       commandEnvPath(parent.command),
+      resolved.commandPath.slice(0, index),
     );
   }
   const parsed = await parseCommandArgs(
@@ -164,9 +176,14 @@ async function executeCommand<S extends ArgsSchema>(
     resolved.tokenized,
     argEnv,
     commandEnvPath(resolved.command),
+    resolved.commandPath,
   );
   if (!resolved.command.run) {
-    throw new HackshUsageError("No command specified", resolved.command);
+    throw new HackshUsageError("No command specified", resolved.command, {
+      reason: "missing-command",
+      commandPath: resolved.commandPath,
+      candidates: visibleCommandKeys(resolved.command),
+    });
   }
   signal.throwIfAborted();
   const category = resolved.segments.flatMap(({ command }) =>

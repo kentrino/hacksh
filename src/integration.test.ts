@@ -237,10 +237,8 @@ describe("terminal output integration", () => {
       type: "error",
       error: {
         kind: "prompt",
-        properties: {
-          reason: "non-interactive",
-          prompt: { kind: "confirm", message: "Continue?" },
-        },
+        reason: "non-interactive",
+        prompt: { kind: "confirm", message: "Continue?" },
       },
     });
     expect(input.isRaw).toBe(false);
