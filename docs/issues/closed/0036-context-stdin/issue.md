@@ -24,6 +24,18 @@ theme: new-feature
 - テスト時に文字列や配列から簡易に `stdin` を渡せるヘルパーを用意するか（0029 との連携）。
 - 入出力スキーマ宣言・パイプ事前検証（0037）とどう接続するか。
 
+# Resolution
+
+`CommandContext.stdin` は、その呼び出しに渡した stdin からテキスト、JSON、行、JSON Lines を読む。`isTTY` は注入したストリームの値であり、`process.stdin` は見ない。
+
+TTY で `allowTTY` がない読み取りは `HackshStdinError`（`reason: "tty"`）になる。空の JSON は `empty`。`readText()` の即時 EOF は `""`。`readLines()` は末尾の改行で空行を足さない。JSON Lines の空行は捨て、構文エラーとスキーマエラーは 1 始まりの `line` を持つ。
+
+読み取りは一度だけである。実行中の重複は `overlapping`、終了後の再読み取りは `consumed`。読み取り中は端末ロックを取るので、`prompt` と `exec(..., { stdin: "inherit" })` は重ならない。EOF まで読んだあとの inherit はできる。途中で止めた、または `signal` で中断したあとの inherit はできない。中断時はリスナーを外し、`pause()` する。`destroy()` は呼ばない。
+
+`HackshStdinError` は `HackshError` の子なので、報告時に usage は出ない。要約は `reason` と、あるときは `line` と `issues` をトップレベルに置く。
+
+`hacksh/testing` の `createStubStdin` と `runTestCommand` の `stdin` は文字列、JSON、行、JSON Lines を受け取る。`runCommand` の `stdin` は `TerminalInput` のまま。0037 のパイプ事前検証とは接続していない。
+
 # Related Files
 
 - `src/command.ts` — `CommandContext`

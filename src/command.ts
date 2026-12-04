@@ -3,6 +3,7 @@ import type { Output } from "./command-output.ts";
 import type { Exec } from "./exec.ts";
 import type { Logger } from "./logger.ts";
 import type { Prompter } from "./prompts.ts";
+import type { Stdin } from "./stdin.ts";
 import { aliasList, kebabCase } from "./options.ts";
 import {
   isArrayInput,
@@ -30,6 +31,7 @@ export interface CommandContext<S extends ArgsSchema, Data = unknown, Root = unk
   logger: Logger;
   prompt: Prompter;
   exec: Exec;
+  stdin: Stdin;
   signal: AbortSignal;
   data: Data;
 }

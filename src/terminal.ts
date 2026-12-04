@@ -1,4 +1,4 @@
-export type TerminalOwner = "prompt" | "exec";
+export type TerminalOwner = "prompt" | "exec" | "stdin";
 
 export class TerminalLock {
   #owner: TerminalOwner | undefined;

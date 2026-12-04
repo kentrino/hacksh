@@ -40,6 +40,7 @@ import {
 } from "./printer.ts";
 import { PromptController, type Prompter } from "./prompts.ts";
 import { POSITIONALS_KEY } from "./schema.ts";
+import { createStdin } from "./stdin.ts";
 import { TerminalLock } from "./terminal.ts";
 import { selectOutputPrinter, type OutputOptions } from "./output.ts";
 import { showUsage } from "./usage.ts";
@@ -292,11 +293,13 @@ async function executeCommand<Data>(
     command.name === undefined ? [] : [command.name],
   );
   output.setCategory(category);
+  const stdin = createStdin(output.input, output.terminal, signal);
   const execContext: ExecContext = {
     env,
     mode: { format: output.format, interactive: output.interactive },
     print: (event) => printer.print(event),
     terminal: output.terminal,
+    blocksInheritedStdin: () => stdin.blocksInheritedStdin,
     signal,
   };
   const result = await runWithExecContext(execContext, () =>
@@ -321,6 +324,7 @@ async function executeCommand<Data>(
           signal,
         }),
       exec: hooks?.exec ?? createExec(execContext),
+      stdin,
       signal,
       data,
     }),

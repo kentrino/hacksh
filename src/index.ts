@@ -10,9 +10,13 @@ export {
   HackshExecError,
   HackshExitError,
   HackshPromptError,
+  HackshStdinError,
   HackshUsageError,
   HackshValidationError,
   type HackshPromptErrorReason,
+  type HackshStdinErrorOptions,
+  type StdinErrorReason,
+  type StdinIssue,
   type HackshUsageErrorOptions,
   type HackshUsageErrorReason,
   type PromptErrorDetails,
@@ -32,6 +36,7 @@ export type {
   ExecSkipped,
   ExecSuccess,
 } from "./exec.ts";
+export type { Stdin, StdinReadOptions } from "./stdin.ts";
 export type { Output } from "./command-output.ts";
 export type {
   LogDestination,

@@ -13,7 +13,7 @@ import type {
   TextPromptState,
   WaitPromptState,
 } from "./printer.ts";
-import { TerminalLock } from "./terminal.ts";
+import { TerminalLock, type TerminalOwner } from "./terminal.ts";
 
 export interface SelectOption<T extends string> {
   value: T;
@@ -100,6 +100,12 @@ function details(
     message: normalizedMessage,
     ...(choices === undefined ? {} : { choices }),
   };
+}
+
+function terminalInUseMessage(owner: TerminalOwner | undefined): string {
+  if (owner === "exec") return "A command is using the terminal";
+  if (owner === "stdin") return "Standard input is being read";
+  return "Another prompt is already active";
 }
 
 function promptError(
@@ -263,13 +269,7 @@ export class PromptController implements Prompter {
     }
     const input = asInput(this.#inputValue, prompt);
     if (!this.#terminal.acquire("prompt")) {
-      throw promptError(
-        "overlapping",
-        prompt,
-        this.#terminal.owner === "exec"
-          ? "A command is using the terminal"
-          : "Another prompt is already active",
-      );
+      throw promptError("overlapping", prompt, terminalInUseMessage(this.#terminal.owner));
     }
     let originallyFlowing = false;
     let rawChanged = false;
@@ -443,13 +443,7 @@ export class PromptController implements Prompter {
       throw promptError("aborted", prompt, "Prompt aborted", this.#signal.reason);
     }
     if (!this.#terminal.acquire("prompt")) {
-      throw promptError(
-        "overlapping",
-        prompt,
-        this.#terminal.owner === "exec"
-          ? "A command is using the terminal"
-          : "Another prompt is already active",
-      );
+      throw promptError("overlapping", prompt, terminalInUseMessage(this.#terminal.owner));
     }
 
     let frame = 0;

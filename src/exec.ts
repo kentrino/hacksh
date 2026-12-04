@@ -108,6 +108,8 @@ export interface ExecContext {
   mode: { format: OutputFormat; interactive: boolean };
   print(event: ExecPrintEvent): void | Promise<void>;
   terminal: TerminalLock;
+  /** True while this invocation's stdin read is in progress or stopped before EOF. */
+  blocksInheritedStdin?: () => boolean;
   signal: AbortSignal;
 }
 
@@ -598,6 +600,10 @@ async function execute(
   const stdio = commandStdio(plan);
   const blocked = blockedReason(plan, context, stdio);
   if (blocked) return complete(plan, emptyFailure(plan, blocked));
+
+  if (stdio.stdin === "inherit" && context.blocksInheritedStdin?.()) {
+    return complete(plan, emptyFailure(plan, "overlapping"));
+  }
 
   const holdTerminal = usesTerminal(plan, stdio);
   if (holdTerminal && !context.terminal.acquire("exec")) {

@@ -114,6 +114,44 @@ export interface PromptErrorDetails {
   choices?: readonly string[];
 }
 
+export type StdinErrorReason =
+  | "tty"
+  | "empty"
+  | "invalid-json"
+  | "invalid-value"
+  | "consumed"
+  | "overlapping"
+  | "aborted"
+  | "input-error";
+
+/** One schema failure from `stdin.readJson` or `stdin.readJsonLines`. */
+export interface StdinIssue {
+  message: string;
+  path: readonly PropertyKey[];
+  code?: string;
+}
+
+export interface HackshStdinErrorOptions extends ErrorOptions {
+  /** 1-based line number for a JSON Lines failure. */
+  line?: number;
+  issues?: readonly StdinIssue[];
+}
+
+/** Standard input could not be read. Reporting this error does not print usage. */
+export class HackshStdinError extends HackshError {
+  readonly reason: StdinErrorReason;
+  readonly line?: number;
+  readonly issues?: readonly StdinIssue[];
+
+  constructor(reason: StdinErrorReason, message: string, options?: HackshStdinErrorOptions) {
+    const { line, issues, ...errorOptions } = options ?? {};
+    super(message, errorOptions);
+    this.reason = reason;
+    if (line !== undefined) this.line = line;
+    if (issues !== undefined) this.issues = issues;
+  }
+}
+
 /** An input request that could not be completed safely. */
 export class HackshPromptError extends HackshError {
   readonly reason: HackshPromptErrorReason;
@@ -158,7 +196,7 @@ export class HackshExitError extends HackshError {
   }
 }
 
-export type HackshErrorKind = "error" | "prompt" | "usage" | "validation" | "thrown";
+export type HackshErrorKind = "error" | "prompt" | "stdin" | "usage" | "validation" | "thrown";
 
 /**
  * One validation failure in an error summary.
@@ -180,7 +218,8 @@ export interface ValidationIssueSummary {
 
 /**
  * Schema-free description of a thrown value.
- * hacksh puts `reason` and `usage` here for `HackshUsageError`, and `reason` and `prompt` here for `HackshPromptError`.
+ * hacksh puts `reason` and `usage` here for `HackshUsageError`, `reason` and `prompt` here for `HackshPromptError`,
+ * and `reason`, `line`, and `issues` here for `HackshStdinError`.
  * The same property names on any other error, including a `cause`, stay in `properties`.
  */
 export interface HackshErrorSummary {
@@ -190,6 +229,8 @@ export interface HackshErrorSummary {
   message: string;
   usage?: UsageErrorDetails;
   prompt?: PromptErrorDetails;
+  /** 1-based JSON Lines number. Set for `HackshStdinError` when the failure names a line. */
+  line?: number;
   stack?: string;
   cause?: unknown;
   issues?: readonly ValidationIssueSummary[];
@@ -293,9 +334,20 @@ function summarizeIssue(
 
 function errorKind(error: Error): HackshErrorKind {
   if (error instanceof HackshPromptError) return "prompt";
+  if (error instanceof HackshStdinError) return "stdin";
   if (error instanceof HackshValidationError) return "validation";
   if (error instanceof HackshUsageError) return "usage";
   return "error";
+}
+
+function summarizeStdinIssues(issues: readonly StdinIssue[]): ValidationIssueSummary[] {
+  return issues.map((issue) => ({
+    reason: "invalid-value",
+    arg: issue.path.length === 0 ? "stdin" : issue.path.map(String).join("."),
+    message: issue.message,
+    ...(issue.code === undefined ? {} : { code: issue.code }),
+    ...(issue.path.length === 0 ? {} : { path: [...issue.path] }),
+  }));
 }
 
 function summarizeErrorWithSeen(error: Error, seen: WeakMap<object, unknown>): HackshErrorSummary {
@@ -313,6 +365,10 @@ function summarizeErrorWithSeen(error: Error, seen: WeakMap<object, unknown>): H
   if (error instanceof HackshPromptError) {
     summary.reason = error.reason;
     summary.prompt = summarizeErrors(error.prompt, seen) as PromptErrorDetails;
+  } else if (error instanceof HackshStdinError) {
+    summary.reason = error.reason;
+    if (error.line !== undefined) summary.line = error.line;
+    if (error.issues !== undefined) summary.issues = summarizeStdinIssues(error.issues);
   } else if (error instanceof HackshUsageError) {
     if (error.reason !== undefined) summary.reason = error.reason;
     if (error.usage !== undefined) {
@@ -337,6 +393,11 @@ function summarizeErrorWithSeen(error: Error, seen: WeakMap<object, unknown>): H
   if (error instanceof HackshPromptError) {
     reserved.add("reason");
     reserved.add("prompt");
+  }
+  if (error instanceof HackshStdinError) {
+    reserved.add("reason");
+    reserved.add("line");
+    reserved.add("issues");
   }
   const properties: Record<string, unknown> = {};
   for (const key of enumerableKeys(error)) {

@@ -157,6 +157,8 @@ function errorLines(error: HackshErrorSummary): string[] {
   if (error.reason !== undefined) details.reason = error.reason;
   if (error.usage !== undefined) details.usage = error.usage;
   if (error.prompt !== undefined) details.prompt = error.prompt;
+  if (error.line !== undefined) details.line = error.line;
+  if (error.kind === "stdin" && error.issues !== undefined) details.issues = error.issues;
   if (error.cause !== undefined) details.cause = error.cause;
   if (error.value !== undefined) details.value = error.value;
   return [...lines, ...propertyLines(details)];
