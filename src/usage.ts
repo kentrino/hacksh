@@ -1,9 +1,19 @@
 import type { AnyCommandDef } from "./command.ts";
-import { commandEnvPath, optionEnvNames } from "./environment.ts";
+import { commandEnvPath, descendCommand, optionEnvNames } from "./environment.ts";
 import { summarizeErrors } from "./errors.ts";
 import { aliasList, kebabCase } from "./options.ts";
 import type { Printer, PrintStream } from "./printer.ts";
-import { POSITIONALS_KEY, readArgInfo, readPositionals, schemaShape } from "./schema.ts";
+import {
+  POSITIONALS_KEY,
+  readArgInfo,
+  readInputShape,
+  readPositionals,
+  schemaCarriesConstraint,
+  schemaShape,
+  type InputValueType,
+} from "./schema.ts";
+
+export type { InputValueType };
 
 function details(
   description: string | undefined,
@@ -37,6 +47,10 @@ export interface UsageArgumentSummary {
   name: string;
   required: boolean;
   variadic: boolean;
+  /** CLI input hint after unwrapping optional, default, prefault, nullable, readonly, and pipe input. */
+  valueType?: InputValueType;
+  /** True when the schema adds a check, refinement, or transform that the other fields do not express. */
+  opaque: boolean;
   description?: string;
   choices?: readonly string[];
   defaultValue?: unknown;
@@ -49,6 +63,10 @@ export interface UsageOptionSummary {
   /** Whether the long flag also accepts a `--no-` prefixed form. */
   negatable: boolean;
   valueName?: string;
+  /** CLI input hint after unwrapping optional, default, prefault, nullable, readonly, and pipe input. */
+  valueType?: InputValueType;
+  /** True when the schema adds a check, refinement, or transform that the other fields do not express. */
+  opaque: boolean;
   required: boolean;
   description?: string;
   choices?: readonly string[];
@@ -73,6 +91,43 @@ export interface UsageSummary {
   commands: readonly UsageCommandSummary[];
 }
 
+/**
+ * One command and its descendants.
+ *
+ * `commandPath` is empty at the command passed to `describeCommandTree`.
+ * Each child appends its subcommand key, which can differ from `name`.
+ * Hidden commands stay in `commands` with `hidden: true`.
+ * Arguments after `--` are passthrough for every command and are not a field here.
+ * `opaque` is true when the args object itself has a check, refinement, or transform.
+ * Field-level checks are `opaque` on `arguments` and `options` instead.
+ * `describeCommandTree` does not reject duplicate environment names. `runCommand` checks the path it actually routes.
+ */
+export interface CommandTreeNode {
+  name: string;
+  commandPath: readonly string[];
+  version?: string;
+  description?: string;
+  hidden: boolean;
+  runnable: boolean;
+  allowUnknownArgs: boolean;
+  opaque: boolean;
+  arguments: readonly UsageArgumentSummary[];
+  options: readonly UsageOptionSummary[];
+  commands: readonly CommandTreeNode[];
+}
+
+interface DescribedCommand {
+  name: string;
+  version?: string;
+  description?: string;
+  hidden: boolean;
+  runnable: boolean;
+  allowUnknownArgs: boolean;
+  opaque: boolean;
+  arguments: readonly UsageArgumentSummary[];
+  options: readonly UsageOptionSummary[];
+}
+
 function heading(command: AnyCommandDef): string | undefined {
   const identity = command.name
     ? `${command.name}${command.version ? ` v${command.version}` : ""}`
@@ -83,16 +138,25 @@ function heading(command: AnyCommandDef): string | undefined {
   return command.description ?? identity;
 }
 
-/** Build a serializable help summary without retaining command or schema objects. */
-export function summarizeUsage(command: AnyCommandDef): UsageSummary {
+function inputFields(
+  schema: Parameters<typeof readInputShape>[0],
+  extraOpaque = false,
+): { valueType?: InputValueType; opaque: boolean } {
+  const shape = readInputShape(schema);
+  return {
+    ...(shape.valueType === undefined ? {} : { valueType: shape.valueType }),
+    opaque: shape.opaque || extraOpaque,
+  };
+}
+
+/** Read one command node. `summarizeUsage` and `describeCommandTree` both use this. */
+function describeCommand(command: AnyCommandDef): DescribedCommand {
   const shape = command.args ? schemaShape(command.args) : {};
   const positionals = readPositionals(shape);
   const positionalItems = positionals?.items ?? [];
-  const syntax = positionalItems.map(({ schema, label }) =>
-    readArgInfo(schema).required ? `<${label}>` : `[${label}]`,
-  );
-  if (positionals?.rest) syntax.push(`[${positionals.rest.label}...]`);
-  if (command.subCommands && Object.keys(command.subCommands).length > 0) syntax.push("<COMMAND>");
+  const positionalsField = shape[POSITIONALS_KEY];
+  const restOpaque =
+    positionalsField === undefined ? false : schemaCarriesConstraint(positionalsField);
 
   const args: UsageArgumentSummary[] = positionalItems.map(({ schema, label }) => {
     const info = readArgInfo(schema);
@@ -100,6 +164,7 @@ export function summarizeUsage(command: AnyCommandDef): UsageSummary {
       name: label,
       required: info.required,
       variadic: false,
+      ...inputFields(schema),
       ...(info.description === undefined ? {} : { description: info.description }),
       ...(info.choices === undefined ? {} : { choices: info.choices }),
       ...(info.defaultValue === undefined
@@ -113,6 +178,7 @@ export function summarizeUsage(command: AnyCommandDef): UsageSummary {
       name: positionals.rest.label,
       required: false,
       variadic: true,
+      ...inputFields(positionals.rest.schema, restOpaque),
       ...(info.description === undefined ? {} : { description: info.description }),
       ...(info.choices === undefined ? {} : { choices: info.choices }),
     });
@@ -133,8 +199,9 @@ export function summarizeUsage(command: AnyCommandDef): UsageSummary {
         flags: [...aliases, `--${name}`],
         takesValue: info.takesValue,
         negatable: !info.takesValue,
-        required: info.required,
         ...(info.takesValue ? { valueName } : {}),
+        ...inputFields(schema),
+        required: info.required,
         ...(info.description === undefined ? {} : { description: info.description }),
         ...(info.choices === undefined ? {} : { choices: info.choices }),
         ...(info.defaultValue === undefined
@@ -144,22 +211,64 @@ export function summarizeUsage(command: AnyCommandDef): UsageSummary {
       };
     });
 
+  return {
+    name: command.name ?? "command",
+    ...(command.version === undefined ? {} : { version: command.version }),
+    ...(command.description === undefined ? {} : { description: command.description }),
+    hidden: command.hidden === true,
+    runnable: typeof command.run === "function",
+    allowUnknownArgs: command.allowUnknownArgs === true,
+    opaque: command.args ? schemaCarriesConstraint(command.args) : false,
+    arguments: args,
+    options,
+  };
+}
+
+function describeLevel(command: AnyCommandDef, commandPath: readonly string[]): CommandTreeNode {
+  const commands = Object.entries(command.subCommands ?? {}).map(([key, child]) =>
+    describeLevel(descendCommand(command, key, child, commandEnvPath(command)), [
+      ...commandPath,
+      key,
+    ]),
+  );
+  return { ...describeCommand(command), commandPath, commands };
+}
+
+/**
+ * Describe `root` and every nested subcommand.
+ * The passed command is the root. `commandPath` is `[]`, and environment names are derived from that command.
+ * This does not call `run`, does not mutate `root`, and does not reject duplicate environment names.
+ */
+export function describeCommandTree(root: AnyCommandDef): CommandTreeNode {
+  return describeLevel(root, []);
+}
+
+/** Build a serializable help summary without retaining command or schema objects. */
+export function summarizeUsage(command: AnyCommandDef): UsageSummary {
+  const described = describeCommand(command);
+  const syntax = described.arguments.map((argument) =>
+    argument.variadic
+      ? `[${argument.name}...]`
+      : argument.required
+        ? `<${argument.name}>`
+        : `[${argument.name}]`,
+  );
+  if (command.subCommands && Object.keys(command.subCommands).length > 0) syntax.push("<COMMAND>");
   const commands = Object.entries(command.subCommands ?? {})
     .filter(([, child]) => !child.hidden)
     .map(([name, child]) => ({
       name,
       ...(child.description === undefined ? {} : { description: child.description }),
     }));
-  const name = command.name ?? "command";
   const title = heading(command);
   return {
-    name,
+    name: described.name,
     ...(title === undefined ? {} : { heading: title }),
-    ...(command.version === undefined ? {} : { version: command.version }),
-    ...(command.description === undefined ? {} : { description: command.description }),
-    synopsis: `${name} [OPTIONS]${syntax.length ? ` ${syntax.join(" ")}` : ""}`,
-    arguments: args,
-    options,
+    ...(described.version === undefined ? {} : { version: described.version }),
+    ...(described.description === undefined ? {} : { description: described.description }),
+    synopsis: `${described.name} [OPTIONS]${syntax.length ? ` ${syntax.join(" ")}` : ""}`,
+    arguments: described.arguments,
+    options: described.options,
     commands,
   };
 }

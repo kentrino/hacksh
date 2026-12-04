@@ -974,7 +974,16 @@ bypass validation; callers that resolve commands themselves must pass the select
 its segment. `renderUsage` returns a string synchronously with no output side effects. `showUsage`
 requires an explicit `printer`, sends the same text and structured help summary as a usage event,
 and awaits the printer. Its optional `stream` defaults to `"stdout"`. `summarizeUsage(command)`
-returns the same canonical help metadata carried by a usage event.
+returns the same canonical help metadata carried by a usage event. Argument and option summaries
+include `valueType` (`"string"`, `"number"`, or `"boolean"`) when the schema is one of those inputs,
+and `opaque: true` when a check, refinement, or transform is not expressed by the other fields.
+
+`describeCommandTree(command)` returns that command and its nested subcommands as `CommandTreeNode`
+values. Each node has the invocation `commandPath`, `hidden`, `runnable`, the resolved
+`allowUnknownArgs` value, and the same argument and option summaries as `summarizeUsage`. Hidden
+subcommands stay in the tree and stay out of help text. Tokens after `--` are passthrough on every
+command. Calling `describeCommandTree` on a subcommand treats that subcommand as the root, so its
+`commandPath` is `[]` and its environment names are derived from that command.
 
 ```ts
 import { parseArgs, renderUsage, showUsage } from "hacksh";

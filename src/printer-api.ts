@@ -50,6 +50,7 @@ export type {
 export type { LogKind, LogLevel, LogProperties, LogRecord } from "./logger.ts";
 export type { HackshErrorKind, HackshErrorSummary, ValidationIssueSummary } from "./errors.ts";
 export type {
+  InputValueType,
   UsageArgumentSummary,
   UsageCommandSummary,
   UsageOptionSummary,

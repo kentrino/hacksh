@@ -45,5 +45,13 @@ export type {
 export { parseArgs } from "./parser.ts";
 export { runCommand, runMain } from "./run.ts";
 export type { OutputOptions, RunCommandOptions, RunMainOptions } from "./run.ts";
-export { renderUsage, showUsage, summarizeUsage } from "./usage.ts";
-export type { ShowUsageOptions } from "./usage.ts";
+export { describeCommandTree, renderUsage, showUsage, summarizeUsage } from "./usage.ts";
+export type {
+  CommandTreeNode,
+  InputValueType,
+  ShowUsageOptions,
+  UsageArgumentSummary,
+  UsageCommandSummary,
+  UsageOptionSummary,
+  UsageSummary,
+} from "./usage.ts";

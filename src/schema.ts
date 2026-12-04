@@ -185,5 +185,111 @@ function unwrapInput(schema: $ZodType): $ZodType {
 }
 
 export function schemaShape(schema: ArgsSchema): Record<string, $ZodType> {
+  let current: $ZodType = schema;
+  const seen = new Set<$ZodType>();
+  while (!seen.has(current)) {
+    seen.add(current);
+    const def = definition(current);
+    if (def.type !== "pipe") return def.shape as Record<string, $ZodType>;
+    current = def.in as $ZodType;
+  }
   return schema._zod.def.shape as Record<string, $ZodType>;
+}
+
+export type InputValueType = "string" | "number" | "boolean";
+
+export interface InputShape {
+  readonly valueType: InputValueType | undefined;
+  readonly opaque: boolean;
+}
+
+const METADATA_CHECKS = new Set(["describe", "meta"]);
+
+function checkKind(check: unknown): string | undefined {
+  if (typeof check !== "object" || check === null) return undefined;
+  const kind = (check as { _zod?: { def?: { check?: unknown } } })._zod?.def?.check;
+  return typeof kind === "string" ? kind : undefined;
+}
+
+function hasValidatingChecks(def: ZodDef): boolean {
+  if (!Array.isArray(def.checks)) return false;
+  return def.checks.some((check) => {
+    const kind = checkKind(check);
+    return kind === undefined || !METADATA_CHECKS.has(kind);
+  });
+}
+
+function enumValues(schema: $ZodType): unknown {
+  return (schema._zod as { values?: unknown }).values;
+}
+
+function collectedValues(values: unknown): readonly unknown[] {
+  if (values == null || typeof values !== "object") return [];
+  if (Array.isArray(values)) return values;
+  if (typeof (values as Iterable<unknown>)[Symbol.iterator] !== "function") return [];
+  return [...(values as Iterable<unknown>)];
+}
+
+function allStrings(values: unknown): boolean {
+  const list = collectedValues(values);
+  return list.length > 0 && list.every((value) => typeof value === "string");
+}
+
+function valueTypeOf(schema: $ZodType, def: ZodDef): InputValueType | undefined {
+  if (def.type === "string") return "string";
+  if (def.type === "number") return "number";
+  if (def.type === "boolean") return "boolean";
+  if (def.type === "enum" && allStrings(enumValues(schema))) return "string";
+  if (def.type === "literal" && allStrings(def.values)) return "string";
+  return undefined;
+}
+
+function isSimpleBase(schema: $ZodType, def: ZodDef): boolean {
+  if (def.type === "string" || def.type === "number" || def.type === "boolean") return true;
+  return def.type === "enum" && allStrings(enumValues(schema));
+}
+
+/**
+ * Best-effort CLI input hint.
+ * `opaque` is true when the schema adds a check, refinement, or transform that `valueType` does not express.
+ * zod/mini stores `describe` and `meta` as checks. Those checks do not validate input.
+ */
+export function readInputShape(schema: $ZodType): InputShape {
+  let current = schema;
+  let opaque = false;
+  for (;;) {
+    const def = definition(current);
+    if (hasValidatingChecks(def)) opaque = true;
+    if (
+      def.type === "optional" ||
+      def.type === "default" ||
+      def.type === "prefault" ||
+      def.type === "nullable" ||
+      def.type === "readonly"
+    ) {
+      current = def.innerType as $ZodType;
+      continue;
+    }
+    if (def.type === "pipe") {
+      opaque = true;
+      current = def.in as $ZodType;
+      continue;
+    }
+    if (!isSimpleBase(current, def)) opaque = true;
+    return { valueType: valueTypeOf(current, def), opaque };
+  }
+}
+
+/**
+ * True when this schema node, or a wrapper around it, adds a check, refinement, or transform.
+ * Does not walk into object fields, tuple items, or array elements.
+ */
+export function schemaCarriesConstraint(schema: $ZodType): boolean {
+  let current: $ZodType | undefined = schema;
+  while (current) {
+    const def = definition(current);
+    if (def.type === "pipe" || hasValidatingChecks(def)) return true;
+    current = innerSchema(def);
+  }
+  return false;
 }

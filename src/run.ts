@@ -4,7 +4,7 @@ import {
   assertUniqueEnvNames,
   commandEnvPath,
   commandEnvPrefix,
-  registerCommandPath,
+  descendCommand,
 } from "./environment.ts";
 import {
   HackshError,
@@ -50,48 +50,82 @@ interface CommandSegment {
   tokenized: TokenizedCommandArgs;
 }
 
-interface ResolvedCommand extends CommandSegment {
+export interface CommandRoute extends CommandSegment {
+  commandPath: readonly string[];
   parents: CommandSegment[];
   segments: CommandSegment[];
+  /** Argv not consumed as a completed command segment. Includes `unknownToken` when set. */
+  rest: readonly string[];
+  unknownToken?: string;
+  /** Subcommand keys of `command`, including hidden commands. */
+  candidates: readonly string[];
 }
 
-function resolveCommand(root: AnyCommandDef, rawArgs: string[]): ResolvedCommand {
+/**
+ * Resolve argv to a command without running it and without throwing on an unknown subcommand.
+ * Does not check environment-name uniqueness. `resolveCommand` does that after a successful route.
+ */
+export function resolveCommandRoute(root: AnyCommandDef, rawArgs: readonly string[]): CommandRoute {
   let command = root;
-  let remaining = rawArgs;
-  const parents: ResolvedCommand["parents"] = [];
-  const segments: ResolvedCommand["segments"] = [];
+  let remaining = [...rawArgs];
+  const parents: CommandRoute["parents"] = [];
+  const segments: CommandRoute["segments"] = [];
+  const commandPath: string[] = [];
 
   for (;;) {
     const tokenized = tokenizeCommandArgs(command, remaining);
     const index = command.subCommands
       ? tokenized.tokens.find((token) => token.kind === "positional")?.index
       : undefined;
+    const candidates = Object.keys(command.subCommands ?? {});
     if (index === undefined) {
       const segment = { command, rawArgs: remaining, tokenized };
       segments.push(segment);
-      assertUniqueEnvNames(
-        segments.map(({ command }) => ({ command, path: commandEnvPath(command) })),
-      );
-      return { ...segment, parents, segments };
+      return {
+        ...segment,
+        commandPath,
+        parents,
+        segments,
+        rest: [],
+        candidates,
+      };
     }
     const key = remaining[index]!;
     const child = command.subCommands?.[key];
-    if (!child) throw new HackshUsageError(`Unknown command \`${key}\``, command);
+    if (!child) {
+      return {
+        command,
+        commandPath,
+        parents,
+        segments,
+        rawArgs: remaining.slice(0, index),
+        tokenized: tokenizedBefore(tokenized, index),
+        rest: remaining.slice(index),
+        unknownToken: key,
+        candidates,
+      };
+    }
     assertValidCommandName(key, "Subcommand name");
     if (child.name !== undefined) assertValidCommandName(child.name, "Command name");
     const prefix = remaining.slice(0, index);
     const segment = { command, rawArgs: prefix, tokenized: tokenizedBefore(tokenized, index) };
     parents.push(segment);
     segments.push(segment);
-    const parentPath = commandEnvPath(command);
-    command = {
-      ...child,
-      name: child.name ?? key,
-      allowUnknownArgs: child.allowUnknownArgs ?? command.allowUnknownArgs,
-    };
-    registerCommandPath(command, parentPath === undefined ? undefined : [...parentPath, key]);
+    command = descendCommand(command, key, child, commandEnvPath(command));
+    commandPath.push(key);
     remaining = remaining.slice(index + 1);
   }
+}
+
+function resolveCommand(root: AnyCommandDef, rawArgs: string[]): CommandRoute {
+  const route = resolveCommandRoute(root, rawArgs);
+  if (route.unknownToken !== undefined) {
+    throw new HackshUsageError(`Unknown command \`${route.unknownToken}\``, route.command);
+  }
+  assertUniqueEnvNames(
+    route.segments.map(({ command }) => ({ command, path: commandEnvPath(command) })),
+  );
+  return route;
 }
 
 async function executeCommand<S extends ArgsSchema>(

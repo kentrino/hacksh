@@ -18,6 +18,26 @@ export function registerCommandPath(
   commandPaths.set(command, path);
 }
 
+/**
+ * Copy a child the same way runtime routing does.
+ * `parentEnvPath` is `commandEnvPath(parent)`. The copy receives `name ?? key`, inherited
+ * `allowUnknownArgs`, and a registered env path. The caller's child object is left unchanged.
+ */
+export function descendCommand(
+  parent: AnyCommandDef,
+  key: string,
+  child: AnyCommandDef,
+  parentEnvPath: readonly string[] | undefined,
+): AnyCommandDef {
+  const descended: AnyCommandDef = {
+    ...child,
+    name: child.name ?? key,
+    allowUnknownArgs: child.allowUnknownArgs ?? parent.allowUnknownArgs,
+  };
+  registerCommandPath(descended, parentEnvPath === undefined ? undefined : [...parentEnvPath, key]);
+  return descended;
+}
+
 export function commandEnvPath(command: AnyCommandDef): readonly string[] | undefined {
   if (!commandPaths.has(command)) return command.name ? [command.name] : undefined;
   return commandPaths.get(command);

@@ -42,5 +42,5 @@ parked: blocked
 
 - `src/usage.ts`
 - `src/schema.ts`
-- `docs/issues/open/0008-machine-readable-definition/issue.md`
+- `docs/issues/closed/0008-machine-readable-definition/issue.md`
 - `docs/issues/parked/0004-lazy-command-definitions/issue.md`
