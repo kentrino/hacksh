@@ -4,6 +4,7 @@ import { summarizeErrors } from "./errors.ts";
 import { aliasList, kebabCase } from "./options.ts";
 import type { Printer, PrintStream } from "./printer.ts";
 import {
+  namedOptionForm,
   POSITIONALS_KEY,
   readArgInfo,
   readInputShape,
@@ -21,13 +22,24 @@ function details(
   defaultValue: unknown,
   choices: readonly string[] | undefined,
   envName?: string,
+  note?: string,
 ): string {
-  const parts = [description];
+  const parts = [description, note];
   if (choices) parts.push(`(Choices: ${choices.join(", ")})`);
   if (required) parts.push("(Required)");
   if (defaultValue !== undefined) parts.push(`(Default: ${formatDefault(defaultValue)})`);
   if (envName !== undefined) parts.push(`(Env: ${envName})`);
   return parts.filter(Boolean).join(" ");
+}
+
+function optionNote(
+  repeatable: boolean,
+  valueType: InputValueType | undefined,
+): string | undefined {
+  if (repeatable && valueType === "json") return "(Repeatable, JSON object)";
+  if (repeatable) return "(Repeatable)";
+  if (valueType === "json") return "(JSON object)";
+  return undefined;
 }
 
 function formatDefault(value: unknown): string {
@@ -68,6 +80,8 @@ export interface UsageOptionSummary {
   /** True when the schema adds a check, refinement, or transform that the other fields do not express. */
   opaque: boolean;
   required: boolean;
+  /** True when every occurrence is kept. Omitted occurrences leave the key absent. */
+  repeatable: boolean;
   description?: string;
   choices?: readonly string[];
   defaultValue?: unknown;
@@ -192,7 +206,10 @@ function describeCommand(command: AnyCommandDef): DescribedCommand {
       const aliases =
         info.alias === undefined ? [] : aliasList(info.alias).map((item) => `-${item}`);
       const name = kebabCase(key);
-      const valueName = info.valueName ?? name;
+      const form = namedOptionForm(schema) ?? { repeatable: false, json: false };
+      const fields = inputFields(schema);
+      const valueType = form.json ? "json" : fields.valueType;
+      const valueName = info.valueName ?? (form.json ? "JSON" : name);
       const envName = envNames.get(key);
       return {
         name,
@@ -200,8 +217,10 @@ function describeCommand(command: AnyCommandDef): DescribedCommand {
         takesValue: info.takesValue,
         negatable: !info.takesValue,
         ...(info.takesValue ? { valueName } : {}),
-        ...inputFields(schema),
+        ...(valueType === undefined ? {} : { valueType }),
+        opaque: fields.opaque,
         required: info.required,
+        repeatable: form.repeatable,
         ...(info.description === undefined ? {} : { description: info.description }),
         ...(info.choices === undefined ? {} : { choices: info.choices }),
         ...(info.defaultValue === undefined
@@ -292,12 +311,15 @@ function formatUsage(summary: UsageSummary): string {
     for (const option of summary.options) {
       const flags = option.flags.map((flag) => {
         if (!flag.startsWith("--")) return flag;
-        if (option.takesValue) return `${flag}=<${option.valueName}>`;
+        if (option.takesValue) {
+          return `${flag}=<${option.valueName}>${option.repeatable ? "..." : ""}`;
+        }
         if (option.negatable) return `--[no-]${flag.slice(2)}`;
         return flag;
       });
+      const note = optionNote(option.repeatable, option.valueType);
       lines.push(
-        `  ${flags.join(", ")}  ${details(option.description, option.required, option.defaultValue, option.choices, option.env)}`.trimEnd(),
+        `  ${flags.join(", ")}  ${details(option.description, option.required, option.defaultValue, option.choices, option.env, note)}`.trimEnd(),
       );
     }
   }

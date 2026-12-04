@@ -1,13 +1,7 @@
 import { assertValidCommandName, type AnyCommandDef } from "./command.ts";
 import { kebabCase } from "./options.ts";
 import { runtimeEnvNames } from "./runtime-env.ts";
-import {
-  isArrayInput,
-  isObjectInput,
-  POSITIONALS_KEY,
-  readArgInfo,
-  schemaShape,
-} from "./schema.ts";
+import { namedOptionForm, POSITIONALS_KEY, readArgInfo, schemaShape } from "./schema.ts";
 
 const commandPaths = new WeakMap<AnyCommandDef, readonly string[] | undefined>();
 
@@ -63,7 +57,8 @@ export function optionEnvNames(
   if (!command.args) return names;
   for (const [key, schema] of Object.entries(schemaShape(command.args))) {
     if (key === POSITIONALS_KEY) continue;
-    if (isArrayInput(schema) || isObjectInput(schema)) continue;
+    const form = namedOptionForm(schema);
+    if (form === undefined || form.repeatable || form.json) continue;
     const configured = readArgInfo(schema).env;
     if (configured === false) continue;
     if (typeof configured === "string") {

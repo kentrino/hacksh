@@ -5,11 +5,13 @@ import { assertUniqueEnvNames, optionEnvNames, readEnvValue } from "./environmen
 import { HackshValidationError, type HackshIssue, type ValidationIssueReason } from "./errors.ts";
 import { aliasList, kebabCase } from "./options.ts";
 import {
+  namedOptionForm,
   POSITIONALS_KEY,
   readArgInfo,
   readPositionals,
   schemaShape,
   type ArgsSchema,
+  type NamedOptionForm,
   type Positionals,
 } from "./schema.ts";
 
@@ -23,6 +25,7 @@ interface OptionDefinition {
   readonly key: string;
   readonly kebabName: string;
   readonly takesValue: boolean;
+  readonly form: NamedOptionForm;
 }
 
 interface OptionModel {
@@ -81,6 +84,7 @@ function optionModel(command: AnyCommandDef): OptionModel {
         key,
         kebabName: kebabCase(key),
         takesValue: info.takesValue,
+        form: namedOptionForm(schema) ?? { repeatable: false, json: false },
       };
       const type = definition.takesValue ? "string" : "boolean";
       for (const name of new Set([key, definition.kebabName])) {
@@ -101,10 +105,53 @@ function commandPositionals(command: AnyCommandDef): Positionals | undefined {
   return command.args ? readPositionals(schemaShape(command.args)) : undefined;
 }
 
+function ordinal(index: number): string {
+  const value = index + 1;
+  const mod100 = value % 100;
+  const mod10 = value % 10;
+  const suffix =
+    mod100 >= 11 && mod100 <= 13
+      ? "th"
+      : mod10 === 1
+        ? "st"
+        : mod10 === 2
+          ? "nd"
+          : mod10 === 3
+            ? "rd"
+            : "th";
+  return `${value}${suffix}`;
+}
+
+function optionArg(kebabName: string, index?: number): string {
+  const name = `--${kebabName}`;
+  return index === undefined ? name : `${name} (${ordinal(index)} value)`;
+}
+
+function jsonObject(raw: string): object | undefined {
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (typeof value === "object" && value !== null && !Array.isArray(value)) return value;
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+function jsonObjectIssue(kebabName: string, index?: number): HackshIssue {
+  return {
+    arg: optionArg(kebabName, index),
+    message: "expects a JSON object",
+    reason: "invalid-json",
+    option: kebabName,
+  };
+}
+
 function displayName(command: AnyCommandDef, path: readonly PropertyKey[]): string {
   const [first, index] = path;
   if (typeof first !== "string") return "arguments";
-  if (first !== POSITIONALS_KEY) return `--${kebabCase(first)}`;
+  if (first !== POSITIONALS_KEY) {
+    return optionArg(kebabCase(first), typeof index === "number" ? index : undefined);
+  }
   const positionals = commandPositionals(command);
   if (!positionals || typeof index !== "number") return "arguments";
   const item = positionals.items[index];
@@ -386,20 +433,63 @@ export async function parseCommandArgs<S extends ArgsSchema>(
     );
   }
 
-  const input: Record<string, string | boolean | string[] | undefined> = {};
+  const input: Record<string, unknown> = {};
   const positionals = commandPositionals(command);
   const positionalValues: string[] = [];
   if (positionals) input[POSITIONALS_KEY] = positionalValues;
   const extraArgs: string[] = [];
+  const repeated = new Map<string, unknown[]>();
+  const occurrences = new Map<string, number>();
+  const jsonSeen = new Set<string>();
+  const duplicated = new Set<string>();
+  const structuredIssues: HackshIssue[] = [];
   for (const token of tokenized.tokens) {
-    if (token.kind === "known-option") input[token.definition.key] = token.value;
-    else if (token.kind === "unknown-option") extraArgs.push(token.value);
+    if (token.kind === "known-option") {
+      const { key, kebabName, form } = token.definition;
+      if (!form.repeatable && !form.json) {
+        input[key] = token.value;
+      } else if (form.repeatable) {
+        const index = occurrences.get(key) ?? 0;
+        occurrences.set(key, index + 1);
+        const values = repeated.get(key) ?? [];
+        repeated.set(key, values);
+        input[key] = values;
+        const raw = typeof token.value === "string" ? token.value : "";
+        if (!form.json) {
+          values.push(raw);
+        } else {
+          const parsed = jsonObject(raw);
+          if (parsed === undefined) structuredIssues.push(jsonObjectIssue(kebabName, index));
+          else values.push(parsed);
+        }
+      } else if (jsonSeen.has(key)) {
+        if (!duplicated.has(key)) {
+          duplicated.add(key);
+          structuredIssues.push({
+            arg: optionArg(kebabName),
+            message: "cannot be specified more than once",
+            reason: "duplicate-option",
+            option: kebabName,
+          });
+        }
+      } else {
+        jsonSeen.add(key);
+        const raw = typeof token.value === "string" ? token.value : "";
+        const parsed = jsonObject(raw);
+        if (parsed === undefined) structuredIssues.push(jsonObjectIssue(kebabName));
+        else input[key] = parsed;
+      }
+    } else if (token.kind === "unknown-option") extraArgs.push(token.value);
     else if (
       positionals &&
       (positionals.rest || positionalValues.length < positionals.items.length)
     ) {
       positionalValues.push(token.value);
     } else extraArgs.push(token.value);
+  }
+
+  if (structuredIssues.length > 0) {
+    throw invalidArguments(command, structuredIssues, commandPath);
   }
 
   if (!command.allowUnknownArgs && extraArgs.length > 0) {

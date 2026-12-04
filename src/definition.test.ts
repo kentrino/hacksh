@@ -177,6 +177,7 @@ describe("describeCommandTree", () => {
         valueType: "string",
         opaque: false,
         required: true,
+        repeatable: false,
         description: "Mode",
         choices: ["fast", "safe"],
         env: "TOOL_MODE",

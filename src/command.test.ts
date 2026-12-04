@@ -75,6 +75,15 @@ describe("defineCommand", () => {
       },
     ],
     [
+      "record environment name",
+      { args: z.object({ x: z.record(z.string(), z.string()).meta({ env: "META" }) }) },
+    ],
+    ["boolean array", { args: z.object({ x: z.array(z.boolean()) }) }],
+    ["nested array", { args: z.object({ x: z.array(z.array(z.string())) }) }],
+    ["tuple option", { args: z.object({ x: z.tuple([z.string()]) }) }],
+    ["map option", { args: z.object({ x: z.map(z.string(), z.string()) }) }],
+    ["set option", { args: z.object({ x: z.set(z.string()) }) }],
+    [
       "positional and subcommands",
       { args: z.object({ positionals: z.tuple([z.string()]) }), subCommands: { sub: {} } },
     ],
@@ -91,6 +100,52 @@ describe("defineCommand", () => {
     ],
   ])("rejects invalid definitions: %s", (_name, input) => {
     expect(() => defineCommand(input as never)).toThrow();
+  });
+
+  it.each([
+    [z.array(z.boolean()), "an array of booleans"],
+    [z.array(z.boolean()).optional(), "an array of booleans"],
+    [z.array(z.array(z.string())), "an array of arrays"],
+    [z.tuple([z.string()]), "a tuple schema"],
+    [z.tuple([z.string()]).optional(), "a tuple schema"],
+    [z.map(z.string(), z.string()), "a map schema"],
+    [z.set(z.string()), "a set schema"],
+    [z.array(z.tuple([z.string()])), "an array of tuple values"],
+    [z.array(z.map(z.string(), z.string())), "an array of map values"],
+    [z.array(z.set(z.string())), "an array of set values"],
+    [z.array(z.date()), "an array of date values"],
+    [z.array(z.union([z.string(), z.object({ a: z.string() })])), "an array of union values"],
+  ])("rejects unsupported named option schema %s", (schema, phrase) => {
+    expect(() => defineCommand({ args: z.object({ flag: schema }) })).toThrow(
+      new TypeError(`Option \`flag\` cannot use ${phrase}`),
+    );
+  });
+
+  it("accepts repeatable scalars, JSON objects, and arrays of JSON objects", () => {
+    expect(() =>
+      defineCommand({
+        args: z.object({
+          tag: z.array(z.string()).meta({ alias: "t" }),
+          count: z.array(z.coerce.number()),
+          kind: z.array(z.union([z.string(), z.literal("all")])),
+          filter: z.object({ env: z.string() }),
+          bag: z.record(z.string(), z.number()),
+          rule: z.array(z.object({ a: z.number() })),
+          item: z.array(z.record(z.string(), z.number())).optional(),
+          note: z.string(),
+        }),
+      }),
+    ).not.toThrow();
+  });
+
+  it("rejects environment names for records with the object message", () => {
+    expect(() =>
+      defineCommand({
+        args: z.object({ bag: z.record(z.string(), z.string()).meta({ env: false }) }),
+      }),
+    ).toThrow(
+      new TypeError("Option `bag` cannot use an environment variable because it accepts an object"),
+    );
   });
 
   it.each([

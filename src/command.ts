@@ -6,7 +6,8 @@ import type { Prompter } from "./prompts.ts";
 import { aliasList } from "./options.ts";
 import {
   isArrayInput,
-  isObjectInput,
+  namedOptionForm,
+  unsupportedNamedOptionPhrase,
   POSITIONALS_KEY,
   readArgInfo,
   readPositionals,
@@ -138,16 +139,20 @@ function validateCommand<
       }
       continue;
     }
+    const form = namedOptionForm(schema);
+    if (form === undefined) {
+      throw new TypeError(`Option \`${key}\` cannot use ${unsupportedNamedOptionPhrase(schema)}`);
+    }
     if (options.env !== undefined) {
       if (options.env === "") {
         throw new TypeError(`Environment variable name for \`${key}\` cannot be empty`);
       }
-      if (isArrayInput(schema)) {
+      if (form.repeatable) {
         throw new TypeError(
           `Option \`${key}\` cannot use an environment variable because it accepts an array`,
         );
       }
-      if (isObjectInput(schema)) {
+      if (form.json) {
         throw new TypeError(
           `Option \`${key}\` cannot use an environment variable because it accepts an object`,
         );
