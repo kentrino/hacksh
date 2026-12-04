@@ -241,6 +241,101 @@ describe("validation issue reasons", () => {
     });
   });
 
+  it("reports an omitted option as missing even when Zod does not use invalid_type", async () => {
+    const omitted = async (schema: z.ZodType) =>
+      rejection(
+        parseArgs(defineCommand({ args: z.object({ mode: schema }) }), []).then(() => undefined),
+      );
+
+    const enumOption = await omitted(z.enum(["a", "b"]));
+    expect(enumOption.issues[0]).toMatchObject({
+      reason: "missing-argument",
+      option: "mode",
+      arg: "--mode",
+    });
+    const literal = await omitted(z.literal("a"));
+    expect(literal.issues[0]).toMatchObject({
+      reason: "missing-argument",
+      option: "mode",
+      arg: "--mode",
+    });
+    const union = await omitted(z.union([z.string(), z.number()]));
+    expect(union.issues[0]).toMatchObject({
+      reason: "missing-argument",
+      option: "mode",
+      arg: "--mode",
+    });
+
+    const present = await rejection(
+      parseArgs(defineCommand({ args: z.object({ mode: z.enum(["a", "b"]) }) }), [
+        "--mode",
+        "c",
+      ]).then(() => undefined),
+    );
+    expect(present.issues[0]).toMatchObject({
+      reason: "invalid-value",
+      option: "mode",
+      arg: "--mode",
+    });
+  });
+
+  it("reports each absent fixed-tuple slot as a missing positional", async () => {
+    const pair = defineCommand({
+      args: z.object({
+        positionals: z.tuple([
+          z.string().meta({ title: "SRC" }),
+          z.string().meta({ title: "DST" }),
+        ]),
+      }),
+    });
+    const one = await rejection(parseArgs(pair, ["a"]).then(() => undefined));
+    expect(one.issues).toMatchObject([{ reason: "missing-argument", positional: 1, arg: "<DST>" }]);
+    const none = await rejection(parseArgs(pair, []).then(() => undefined));
+    expect(none.issues).toMatchObject([
+      { reason: "missing-argument", positional: 0, arg: "<SRC>" },
+      { reason: "missing-argument", positional: 1, arg: "<DST>" },
+    ]);
+
+    const single = defineCommand({
+      args: z.object({ positionals: z.tuple([z.string().meta({ title: "SRC" })]) }),
+    });
+    const empty = await rejection(parseArgs(single, []).then(() => undefined));
+    expect(empty.issues).toMatchObject([
+      { reason: "missing-argument", positional: 0, arg: "<SRC>" },
+    ]);
+
+    const optionalTail = defineCommand({
+      args: z.object({
+        positionals: z.tuple([
+          z.string().meta({ title: "SRC" }),
+          z.string().meta({ title: "DST" }).optional(),
+        ]),
+      }),
+    });
+    const requiredOnly = await rejection(parseArgs(optionalTail, []).then(() => undefined));
+    expect(requiredOnly.issues).toMatchObject([
+      { reason: "missing-argument", positional: 0, arg: "<SRC>" },
+    ]);
+
+    const enumSlot = defineCommand({
+      args: z.object({
+        positionals: z.tuple([z.enum(["a", "b"]).meta({ title: "MODE" })], z.string()),
+      }),
+    });
+    const missingEnum = await rejection(parseArgs(enumSlot, []).then(() => undefined));
+    expect(missingEnum.issues[0]).toMatchObject({
+      reason: "missing-argument",
+      positional: 0,
+      arg: "<MODE>",
+    });
+    const badEnum = await rejection(parseArgs(enumSlot, ["nope"]).then(() => undefined));
+    expect(badEnum.issues[0]).toMatchObject({
+      reason: "invalid-value",
+      positional: 0,
+      arg: "<MODE>",
+    });
+  });
+
   it("keeps an unknown long option value out of the issue and in allowUnknownArgs", async () => {
     const permissive = defineCommand({
       allowUnknownArgs: true,

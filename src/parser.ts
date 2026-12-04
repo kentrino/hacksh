@@ -279,7 +279,6 @@ function zodReason(
   input: Readonly<Record<string, unknown>>,
   positionalCount: number,
 ): ValidationIssueReason {
-  if (issue.code !== "invalid_type") return "invalid-value";
   const key = issue.path[0];
   if (typeof key === "string" && key !== POSITIONALS_KEY && !Object.hasOwn(input, key)) {
     return "missing-argument";
@@ -294,6 +293,37 @@ function zodReason(
   return "invalid-value";
 }
 
+function requiredItemCount(positionals: Positionals): number {
+  const optionalAt = positionals.items.findIndex((item) => !readArgInfo(item.schema).required);
+  return optionalAt === -1 ? positionals.items.length : optionalAt;
+}
+
+/** A rest-less tuple that is short reports one array-level `too_small`, with no index. */
+function missingFixedTuple(
+  command: AnyCommandDef,
+  issue: $ZodIssue,
+  positionalCount: number,
+): HackshIssue[] | undefined {
+  if (issue.code !== "too_small" || issue.path.length !== 1 || issue.path[0] !== POSITIONALS_KEY) {
+    return undefined;
+  }
+  const positionals = commandPositionals(command);
+  if (!positionals || positionals.rest) return undefined;
+  const requiredCount = requiredItemCount(positionals);
+  if (positionalCount >= requiredCount) return undefined;
+  const missing: HackshIssue[] = [];
+  for (let index = positionalCount; index < requiredCount; index++) {
+    missing.push({
+      arg: displayName(command, [POSITIONALS_KEY, index]),
+      message: issue.message,
+      reason: "missing-argument",
+      positional: index,
+      issue,
+    });
+  }
+  return missing;
+}
+
 function zodIssues(
   command: AnyCommandDef,
   issues: readonly $ZodIssue[],
@@ -302,20 +332,24 @@ function zodIssues(
 ): HackshIssue[] {
   const positionals = input[POSITIONALS_KEY];
   const positionalCount = Array.isArray(positionals) ? positionals.length : 0;
-  return issues.map((issue) => {
+  return issues.flatMap((issue) => {
+    const missing = missingFixedTuple(command, issue, positionalCount);
+    if (missing) return missing;
     const key = issue.path[0];
     const envName = typeof key === "string" ? envSources.get(key) : undefined;
     const option = typeof key === "string" && key !== POSITIONALS_KEY ? kebabCase(key) : undefined;
     const positional = positionalIndex(command, issue.path);
-    return {
-      arg: envName ?? displayName(command, issue.path),
-      message: issue.message,
-      reason: zodReason(issue, input, positionalCount),
-      ...(option === undefined ? {} : { option }),
-      ...(positional === undefined ? {} : { positional }),
-      ...(envName === undefined ? {} : { env: envName }),
-      issue,
-    };
+    return [
+      {
+        arg: envName ?? displayName(command, issue.path),
+        message: issue.message,
+        reason: zodReason(issue, input, positionalCount),
+        ...(option === undefined ? {} : { option }),
+        ...(positional === undefined ? {} : { positional }),
+        ...(envName === undefined ? {} : { env: envName }),
+        issue,
+      },
+    ];
   });
 }
 
