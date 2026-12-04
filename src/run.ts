@@ -139,12 +139,13 @@ function resolveCommand(root: AnyCommandDef, rawArgs: string[]): CommandRoute {
   return route;
 }
 
-async function executeCommand<S extends ArgsSchema>(
-  root: CommandDef<S>,
+async function executeCommand<Data>(
+  root: CommandDef<ArgsSchema, Record<string, any>, Data>,
   argv: string[],
   output: PreparedOutput,
   env: ExecContext["env"],
   signal: AbortSignal,
+  data: Data,
   fallbackVersion: () => Promise<string | undefined> = async () => undefined,
 ): Promise<number> {
   const { printer } = output;
@@ -215,6 +216,7 @@ async function executeCommand<S extends ArgsSchema>(
       signal,
     }),
     signal,
+    data,
   });
   if (result === undefined) return 0;
   if (typeof result !== "number" || !Number.isInteger(result) || result < 0 || result > 255) {
@@ -223,10 +225,20 @@ async function executeCommand<S extends ArgsSchema>(
   return result;
 }
 
-export interface RunCommandOptions extends OutputOptions {
+type DataOption<Data> = unknown extends Data
+  ? { data?: undefined }
+  : undefined extends Data
+    ? { data?: Data }
+    : { data: Data };
+
+type OptionsArg<O> = {} extends O ? [options?: O] : [options: O];
+
+type RunCommandFields = {
   printer?: Printer;
   signal?: AbortSignal;
-}
+};
+
+export type RunCommandOptions<Data = unknown> = OutputOptions & RunCommandFields & DataOption<Data>;
 
 interface PreparedOutput extends PrintQueue {
   format: OutputFormat;
@@ -238,7 +250,7 @@ interface PreparedOutput extends PrintQueue {
 
 function prepareOutput(
   root: AnyCommandDef,
-  options: RunCommandOptions,
+  options: OutputOptions & { printer?: Printer },
   env: Readonly<Record<string, string | undefined>>,
 ): PreparedOutput {
   const envPrefix = commandEnvPrefix(root.name);
@@ -300,30 +312,37 @@ function prepareOutput(
   };
 }
 
-export async function runCommand(
-  root: AnyCommandDef,
+function invocationData<Data>(options: { data?: Data } | undefined): Data {
+  // Callers that require data cannot omit it. Optional data includes undefined.
+  return options?.data as Data;
+}
+
+// NoInfer reads `Data` from the command. Inferring it from options would accept a payload for `unknown`.
+export async function runCommand<Data = unknown>(
+  root: CommandDef<ArgsSchema, Record<string, any>, Data>,
   argv: string[],
-  options: RunCommandOptions = {},
+  ...[options]: OptionsArg<RunCommandOptions<NoInfer<Data>>>
 ): Promise<number> {
-  const output = prepareOutput(root, options, options.env ?? process.env);
+  const output = prepareOutput(root, options ?? {}, options?.env ?? process.env);
   try {
     return await executeCommand(
       root,
       argv,
       output,
-      options.env,
-      options.signal ?? new AbortController().signal,
+      options?.env,
+      options?.signal ?? new AbortController().signal,
+      invocationData(options),
     );
   } finally {
     await output.drain();
   }
 }
 
-export interface RunMainOptions extends OutputOptions {
+export type RunMainOptions<Data = unknown> = OutputOptions & {
   onError?: (error: HackshError) => void | Promise<void>;
   argv?: string[];
   printer?: Printer;
-}
+} & DataOption<Data>;
 
 function commandErrorExitCode(error: HackshError): number {
   if (error instanceof HackshExitError) return error.exitCode;
@@ -361,21 +380,23 @@ async function reportCommandError(error: HackshError, output: PrintQueue): Promi
   }
 }
 
-export async function runMain<S extends ArgsSchema>(
-  command: CommandDef<S>,
-  options: RunMainOptions = {},
+// NoInfer reads `Data` from the command. Inferring it from options would accept a payload for `unknown`.
+export async function runMain<Data = unknown>(
+  command: CommandDef<ArgsSchema, Record<string, any>, Data>,
+  ...[options]: OptionsArg<RunMainOptions<NoInfer<Data>>>
 ): Promise<void> {
-  const output = prepareOutput(command, options, options.env ?? process.env);
+  const output = prepareOutput(command, options ?? {}, options?.env ?? process.env);
   const signals = listenForExitSignals();
   let exitCode: number | undefined;
   try {
     try {
       const result = await executeCommand(
         command,
-        options.argv ?? process.argv.slice(2),
+        options?.argv ?? process.argv.slice(2),
         output,
-        options.env,
+        options?.env,
         signals.signal,
+        invocationData(options),
         () => findPackageVersion(process.argv[1]),
       );
       if (result !== 0) exitCode = result;
@@ -385,7 +406,7 @@ export async function runMain<S extends ArgsSchema>(
         exitCode = signalExitCode;
       } else {
         if (!(error instanceof HackshError)) throw error;
-        if (options.onError) await options.onError(error);
+        if (options?.onError) await options.onError(error);
         else await reportCommandError(error, output);
         exitCode = commandErrorExitCode(error);
       }

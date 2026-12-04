@@ -1,5 +1,5 @@
-export { defineCommand } from "./command.ts";
-export type { CommandContext, CommandDef } from "./command.ts";
+export { defineCommand, defineCommandWith } from "./command.ts";
+export type { CommandContext, CommandDef, DefineCommand } from "./command.ts";
 export {
   HackshError,
   HackshExecError,

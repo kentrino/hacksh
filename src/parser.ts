@@ -371,7 +371,7 @@ function invalidArguments(
 }
 
 export async function parseCommandArgs<S extends ArgsSchema>(
-  command: CommandDef<S>,
+  command: CommandDef<S, Record<string, AnyCommandDef>, any>,
   rawArgs: string[],
   tokenized: TokenizedCommandArgs = tokenizeCommandArgs(command, rawArgs),
   env?: Readonly<Record<string, string | undefined>>,
@@ -451,7 +451,7 @@ export async function parseCommandArgs<S extends ArgsSchema>(
  * Environment variables are read only when `options.env` is provided.
  */
 export async function parseArgs<S extends ArgsSchema>(
-  command: CommandDef<S>,
+  command: CommandDef<S, Record<string, AnyCommandDef>, any>,
   argv: string[],
   options?: { readonly env?: Readonly<Record<string, string | undefined>> },
 ): Promise<output<S>> {

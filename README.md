@@ -345,6 +345,26 @@ Every `run` handler receives a `CommandContext` with:
 - `logger` — emits structured log records to stderr through the invocation's printer.
 - `prompt` — requests interactive `select`, `confirm`, or `text` input.
 - `signal` — an `AbortSignal` for the invocation.
+- `data` — the value for this call. `defineCommand` types it as `unknown`.
+  `defineCommandWith<Data>()` types it as `Data`. Pass it to `runCommand` or `runMain`. The
+  command definition does not store it, so repeated and overlapping calls can pass different values.
+
+```ts
+import { defineCommandWith, runCommand } from "hacksh";
+
+interface AppData {
+  tenant: string;
+}
+
+const defineAppCommand = defineCommandWith<AppData>();
+const main = defineAppCommand({
+  async run({ data, logger }) {
+    logger.info("Tenant {tenant}", { tenant: data.tenant });
+  },
+});
+
+await runCommand(main, [], { data: { tenant: "acme" } });
+```
 
 ### External commands
 
@@ -827,7 +847,9 @@ the semantic events that the command emits.
 
 `defineCommand` accepts handlers returning `number | void | Promise<number | void>`; it does not
 infer arbitrary result types. `CommandDef<S, Children>` describes the argument schema and child
-commands, without a result type parameter. `runCommand(command, argv, options)` returns
+commands, without a result type parameter. The third type parameter is invocation data and defaults
+to `unknown`. `defineCommandWith<Data>()` types that value as `Data` for each `runCommand` or
+`runMain` call. `runCommand(command, argv, options)` returns
 `Promise<number>`: an integer exit code from 0 through 255, with `undefined`, help, version, and
 execution without a handler normalized to 0. Invalid return values reject with `TypeError`.
 Thrown exceptions, argument errors, and output failures reject the promise. `runCommand` never
