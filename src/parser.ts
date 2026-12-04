@@ -47,6 +47,8 @@ interface KnownOptionToken {
   readonly value: string | boolean;
   /** Flag text from the tokenizer, such as `-V` or `--name`, without a separate value. */
   readonly rawName: string;
+  /** Flag text the user entered. Keeps `--no-` when the tokenizer rewrites the name. */
+  readonly enteredFlag: string;
   readonly inlineValue: boolean;
 }
 
@@ -198,6 +200,14 @@ function jsonObjectIssue(kebabName: string): HackshIssue {
   };
 }
 
+function enteredFlagText(raw: string | undefined, rawName: string, takesValue: boolean): string {
+  if (raw !== undefined && raw.startsWith("--no-") && !takesValue) {
+    const equals = raw.indexOf("=");
+    return equals === -1 ? raw : raw.slice(0, equals);
+  }
+  return rawName;
+}
+
 function displayName(command: AnyCommandDef, path: readonly PropertyKey[]): string {
   const [first, index] = path;
   if (typeof first !== "string") return "arguments";
@@ -336,6 +346,11 @@ export function tokenizeCommandArgs(
         definition,
         value: parsedValue,
         rawName: token.rawName,
+        enteredFlag: enteredFlagText(
+          beforeSeparator[token.index],
+          token.rawName,
+          definition.takesValue,
+        ),
         inlineValue: token.inlineValue === true,
       });
     } else {
@@ -580,15 +595,6 @@ function missingValue(tokenized: TokenizedCommandArgs, index: number): boolean {
   );
 }
 
-function enteredFlag(rawArgs: readonly string[], token: KnownOptionToken): string {
-  const raw = rawArgs[token.index];
-  if (raw !== undefined && raw.startsWith("--no-") && !token.definition.takesValue) {
-    const equals = raw.indexOf("=");
-    return equals === -1 ? raw : raw.slice(0, equals);
-  }
-  return token.rawName;
-}
-
 function cliSource(flag: string, count?: number): ValueSource {
   return count === undefined ? { kind: "cli", flag } : { kind: "cli", flag, count };
 }
@@ -652,7 +658,6 @@ function positionalFields(
  */
 export function resolveArgLayers(
   command: AnyCommandDef,
-  rawArgs: readonly string[],
   tokenized: TokenizedCommandArgs,
   env: Readonly<Record<string, string | undefined>> | undefined,
   envPath: readonly string[] | undefined,
@@ -736,7 +741,7 @@ export function resolveArgLayers(
       const count = recorded.length > 1 ? recorded.length : undefined;
       candidates.push(
         candidate(
-          cliSource(enteredFlag(rawArgs, recorded[0]!.token), count),
+          cliSource(recorded[0]!.token.enteredFlag, count),
           input[key],
           input[key] !== undefined,
         ),
@@ -744,22 +749,14 @@ export function resolveArgLayers(
     } else if (form === "json") {
       for (const attempt of recorded) {
         candidates.push(
-          candidate(
-            cliSource(enteredFlag(rawArgs, attempt.token)),
-            attempt.value,
-            attempt.hasValue,
-          ),
+          candidate(cliSource(attempt.token.enteredFlag), attempt.value, attempt.hasValue),
         );
       }
     } else {
       for (let index = recorded.length - 1; index >= 0; index -= 1) {
         const attempt = recorded[index]!;
         candidates.push(
-          candidate(
-            cliSource(enteredFlag(rawArgs, attempt.token)),
-            attempt.value,
-            attempt.hasValue,
-          ),
+          candidate(cliSource(attempt.token.enteredFlag), attempt.value, attempt.hasValue),
         );
       }
     }
@@ -776,6 +773,7 @@ export function resolveArgLayers(
       const candidates = candidatesByKey.get(key) ?? [];
       candidates.push(candidate({ kind: "env", name: envName }, valid ? parsed : value, true));
       candidatesByKey.set(key, candidates);
+      if (input[key] !== undefined) continue;
       if (!valid) {
         environmentIssues.push({
           arg: envName,
@@ -786,7 +784,7 @@ export function resolveArgLayers(
         });
         continue;
       }
-      if (input[key] === undefined) input[key] = parsed;
+      input[key] = parsed;
     }
   }
 
@@ -866,13 +864,12 @@ function sourceMap(fields: readonly ResolvedField[]): ReadonlyMap<string, readon
 
 export async function settleCommandArgs(
   command: AnyCommandDef,
-  rawArgs: readonly string[],
   tokenized: TokenizedCommandArgs,
   env: Readonly<Record<string, string | undefined>> | undefined,
   envPath: readonly string[] | undefined,
   config: LoadedConfig | undefined,
 ): Promise<SettledCommandArgs> {
-  const resolved = resolveArgLayers(command, rawArgs, tokenized, env, envPath, config);
+  const resolved = resolveArgLayers(command, tokenized, env, envPath, config);
   const issues = [...layerIssues(resolved)];
   if (issues.length > 0 || !command.args) {
     return {
@@ -910,7 +907,7 @@ export async function parseCommandArgs<S extends ArgsSchema>(
   commandPath?: readonly string[],
   config?: LoadedConfig,
 ): Promise<ParsedCommand<S>> {
-  const settled = await settleCommandArgs(command, rawArgs, tokenized, env, envPath, config);
+  const settled = await settleCommandArgs(command, tokenized, env, envPath, config);
   if (settled.issues.length > 0) throw invalidArguments(command, settled.issues, commandPath);
   return {
     args: settled.args as output<S>,

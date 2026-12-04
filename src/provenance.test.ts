@@ -495,6 +495,52 @@ serve
     expectTypeOf(explained).toEqualTypeOf<CommandExplanation>();
   });
 
+  it("names the leaf flag when a parent option follows the subcommand", async () => {
+    const sub = defineCommand({
+      args: z.object({ color: z.boolean().default(false) }),
+    });
+    const root = defineCommand({
+      name: "app",
+      args: z.object({ verbose: z.boolean().default(false) }),
+      subCommands: { sub },
+    });
+
+    const negatedParent = await explainCommand(root, ["sub", "--no-verbose", "--color"], {
+      env: {},
+    });
+    expect(byName(negatedParent.segments[1]!, "color")).toMatchObject({
+      flag: "--color",
+      value: true,
+      source: { kind: "cli", flag: "--color" },
+    });
+
+    const negatedLeaf = await explainCommand(root, ["sub", "--verbose", "--no-color"], {
+      env: {},
+    });
+    expect(byName(negatedLeaf.segments[1]!, "color")).toMatchObject({
+      flag: "--no-color",
+      value: false,
+      source: { kind: "cli", flag: "--no-color" },
+    });
+  });
+
+  it("records an invalid boolean environment value that the command line overrides", async () => {
+    const command = defineCommand({
+      name: "app",
+      args: z.object({ verbose: z.boolean().default(false) }),
+    });
+    const explained = await explainArgs(command, ["--verbose"], { env: { APP_VERBOSE: "1" } });
+    expect(explained.ok).toBe(true);
+    expect(byName(explained, "verbose")).toMatchObject({
+      value: true,
+      source: { kind: "cli", flag: "--verbose" },
+      shadowed: [
+        { source: { kind: "env", name: "APP_VERBOSE" }, value: "1" },
+        { source: { kind: "default" }, value: false },
+      ],
+    });
+  });
+
   it("explains a command that has no run and loads config without executing", async () => {
     const ran = vi.fn();
     const child = defineCommand({

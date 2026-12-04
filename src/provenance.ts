@@ -120,7 +120,6 @@ function publishField(field: ResolvedField): ValueExplanation {
 
 export async function explainResolvedArgs(
   command: AnyCommandDef,
-  argv: readonly string[],
   tokenized: TokenizedCommandArgs,
   env: Readonly<Record<string, string | undefined>> | undefined,
   envPath: readonly string[] | undefined,
@@ -129,7 +128,7 @@ export async function explainResolvedArgs(
   readonly values: readonly ValueExplanation[];
   readonly issues: readonly ValidationIssue[];
 }> {
-  const settled = await settleCommandArgs(command, argv, tokenized, env, envPath, config);
+  const settled = await settleCommandArgs(command, tokenized, env, envPath, config);
   return {
     values: settled.fields.map(publishField),
     issues: settled.issues.map(publicIssue),
@@ -153,7 +152,6 @@ export async function explainArgs(
   if (options?.config !== undefined) assertUniqueConfigKeys(command);
   const explained = await explainResolvedArgs(
     command,
-    argv,
     tokenizeCommandArgs(command, argv),
     options?.env,
     envPath,

@@ -416,7 +416,6 @@ export async function explainCommand(
   for (const [index, segment] of resolved.segments.entries()) {
     const explained = await explainResolvedArgs(
       segment.command,
-      segment.rawArgs,
       segment.tokenized,
       env,
       commandEnvPath(segment.command),
