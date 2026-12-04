@@ -829,8 +829,8 @@ describe("public usage API", () => {
   it("omits hidden subcommands from parent and nested listings", async () => {
     const group = defineCommand({
       subCommands: {
-        nestedVisible: defineCommand({ description: "Nested public command" }),
-        nestedHidden: defineCommand({
+        "nested-visible": defineCommand({ description: "Nested public command" }),
+        "nested-hidden": defineCommand({
           description: "Nested implementation detail",
           hidden: true,
         }),
@@ -864,8 +864,8 @@ describe("public usage API", () => {
     expect(written).toEqual([usage]);
 
     const nestedUsage = renderUsage(group);
-    expect(nestedUsage).toContain("nestedVisible  Nested public command");
-    expect(nestedUsage).not.toContain("nestedHidden");
+    expect(nestedUsage).toContain("nested-visible  Nested public command");
+    expect(nestedUsage).not.toContain("nested-hidden");
   });
 
   it("keeps command syntax but omits an empty listing when every child is hidden", async () => {

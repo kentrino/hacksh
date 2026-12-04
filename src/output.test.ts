@@ -77,15 +77,62 @@ describe("invocation output selection", () => {
 
   it("rejects invalid output settings before routing or execution", async () => {
     const run = vi.fn(() => undefined);
-    const command = defineCommand({ run });
+    const command = defineCommand({ name: "my-cli", run });
 
     await expect(runCommand(command, [], { output: "yaml" as "json", env: {} })).rejects.toThrow(
       "Invalid output value yaml",
     );
-    await expect(runCommand(command, [], { env: { HACKSH_OUTPUT: "xml" } })).rejects.toThrow(
-      "Invalid HACKSH_OUTPUT value xml",
+    await expect(runCommand(command, [], { env: { MY_CLI_OUTPUT: "xml" } })).rejects.toThrow(
+      "Invalid MY_CLI_OUTPUT value xml",
     );
     expect(run).not.toHaveBeenCalled();
+  });
+
+  it("ignores HACKSH_OUTPUT and runtime env vars for unnamed commands", async () => {
+    const namedLines: string[] = [];
+    await expect(
+      runCommand(
+        defineCommand({
+          name: "my-cli",
+          run({ logger }) {
+            logger.info("hello");
+          },
+        }),
+        [],
+        {
+          env: { HACKSH_OUTPUT: "json" },
+          stdout: { isTTY: false, write: () => undefined },
+          stderr: { isTTY: false, write: (text) => void namedLines.push(text) },
+        },
+      ),
+    ).resolves.toBe(0);
+    expect(namedLines[0]).toContain("hello");
+    expect(() => JSON.parse(namedLines[0]!)).toThrow();
+
+    const unnamedLines: string[] = [];
+    await expect(
+      runCommand(
+        defineCommand({
+          run({ logger }) {
+            logger.info("hello");
+          },
+        }),
+        [],
+        {
+          env: { HACKSH_OUTPUT: "json", MY_CLI_OUTPUT: "json" },
+          stdout: { isTTY: false, write: () => undefined },
+          stderr: { isTTY: false, write: (text) => void unnamedLines.push(text) },
+        },
+      ),
+    ).resolves.toBe(0);
+    expect(unnamedLines[0]).toContain("hello");
+    expect(() => JSON.parse(unnamedLines[0]!)).toThrow();
+  });
+
+  it("validates root.name on plain command objects passed to runCommand and runMain", async () => {
+    const invalidCommand = { name: "badName", run: () => undefined };
+    await expect(runCommand(invalidCommand, [])).rejects.toThrow(TypeError);
+    await expect(runMain(invalidCommand, { argv: [] })).rejects.toThrow(TypeError);
   });
 
   it("runs identical command code with pretty and JSON output", async () => {
@@ -167,7 +214,7 @@ describe("invocation output selection", () => {
 
   it.each([
     { output: "YAML" as "json", env: {}, message: "Invalid output value YAML" },
-    { env: { HACKSH_OUTPUT: "JSON" }, message: "Invalid HACKSH_OUTPUT value JSON" },
+    { env: { MY_CLI_OUTPUT: "JSON" }, message: "Invalid MY_CLI_OUTPUT value JSON" },
   ])(
     "rejects invalid output without fallback reporting: $message",
     async ({ message, ...options }) => {
@@ -180,7 +227,7 @@ describe("invocation output selection", () => {
       }) as never);
 
       await expect(
-        runMain(defineCommand({ run }), {
+        runMain(defineCommand({ name: "my-cli", run }), {
           argv: [],
           ...options,
           onError,
@@ -199,7 +246,7 @@ describe("invocation output selection", () => {
 
   it.each([
     { output: "yaml" as "json", env: {}, message: "Invalid output value yaml" },
-    { env: { HACKSH_OUTPUT: "JSON" }, message: "Invalid HACKSH_OUTPUT value JSON" },
+    { env: { MY_CLI_OUTPUT: "JSON" }, message: "Invalid MY_CLI_OUTPUT value JSON" },
   ])(
     "does not hand invalid configuration to a printer or onError: $message",
     async ({ message, ...options }) => {
@@ -213,7 +260,7 @@ describe("invocation output selection", () => {
       }) as never);
 
       await expect(
-        runMain(defineCommand({ run }), {
+        runMain(defineCommand({ name: "my-cli", run }), {
           argv: [],
           ...options,
           printer: { print },
@@ -245,7 +292,7 @@ describe("invocation output selection", () => {
       runMain(command, {
         argv: ["--count", "invalid"],
         output: "pretty",
-        env: { HACKSH_OUTPUT: "json" },
+        env: { TOOL_OUTPUT: "json" },
         stdin: {
           isTTY: true,
           on: () => undefined,
@@ -287,7 +334,7 @@ describe("invocation output selection", () => {
       },
     );
 
-    await runCommand(defineCommand({ run: () => undefined }), [], {
+    await runCommand(defineCommand({ name: "my-cli", run: () => undefined }), [], {
       env,
       stdin: {
         isTTY: true,
@@ -302,10 +349,10 @@ describe("invocation output selection", () => {
 
     expect(reads).toEqual(
       new Map<PropertyKey, number>([
-        ["HACKSH_OUTPUT", 1],
-        ["HACKSH_LOG_LEVEL", 1],
-        ["HACKSH_LOG_FILE", 1],
-        ["HACKSH_LOG_DIR", 1],
+        ["MY_CLI_OUTPUT", 1],
+        ["MY_CLI_LOG_LEVEL", 1],
+        ["MY_CLI_LOG_FILE", 1],
+        ["MY_CLI_LOG_DIR", 1],
         ["CI", 1],
         ["NO_COLOR", 1],
       ]),

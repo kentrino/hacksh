@@ -135,6 +135,38 @@ describe("defineCommand", () => {
       }),
     ).toThrow(TypeError);
   });
+
+  it.each(["a", "db", "my-cli", "run-migrations", "s3-sync", "v2"])(
+    "accepts kebab-case command and subcommand name %j",
+    (name) => {
+      expect(defineCommand({ name }).name).toBe(name);
+      expect(
+        defineCommand({ subCommands: { [name]: defineCommand({}) } }).subCommands,
+      ).toHaveProperty(name);
+    },
+  );
+
+  it.each([
+    "",
+    "myCli",
+    "MyCli",
+    "my_cli",
+    "my cli",
+    "my.cli",
+    "-a",
+    "a-",
+    "a--b",
+    "123",
+    "2fa",
+    "UPPER",
+  ])("rejects non-kebab-case command and subcommand name %j", (name) => {
+    expect(() => defineCommand({ name })).toThrow(TypeError);
+    expect(() => defineCommand({ subCommands: { [name]: defineCommand({}) } })).toThrow(TypeError);
+  });
+
+  it("rejects non-string command names", () => {
+    expect(() => defineCommand({ name: 123 as never })).toThrow(TypeError);
+  });
 });
 
 const typedSchema = z.object({

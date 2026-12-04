@@ -1,6 +1,7 @@
 import { mkdir, open, type FileHandle } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { inspect, stripVTControlCharacters } from "node:util";
+import { runtimeEnvNames } from "./environment.ts";
 import { meetsLogLevel, validateLogLevel, type LogLevel, type LogRecord } from "./logger.ts";
 import type { Printer, PrintEvent } from "./printer.ts";
 import { normalizeJson } from "./serialization.ts";
@@ -152,10 +153,11 @@ function readEnvironment(
   }
 }
 
-/** Validate configured log destinations and append any from HACKSH_LOG_FILE / HACKSH_LOG_DIR. */
+/** Validate configured log destinations and append any from `<PREFIX>_LOG_FILE` / `<PREFIX>_LOG_DIR`. */
 export function resolveLogDestinations(
   configured: LogDestination | readonly LogDestination[] | undefined,
   env: Readonly<Record<string, string | undefined>>,
+  envPrefix?: string,
 ): LogDestination[] {
   const destinations: LogDestination[] = [];
   if (configured !== undefined) {
@@ -168,14 +170,17 @@ export function resolveLogDestinations(
     }
   }
 
-  const envFile = readEnvironment(env, "HACKSH_LOG_FILE");
-  if (envFile !== undefined && envFile.trim() !== "") {
-    destinations.push({ file: envFile, append: true, format: "jsonl", level: "trace" });
-  }
+  if (envPrefix !== undefined) {
+    const names = runtimeEnvNames(envPrefix);
+    const envFile = readEnvironment(env, names.logFile);
+    if (envFile !== undefined && envFile.trim() !== "") {
+      destinations.push({ file: envFile, append: true, format: "jsonl", level: "trace" });
+    }
 
-  const envDir = readEnvironment(env, "HACKSH_LOG_DIR");
-  if (envDir !== undefined && envDir.trim() !== "") {
-    destinations.push({ dir: envDir, format: "jsonl", level: "trace" });
+    const envDir = readEnvironment(env, names.logDir);
+    if (envDir !== undefined && envDir.trim() !== "") {
+      destinations.push({ dir: envDir, format: "jsonl", level: "trace" });
+    }
   }
 
   return destinations;

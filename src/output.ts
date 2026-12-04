@@ -45,6 +45,7 @@ export function selectOutputPrinter(
   options: OutputOptions,
   override?: Printer,
   resolvedMode?: OutputMode,
+  envPrefix?: string,
 ): Printer {
   const stdin = options.stdin ?? process.stdin;
   const stdout = options.stdout ?? process.stdout;
@@ -54,6 +55,7 @@ export function selectOutputPrinter(
     resolveOutputMode({
       output: options.output,
       env: options.env,
+      envPrefix,
       inputIsTTY: stdin.isTTY,
       outputIsTTY: stdout.isTTY,
       errorOutputIsTTY: stderr.isTTY,

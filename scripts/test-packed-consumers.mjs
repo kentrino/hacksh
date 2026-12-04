@@ -42,7 +42,7 @@ function assert(condition, message) {
 
 function runtimeEnvironment(base, overrides = {}) {
   const environment = { ...base };
-  for (const key of ["CI", "NO_COLOR", "HACKSH_OUTPUT"]) delete environment[key];
+  for (const key of ["CI", "NO_COLOR", "PACKED_CONSUMER_OUTPUT"]) delete environment[key];
   for (const [key, value] of Object.entries(overrides)) {
     if (value === undefined) delete environment[key];
     else environment[key] = value;
@@ -205,7 +205,7 @@ async function verifyConsumer(label, execute) {
       "--log-format",
       "application",
     ];
-    const pretty = await execute(args, { HACKSH_OUTPUT: "pretty", NO_COLOR: "0" });
+    const pretty = await execute(args, { PACKED_CONSUMER_OUTPUT: "pretty", NO_COLOR: "0" });
     assert(pretty.code === 0, `${label}: ${commandName} pretty run exited ${pretty.code}`);
     assert(pretty.stdout === "", `${label}: pretty logs reached stdout: ${pretty.stdout}`);
     for (const message of [
@@ -226,7 +226,7 @@ async function verifyConsumer(label, execute) {
       `${label}: non-empty NO_COLOR did not disable color on both streams`,
     );
 
-    const json = await execute(args, { HACKSH_OUTPUT: "json" });
+    const json = await execute(args, { PACKED_CONSUMER_OUTPUT: "json" });
     assert(json.code === 0, `${label}: ${commandName} JSON run exited ${json.code}`);
     assert(json.stdout === "", `${label}: JSON logs reached stdout: ${json.stdout}`);
     const logs = parseLines(json.stderr);
@@ -249,7 +249,7 @@ async function verifyConsumer(label, execute) {
       `${label}: JSON logger metadata was not preserved`,
     );
 
-    const help = await execute([commandName, "--help"], { HACKSH_OUTPUT: "json" });
+    const help = await execute([commandName, "--help"], { PACKED_CONSUMER_OUTPUT: "json" });
     const helpEvents = parseLines(help.stdout);
     assert(
       help.code === 0 &&
@@ -260,7 +260,7 @@ async function verifyConsumer(label, execute) {
       `${label}: ${commandName} structured help failed: ${help.stdout}${help.stderr}`,
     );
 
-    const validation = await execute([commandName], { HACKSH_OUTPUT: "json" });
+    const validation = await execute([commandName], { PACKED_CONSUMER_OUTPUT: "json" });
     const validationEvents = parseLines(validation.stderr);
     assert(
       validation.code === 1 &&
@@ -272,7 +272,7 @@ async function verifyConsumer(label, execute) {
     );
 
     const runtime = await execute([commandName, "--target", "explode"], {
-      HACKSH_OUTPUT: "json",
+      PACKED_CONSUMER_OUTPUT: "json",
     });
     const runtimeEvents = parseLines(runtime.stderr);
     assert(
@@ -288,7 +288,7 @@ async function verifyConsumer(label, execute) {
     );
   }
 
-  const unexpected = await execute(["__unexpected-error__"], { HACKSH_OUTPUT: "json" });
+  const unexpected = await execute(["__unexpected-error__"], { PACKED_CONSUMER_OUTPUT: "json" });
   assert(
     unexpected.code === 1 &&
       unexpected.stdout === "" &&
@@ -300,7 +300,7 @@ async function verifyConsumer(label, execute) {
     `${label}: unexpected TypeError did not propagate unchanged: ${unexpected.stdout}${unexpected.stderr}`,
   );
 
-  const structuredVersion = await execute(["--version"], { HACKSH_OUTPUT: "json" });
+  const structuredVersion = await execute(["--version"], { PACKED_CONSUMER_OUTPUT: "json" });
   assert(
     structuredVersion.code === 0 &&
       JSON.parse(structuredVersion.stdout).type === "version" &&
@@ -308,7 +308,7 @@ async function verifyConsumer(label, execute) {
     `${label}: structured version failed`,
   );
 
-  const structuredUnknown = await execute(["missing"], { HACKSH_OUTPUT: "json" });
+  const structuredUnknown = await execute(["missing"], { PACKED_CONSUMER_OUTPUT: "json" });
   const unknownEvents = parseLines(structuredUnknown.stderr);
   assert(
     structuredUnknown.code === 1 &&
@@ -318,7 +318,11 @@ async function verifyConsumer(label, execute) {
     `${label}: structured unknown-command error failed`,
   );
 
-  const prompt = await execute(["prompt"], { HACKSH_OUTPUT: "json" }, { timeoutMs: 2_000 });
+  const prompt = await execute(
+    ["prompt"],
+    { PACKED_CONSUMER_OUTPUT: "json" },
+    { timeoutMs: 2_000 },
+  );
   const promptEvents = parseLines(prompt.stderr);
   assert(!prompt.timedOut, `${label}: noninteractive prompt waited past its deadline`);
   assert(
@@ -334,12 +338,12 @@ async function verifyConsumer(label, execute) {
   );
 
   const invalidMode = await execute(["terminal-zod", "--target", "production"], {
-    HACKSH_OUTPUT: "JSON",
+    PACKED_CONSUMER_OUTPUT: "JSON",
   });
   assert(
     invalidMode.code === 1 &&
       invalidMode.stdout === "" &&
-      invalidMode.stderr.includes("TypeError: Invalid HACKSH_OUTPUT value JSON") &&
+      invalidMode.stderr.includes("TypeError: Invalid PACKED_CONSUMER_OUTPUT value JSON") &&
       !invalidMode.stderr.includes("info production") &&
       !invalidMode.stderr.split("\n").some((line) => line.startsWith('{"type":')),
     `${label}: invalid output setting did not reject before execution: ${invalidMode.stdout}${invalidMode.stderr}`,
@@ -360,7 +364,7 @@ async function verifyConsumer(label, execute) {
 
   const execFailure = await execute(
     ["exec-fail"],
-    { HACKSH_OUTPUT: "json" },
+    { PACKED_CONSUMER_OUTPUT: "json" },
     { spawnsChildren: true },
   );
   const execFailureEvents = parseLines(execFailure.stderr);
@@ -379,7 +383,7 @@ async function verifyConsumer(label, execute) {
 
   const execShow = await execute(
     ["exec-show"],
-    { HACKSH_OUTPUT: "json" },
+    { PACKED_CONSUMER_OUTPUT: "json" },
     { spawnsChildren: true },
   );
   const execShowEvents = parseLines(execShow.stderr);
@@ -395,7 +399,7 @@ async function verifyConsumer(label, execute) {
 
   const execQuiet = await execute(
     ["exec-quiet"],
-    { HACKSH_OUTPUT: "json" },
+    { PACKED_CONSUMER_OUTPUT: "json" },
     { spawnsChildren: true },
   );
   assert(
@@ -405,7 +409,7 @@ async function verifyConsumer(label, execute) {
 
   const execRedact = await execute(
     ["exec-redact"],
-    { HACKSH_OUTPUT: "json" },
+    { PACKED_CONSUMER_OUTPUT: "json" },
     { spawnsChildren: true },
   );
   assert(
@@ -418,7 +422,7 @@ async function verifyConsumer(label, execute) {
 
   const execInherit = await execute(
     ["exec-inherit"],
-    { HACKSH_OUTPUT: "pretty", NO_COLOR: "1" },
+    { PACKED_CONSUMER_OUTPUT: "pretty", NO_COLOR: "1" },
     { spawnsChildren: true },
   );
   assert(
@@ -428,7 +432,7 @@ async function verifyConsumer(label, execute) {
 
   const execJsonInherit = await execute(
     ["exec-json-inherit"],
-    { HACKSH_OUTPUT: "json" },
+    { PACKED_CONSUMER_OUTPUT: "json" },
     { spawnsChildren: true },
   );
   assert(
@@ -441,7 +445,7 @@ async function verifyConsumer(label, execute) {
 
   const execInteractive = await execute(
     ["exec-interactive"],
-    { HACKSH_OUTPUT: "json" },
+    { PACKED_CONSUMER_OUTPUT: "json" },
     { spawnsChildren: true },
   );
   assert(
@@ -454,7 +458,7 @@ async function verifyConsumer(label, execute) {
 
   const execDryRun = await execute(
     ["exec-dry-run"],
-    { HACKSH_OUTPUT: "json" },
+    { PACKED_CONSUMER_OUTPUT: "json" },
     { spawnsChildren: true },
   );
   const dryEvents = parseLines(execDryRun.stderr);
@@ -485,7 +489,7 @@ async function verifyConsumer(label, execute) {
 
   const execDryPretty = await execute(
     ["exec-dry-run"],
-    { HACKSH_OUTPUT: "pretty", NO_COLOR: "1" },
+    { PACKED_CONSUMER_OUTPUT: "pretty", NO_COLOR: "1" },
     { spawnsChildren: true },
   );
   assert(
@@ -656,7 +660,9 @@ try {
         "run",
         "--allow-run",
         // Deno's node:child_process reads the whole environment for every spawn.
-        executionOptions.spawnsChildren ? "--allow-env" : "--allow-env=CI,NO_COLOR,HACKSH_OUTPUT",
+        executionOptions.spawnsChildren
+          ? "--allow-env"
+          : "--allow-env=CI,NO_COLOR,PACKED_CONSUMER_OUTPUT",
         "--node-modules-dir=auto",
         "consumer.mjs",
         ...args,

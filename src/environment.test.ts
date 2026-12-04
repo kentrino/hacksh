@@ -183,6 +183,77 @@ describe("environment-backed options", () => {
     );
   });
 
+  it.each([
+    ["output", "MY_CLI_OUTPUT"],
+    ["logLevel", "MY_CLI_LOG_LEVEL"],
+    ["logFile", "MY_CLI_LOG_FILE"],
+    ["logDir", "MY_CLI_LOG_DIR"],
+  ])(
+    "rejects root option %s colliding with built-in runtime variable %s",
+    async (optionKey, envName) => {
+      const root = defineCommand({
+        name: "my-cli",
+        args: z.object({ [optionKey]: z.string().optional() }),
+        run: () => undefined,
+      });
+      await expect(runCommand(root, [], { env: {} })).rejects.toThrow(
+        new RegExp(`Environment variable \`${envName}\`.*conflicts with built-in runtime variable`),
+      );
+      await expect(parseArgs(root, [], { env: {} })).rejects.toThrow(TypeError);
+    },
+  );
+
+  it("rejects explicit or subcommand env names colliding with built-in runtime variables", async () => {
+    const explicitRoot = defineCommand({
+      name: "my-cli",
+      args: z.object({ format: z.string().optional().meta({ env: "MY_CLI_OUTPUT" }) }),
+      run: () => undefined,
+    });
+    await expect(runCommand(explicitRoot, [], { env: {} })).rejects.toThrow(
+      "Environment variable `MY_CLI_OUTPUT` for `--format` conflicts with built-in runtime variable `MY_CLI_OUTPUT`",
+    );
+
+    const subcommandRoot = defineCommand({
+      name: "my-cli",
+      subCommands: {
+        log: defineCommand({
+          args: z.object({ level: z.string().optional() }),
+          run: () => undefined,
+        }),
+      },
+    });
+    await expect(runCommand(subcommandRoot, ["log"], { env: {} })).rejects.toThrow(
+      "Environment variable `MY_CLI_LOG_LEVEL` for `log --level` conflicts with built-in runtime variable `MY_CLI_LOG_LEVEL`",
+    );
+  });
+
+  it("allows avoiding runtime variable collisions via env: false, explicit env, or unnamed root", async () => {
+    const capture = vi.fn();
+    const root = defineCommand({
+      name: "my-cli",
+      args: z.object({
+        output: z.string().optional().meta({ env: false }),
+        logLevel: z.string().optional().meta({ env: "CUSTOM_LEVEL" }),
+      }),
+      run: ({ args }) => {
+        capture(args);
+      },
+    });
+    await expect(
+      runCommand(root, ["--output", "out.txt"], { env: { CUSTOM_LEVEL: "info" } }),
+    ).resolves.toBe(0);
+    expect(capture).toHaveBeenCalledWith({ output: "out.txt", logLevel: "info" });
+
+    const unnamed = defineCommand({
+      args: z.object({
+        output: z.string().optional(),
+        logLevel: z.string().optional(),
+      }),
+      run: () => undefined,
+    });
+    await expect(runCommand(unnamed, ["--output", "a"], { env: {} })).resolves.toBe(0);
+  });
+
   it("keeps concurrent invocations and process.env separate", async () => {
     const before = { ...process.env };
     const first = vi.fn();

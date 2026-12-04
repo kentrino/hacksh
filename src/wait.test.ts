@@ -205,6 +205,7 @@ describe("wait prompts", () => {
     let returned: object | undefined;
     const result = runCommand(
       defineCommand({
+        name: "wait-cli",
         async run({ prompt }) {
           returned = await prompt.wait(() => work.promise);
         },
@@ -214,7 +215,7 @@ describe("wait prompts", () => {
         stdin: input,
         stdout: { isTTY: true, write: (text) => void output.push(text) },
         stderr: { isTTY: true, write: (text) => void output.push(text) },
-        env: { HACKSH_OUTPUT: "json" },
+        env: { WAIT_CLI_OUTPUT: "json" },
       },
     );
     await turn();

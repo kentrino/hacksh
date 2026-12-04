@@ -1,6 +1,11 @@
 import type { ArgsSchema } from "./schema.ts";
 import type { AnyCommandDef, CommandDef } from "./command.ts";
-import { assertUniqueEnvNames, commandEnvPath, registerCommandPath } from "./environment.ts";
+import {
+  assertUniqueEnvNames,
+  commandEnvPath,
+  commandEnvPrefix,
+  registerCommandPath,
+} from "./environment.ts";
 import {
   HackshError,
   HackshExitError,
@@ -179,25 +184,31 @@ interface PreparedOutput extends PrintQueue {
 }
 
 function prepareOutput(
+  root: AnyCommandDef,
   options: RunCommandOptions,
   env: Readonly<Record<string, string | undefined>>,
 ): PreparedOutput {
+  const envPrefix = commandEnvPrefix(root.name);
   const input = options.stdin ?? process.stdin;
   const mode = resolveOutputMode({
     output: options.output,
     env,
+    envPrefix,
     inputIsTTY: input.isTTY,
     outputIsTTY: (options.stdout ?? process.stdout).isTTY,
     errorOutputIsTTY: (options.stderr ?? process.stderr).isTTY,
   });
-  const logLevel = resolveLogLevel(options.logLevel, env);
-  const logDestinations = resolveLogDestinations(options.log, env);
+  const logLevel = resolveLogLevel(options.logLevel, env, envPrefix);
+  const logDestinations = resolveLogDestinations(options.log, env, envPrefix);
   let runInfo: LogRunInfo = {
     category: [],
     startedAt: new Date(),
     pid: process.pid,
   };
-  const primary = filterLogPrinter(selectOutputPrinter(options, options.printer, mode), logLevel);
+  const primary = filterLogPrinter(
+    selectOutputPrinter(options, options.printer, mode, envPrefix),
+    logLevel,
+  );
   const filePrinters = logDestinations.map((destination) =>
     createFileLogPrinter(destination, { runInfo: () => runInfo }),
   );
@@ -244,7 +255,7 @@ export async function runCommand(
   argv: string[],
   options: RunCommandOptions = {},
 ): Promise<number> {
-  const output = prepareOutput(options, options.env ?? process.env);
+  const output = prepareOutput(root, options, options.env ?? process.env);
   try {
     return await executeCommand(
       root,
@@ -304,7 +315,7 @@ export async function runMain<S extends ArgsSchema>(
   command: CommandDef<S>,
   options: RunMainOptions = {},
 ): Promise<void> {
-  const output = prepareOutput(options, options.env ?? process.env);
+  const output = prepareOutput(command, options, options.env ?? process.env);
   const signals = listenForExitSignals();
   let exitCode: number | undefined;
   try {

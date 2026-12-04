@@ -379,7 +379,9 @@ const asyncLeaf = defineCommand({ async run() { return 7; } });
 const failure = defineCommand({ run(): never { throw appError; } });
 const routed = defineCommand({
   run: () => 0,
-  subCommands: { group: defineCommand({ subCommands: { numeric, asyncLeaf, failure } }) },
+  subCommands: {
+    group: defineCommand({ subCommands: { numeric, "async-leaf": asyncLeaf, failure } }),
+  },
 });
 const routedExecution = runCommand(routed, []);
 const routedResult: Promise<number> = routedExecution;

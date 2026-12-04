@@ -47,10 +47,30 @@ export interface CommandDef<
 
 export type AnyCommandDef = CommandDef<ArgsSchema>;
 
+const COMMAND_NAME_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+
+export function assertValidCommandName(name: unknown, label = "Command name"): string {
+  if (typeof name !== "string" || !COMMAND_NAME_PATTERN.test(name)) {
+    const display = typeof name === "string" ? `\`${name}\`` : String(name);
+    throw new TypeError(
+      `${label} ${display} must be kebab-case (lowercase letters, digits, and single internal hyphens, starting with a letter)`,
+    );
+  }
+  return name;
+}
+
 export function defineCommand<
   S extends ArgsSchema = EmptyArgs,
   Children extends Record<string, AnyCommandDef> = {},
 >(def: CommandDef<S, Children>): NoInfer<CommandDef<S, Children>> {
+  if (def.name !== undefined) {
+    assertValidCommandName(def.name, "Command name");
+  }
+  if (def.subCommands !== undefined) {
+    for (const key of Object.keys(def.subCommands)) {
+      assertValidCommandName(key, "Subcommand name");
+    }
+  }
   if (def.allowUnknownArgs !== undefined && typeof def.allowUnknownArgs !== "boolean") {
     throw new TypeError("allowUnknownArgs must be a boolean");
   }

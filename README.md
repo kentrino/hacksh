@@ -240,7 +240,11 @@ MY_CLI_DEPLOY_TARGET=prod MY_CLI_DEPLOY_DRY_RUN=true GITHUB_TOKEN=t my-cli deplo
 - `runCommand` and `runMain` read the `env` option, defaulting to `process.env`.
   `parseArgs(command, argv, { env })` reads the environment only when `env` is given.
 - Two options that resolve to the same name on one route, such as a root `deployTarget` and a
-  `deploy` subcommand's `target`, make the invocation throw a `TypeError`.
+  `deploy` subcommand's `target`, make the invocation throw a `TypeError`. When the root command
+  has a `name`, the built-in runtime variables `<CLI_NAME>_OUTPUT`, `<CLI_NAME>_LOG_LEVEL`,
+  `<CLI_NAME>_LOG_FILE`, and `<CLI_NAME>_LOG_DIR` (for example `MY_CLI_OUTPUT`) are reserved; an
+  option that resolves to one of them also throws a `TypeError` unless it sets `env: false` or an
+  explicit non-conflicting `env` name.
 
 ### Unknown arguments and forwarding
 
@@ -314,6 +318,10 @@ const main = defineCommand({
   },
 });
 ```
+
+Command `name` values (when provided) and `subCommands` keys must be kebab-case: lowercase ASCII
+letters, digits, and single internal hyphens starting with a letter
+(`/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/`, such as `my-cli`, `run-migrations`, or `v2`).
 
 Parent options precede the subcommand (`worktree --repo owner/repo new --name feature`). A selected
 subcommand prevents the parent `run` handler from running. `worktree new --help` displays help for
@@ -500,9 +508,10 @@ Every `run` context has a `logger`. Its `trace`, `debug`, `info`, `warn`, `error
 methods emit structured records through the invocation's printer. `step` and `success` are
 info-level records with a distinct semantic kind for presentation. Placeholders in braces use the
 record's properties. By default every level is emitted (`"trace"`); pass `logLevel` on `runMain`
-or `runCommand`, or set `HACKSH_LOG_LEVEL` (which takes precedence), to filter the primary output's
-minimum log level. Thrown command errors are not log records and are always reported regardless of
-`logLevel`.
+or `runCommand`, or set `<CLI_NAME>_LOG_LEVEL` (for example `MY_CLI_LOG_LEVEL` when the root
+command has `name: "my-cli"`, which takes precedence), to filter the primary output's minimum log
+level. Runtime environment overrides are only read when the root command defines `name`. Thrown
+command errors are not log records and are always reported regardless of `logLevel`.
 
 ```ts
 const deploy = defineCommand({
@@ -517,8 +526,9 @@ const deploy = defineCommand({
 ```
 
 To also write logs to a file or to a per-invocation file inside a directory, pass `log` on
-`runMain` or `runCommand` (one destination or an array), or set `HACKSH_LOG_FILE` /
-`HACKSH_LOG_DIR`:
+`runMain` or `runCommand` (one destination or an array), or set `<CLI_NAME>_LOG_FILE` /
+`<CLI_NAME>_LOG_DIR` (for example `MY_CLI_LOG_FILE` / `MY_CLI_LOG_DIR` when the root command has
+`name: "my-cli"`):
 
 ```ts
 await runMain(deploy, {
@@ -745,8 +755,10 @@ Other `HackshError` instances exit with 1, or 130 for a cancelled prompt.
 ## Output formats
 
 `runMain` and `runCommand` resolve one output mode before command routing, parsing, or execution.
-Their `output` option accepts `"auto"` (the default), `"pretty"`, or `"json"`. A valid
-`HACKSH_OUTPUT` environment value takes precedence over that option. `auto` selects JSON only when
+Their `output` option accepts `"auto"` (the default), `"pretty"`, or `"json"`. When the root
+command defines `name` (for example `name: "my-cli"`), a valid `<CLI_NAME>_OUTPUT` environment
+value (`MY_CLI_OUTPUT`) takes precedence over that option; unnamed root commands do not read an
+output override variable. `auto` selects JSON only when
 `CI` has a non-empty value; redirecting or piping stdout alone retains pretty output. Invalid
 explicit option or environment values never execute the command. Both entry points reject with a
 `TypeError`; `runMain` does not call `onError`, print a fallback error event, or force an exit.
@@ -754,7 +766,7 @@ Output values are case-sensitive.
 
 ```ts
 await runMain(main, { output: "auto" });
-// HACKSH_OUTPUT=json my-cli --help overrides the configured preference.
+// MY_CLI_OUTPUT=json my-cli --help overrides the configured preference.
 ```
 
 stdout carries the command's results: `output` events, help, and version. Every log level, errors,

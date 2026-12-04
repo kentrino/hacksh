@@ -1,4 +1,4 @@
-import type { AnyCommandDef } from "./command.ts";
+import { assertValidCommandName, type AnyCommandDef } from "./command.ts";
 import { kebabCase } from "./options.ts";
 import {
   isArrayInput,
@@ -22,10 +22,45 @@ export function commandEnvPath(command: AnyCommandDef): readonly string[] | unde
   return commandPaths.get(command);
 }
 
+const ENV_PREFIX_PATTERN = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/;
+
+export interface RuntimeEnvNames {
+  readonly output: string;
+  readonly logLevel: string;
+  readonly logFile: string;
+  readonly logDir: string;
+}
+
 function envSegment(segment: string): string {
   return kebabCase(segment)
     .replaceAll(/[^A-Za-z0-9]+/g, "_")
     .toUpperCase();
+}
+
+export function assertValidEnvPrefix(prefix: unknown): string {
+  if (typeof prefix !== "string" || !ENV_PREFIX_PATTERN.test(prefix)) {
+    const display = typeof prefix === "string" ? `\`${prefix}\`` : String(prefix);
+    throw new TypeError(
+      `Invalid envPrefix ${display}; expected uppercase letters, digits, and single internal underscores starting with a letter`,
+    );
+  }
+  return prefix;
+}
+
+export function commandEnvPrefix(name: string | undefined): string | undefined {
+  if (name === undefined) return undefined;
+  assertValidCommandName(name, "Command name");
+  return envSegment(name);
+}
+
+export function runtimeEnvNames(prefix: string): RuntimeEnvNames {
+  assertValidEnvPrefix(prefix);
+  return {
+    output: `${prefix}_OUTPUT`,
+    logLevel: `${prefix}_LOG_LEVEL`,
+    logFile: `${prefix}_LOG_FILE`,
+    logDir: `${prefix}_LOG_DIR`,
+  };
 }
 
 export function optionEnvNames(
@@ -61,10 +96,18 @@ export function assertUniqueEnvNames(
     path: readonly string[] | undefined;
   }[],
 ): void {
+  const rootPrefix = commandEnvPrefix(segments[0]?.path?.[0]);
+  const reserved =
+    rootPrefix === undefined ? undefined : new Set(Object.values(runtimeEnvNames(rootPrefix)));
   const owners = new Map<string, string>();
   for (const segment of segments) {
     for (const [key, envName] of optionEnvNames(segment.command, segment.path)) {
       const label = envOptionLabel(segment.path, key);
+      if (reserved?.has(envName)) {
+        throw new TypeError(
+          `Environment variable \`${envName}\` for \`${label}\` conflicts with built-in runtime variable \`${envName}\`; use .meta({ env: false }) or an explicit env name`,
+        );
+      }
       const previous = owners.get(envName);
       if (previous !== undefined) {
         throw new TypeError(

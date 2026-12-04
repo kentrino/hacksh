@@ -1083,9 +1083,9 @@ it("HackshPromptError exposes stable prompt details", () => {
 
 describe("noninteractive prompt subprocess", () => {
   it.each([
-    ["JSON", { HACKSH_OUTPUT: "json" }],
-    ["CI", { HACKSH_OUTPUT: "pretty", CI: "1" }],
-    ["non-TTY", { HACKSH_OUTPUT: "pretty" }],
+    ["JSON", { PROMPT_NONINTERACTIVE_OUTPUT: "json" }],
+    ["CI", { PROMPT_NONINTERACTIVE_OUTPUT: "pretty", CI: "1" }],
+    ["non-TTY", { PROMPT_NONINTERACTIVE_OUTPUT: "pretty" }],
   ])("fails immediately in %s mode and identifies required input", async (_name, environment) => {
     const fixture = fileURLToPath(
       new URL("fixtures/prompt-noninteractive-cli.ts", import.meta.url),
