@@ -16,6 +16,7 @@ import {
   type StreamColors,
   type TerminalOutput,
   type TextPromptState,
+  type WaitPromptState,
 } from "./printer.ts";
 import { normalizeJson } from "./serialization.ts";
 
@@ -452,6 +453,14 @@ export function createPrettyPrinter(options: PrettyPrinterOptions): Printer {
       .join("\n");
   }
 
+  function settledWait(prompt: WaitPromptState): string {
+    const mark = prompt.failed ? "fatal" : "success";
+    const style = prompt.failed ? "red" : markStyles.success;
+    const bar = colorize(colors.stdout, "gray", symbols.bar);
+    const text = prompt.message.split("\n").join(`\n${bar}  `);
+    return `${colorize(colors.stdout, style, symbols.marks[mark])}  ${text}\n`;
+  }
+
   function eraseActivePrompt(): string {
     if (!activePrompt) return "";
     if (activePrompt.cursor) {
@@ -511,8 +520,8 @@ export function createPrettyPrinter(options: PrettyPrinterOptions): Printer {
           const wasWait = activePrompt?.kind === "wait";
           const restore = finishActivePrompt(false);
           const settled =
-            wasWait && erase && !(event.prompt.kind === "wait" && event.prompt.end === "vanish")
-              ? `${colorize(colors.stdout, markStyles.success, symbols.marks.success)}  ${event.prompt.message.split("\n").join(`\n${colorize(colors.stdout, "gray", symbols.bar)}  `)}\n`
+            wasWait && erase && event.prompt.kind === "wait" && event.prompt.end !== "vanish"
+              ? settledWait(event.prompt)
               : "";
           if (erase || restore || settled) stdout.write(`${erase}${restore}${settled}`);
           return;

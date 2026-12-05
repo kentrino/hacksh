@@ -294,6 +294,69 @@ describe("pretty printer", () => {
     expect(await terminalLines(output.chunks)).toEqual(["+  Loading"]);
   });
 
+  it.each([
+    [true, "✖"],
+    [false, "X"],
+  ])("settles a failed wait into a failure line with unicode=%s", async (unicode, mark) => {
+    const output = sharedTerminal();
+    const printer = createPrettyPrinter({ color: false, unicode, ...output.writers });
+    const prompt: WaitPromptState = {
+      kind: "wait",
+      message: "Uploading",
+      status: "active",
+      frame: 0,
+    };
+    void printer.print({ type: "prompt", prompt });
+    void printer.print({ type: "prompt", prompt: { ...prompt, status: "closed", failed: true } });
+    void printer.print({ type: "output", kind: "text", text: "after\n" });
+    expect(await terminalLines(output.chunks)).toEqual([`${mark}  Uploading`, "after"]);
+  });
+
+  it("keeps the bar on continuation lines of a failure line", async () => {
+    const output = sharedTerminal();
+    const printer = createPrettyPrinter({ color: false, unicode: true, ...output.writers });
+    const prompt: WaitPromptState = {
+      kind: "wait",
+      message: "Uploading\nreport.pdf",
+      status: "active",
+      frame: 0,
+    };
+    void printer.print({ type: "prompt", prompt });
+    void printer.print({ type: "prompt", prompt: { ...prompt, status: "closed", failed: true } });
+    expect(await terminalLines(output.chunks)).toEqual(["✖  Uploading", "│  report.pdf"]);
+  });
+
+  it("erases a failed wait that asked to vanish", async () => {
+    const output = sharedTerminal();
+    const printer = createPrettyPrinter({ color: false, unicode: true, ...output.writers });
+    const prompt: WaitPromptState = { kind: "wait", message: "Typing", status: "active", frame: 0 };
+    void printer.print({ type: "output", kind: "text", text: "before\n" });
+    void printer.print({ type: "prompt", prompt });
+    void printer.print({
+      type: "prompt",
+      prompt: { ...prompt, status: "closed", end: "vanish", failed: true },
+    });
+    expect(await terminalLines(output.chunks)).toEqual(["before"]);
+  });
+
+  it("shows the failure line once, above the error that follows it", async () => {
+    const output = sharedTerminal();
+    const printer = createPrettyPrinter({ color: false, unicode: true, ...output.writers });
+    const prompt: WaitPromptState = {
+      kind: "wait",
+      message: "Uploading",
+      status: "active",
+      frame: 0,
+    };
+    void printer.print({ type: "prompt", prompt });
+    void printer.print({ type: "prompt", prompt: { ...prompt, status: "closed", failed: true } });
+    void printer.print({
+      type: "error",
+      error: { kind: "error", name: "Error", message: "failed" },
+    });
+    expect(await terminalLines(output.chunks)).toEqual(["✖  Uploading", "■  failed"]);
+  });
+
   it("leaves nothing behind when an animated wait vanishes", async () => {
     const output = sharedTerminal();
     const printer = createPrettyPrinter({ color: false, unicode: true, ...output.writers });

@@ -53,8 +53,8 @@ export interface WaitOptions {
   message?: string;
   /**
    * How the wait ends on an animated terminal.
-   * "done" (default) settles the message into one completion line; "vanish" erases it.
-   * A wait that fails or is aborted always vanishes.
+   * "done" (default) settles the message into one line: a completion line, or a failure line
+   * when the work threw or the wait was aborted. "vanish" erases the line in every case.
    */
   end?: WaitEnd;
 }
@@ -465,9 +465,8 @@ export class PromptController implements Prompter {
       kind: "wait",
       message,
       status,
-      ...(status === "closed" && (end !== undefined || !succeeded)
-        ? { end: succeeded ? end : "vanish" }
-        : {}),
+      ...(status === "closed" && end !== undefined ? { end } : {}),
+      ...(status === "closed" && !succeeded ? { failed: true } : {}),
       ...(this.#interactive ? { frame } : {}),
     });
     const recordFailure = (error: unknown): void => {

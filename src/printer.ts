@@ -122,8 +122,10 @@ export type WaitEnd = "done" | "vanish";
 export interface WaitPromptState extends PromptStateBase {
   kind: "wait";
   frame?: number;
-  /** Only on the closed state: leave a completion line ("done", default) or erase it ("vanish"). */
+  /** What the caller asked for at the end: a settled line ("done", default) or none ("vanish"). */
   end?: WaitEnd;
+  /** Only on the closed state: true when the work threw or the wait was aborted. */
+  failed?: true;
 }
 
 export type PromptState =

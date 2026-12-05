@@ -197,6 +197,46 @@ describe("wait prompts", () => {
     expect(terminal.owner).toBeUndefined();
   });
 
+  it("marks the closed state failed when the work throws, whatever end was asked for", async () => {
+    for (const options of [undefined, { end: "vanish" as const }]) {
+      const { prompt, events } = createPrompt();
+      await expect(
+        prompt.wait(() => {
+          throw new Error("boom");
+        }, options),
+      ).rejects.toThrow("boom");
+      const closed = events.at(-1);
+      expect(closed).toMatchObject({ prompt: { status: "closed", failed: true } });
+      expect(
+        closed?.type === "prompt" && "end" in closed.prompt ? closed.prompt.end : undefined,
+      ).toBe(options?.end);
+    }
+  });
+
+  it("marks the closed state failed when the invocation aborts during the wait", async () => {
+    const controller = new AbortController();
+    const { prompt, events } = createPrompt({ signal: controller.signal });
+    const work = deferred<string>();
+    const result = prompt.wait(() => work.promise);
+    const settled = result.catch((error: unknown) => error);
+    await turn();
+    controller.abort(new Error("stop"));
+    await turn();
+    work.resolve("late");
+    await expect(settled).resolves.toMatchObject({ reason: "aborted" });
+    expect(events.at(-1)).toMatchObject({ prompt: { status: "closed", failed: true } });
+  });
+
+  it("leaves a successful default wait's closed state without end or failed", async () => {
+    const { prompt, events } = createPrompt();
+    await prompt.wait(() => "ok");
+    const closed = events.at(-1);
+    expect(closed).toEqual({
+      type: "prompt",
+      prompt: { kind: "wait", message: "待機中", status: "closed", frame: 0 },
+    });
+  });
+
   it("does not animate wait under CI even when streams are terminals", async () => {
     const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode: vi.fn() });
     const output: string[] = [];
