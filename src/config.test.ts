@@ -615,6 +615,54 @@ describe("runCommand config", () => {
     await expect(runTestCommand(unnamed, [])).resolves.toMatchObject({ exitCode: 17 });
   });
 
+  it("runs a named command when the home directory cannot resolve app paths", async () => {
+    let ran = false;
+    const command = defineCommand({
+      name: "hacksh-cfg",
+      run() {
+        ran = true;
+        return 0;
+      },
+    });
+    await expect(
+      runCommand(command, [], {
+        env: {},
+        homeDir: "relative/home",
+        platform: "linux",
+      }),
+    ).resolves.toBe(0);
+    expect(ran).toBe(true);
+
+    ran = false;
+    await expect(
+      runCommand(command, [], {
+        env: {},
+        homeDir: "relative/home",
+        platform: "win32",
+      }),
+    ).resolves.toBe(0);
+    expect(ran).toBe(true);
+  });
+
+  it("throws when the handler reads app paths and the home directory is not absolute", async () => {
+    let started = false;
+    const command = defineCommand({
+      name: "hacksh-cfg",
+      run(ctx) {
+        started = true;
+        void ctx.paths;
+      },
+    });
+    await expect(
+      runCommand(command, [], {
+        env: {},
+        homeDir: "relative/home",
+        platform: "linux",
+      }),
+    ).rejects.toThrow(TypeError);
+    expect(started).toBe(true);
+  });
+
   it("fails config loading without a root name", async () => {
     await withTemp(async (root) => {
       const project = join(root, "app");

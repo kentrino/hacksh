@@ -307,6 +307,8 @@ async function executeCommand<Data>(
     blocksInheritedStdin: () => stdin.blocksInheritedStdin,
     signal,
   };
+  let resolvedPaths: ReturnType<typeof resolveAppPaths> | undefined;
+  let pathsResolved = false;
   const context = {
     command: resolved.command,
     args: parsed.args,
@@ -331,15 +333,20 @@ async function executeCommand<Data>(
     stdin,
     signal,
     data,
-    paths:
-      root.name === undefined
-        ? undefined
-        : resolveAppPaths({
-            name: root.name,
-            env: argEnv,
-            homeDir: location.homeDir,
-            platform: location.platform,
-          }),
+    get paths() {
+      if (pathsResolved) return resolvedPaths;
+      resolvedPaths =
+        root.name === undefined
+          ? undefined
+          : resolveAppPaths({
+              name: root.name,
+              env: argEnv,
+              homeDir: location.homeDir,
+              platform: location.platform,
+            });
+      pathsResolved = true;
+      return resolvedPaths;
+    },
   };
   const result = await runWithExecContext(execContext, () => resolved.command.run?.(context));
   if (result === undefined) return 0;
