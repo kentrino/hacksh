@@ -525,6 +525,13 @@ Child output is captured by default and never written to the terminal by hacksh.
 `stdout`, or `stderr` to `"inherit"` to hand that stream of the parent process to the child; an
 inherited stream bypasses the printer and any `stdout`/`stderr` writers given to `runMain` or
 `runCommand`, and its result field is `""`. `input` cannot be combined with `stdin: "inherit"`.
+Set `stdout` or `stderr` to `"print"` to capture the stream as usual and also show it: each line
+is sent through the printer as an `exec-output` event (`stream`, `text`) and drawn on stderr as
+`│  text` in gray under the `$` line, above any active spinner or prompt. `"print"` does not take
+the terminal lock and still shows its lines with `display: false`. Displayed lines are redacted with
+`redact`, stripped of escape sequences and control characters, and show only the text after the last
+bare `\r`; the captured result is unchanged. Every line is delivered before `exec` resolves.
+
 Set `interactive: true` when the child talks to the user through the terminal, including tools
 that open `/dev/tty` themselves; hacksh cannot detect that, and it does not create a PTY.
 

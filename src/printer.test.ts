@@ -1,3 +1,4 @@
+import { styleText } from "node:util";
 import xterm from "@xterm/headless";
 import { describe, expect, it } from "vite-plus/test";
 import {
@@ -223,6 +224,46 @@ describe("pretty printer", () => {
       expect(await terminalLines(output.stdout, columns)).toEqual([]);
     },
   );
+
+  it.each([
+    [true, "│"],
+    [false, "|"],
+  ])("renders child output gray inside the bar on stderr with unicode=%s", async (unicode, bar) => {
+    const output = memoryWriters();
+    const printer = createPrettyPrinter({ color: false, unicode, ...output.writers });
+    void printer.print({ type: "exec-output", stream: "stdout", text: "one" });
+    void printer.print({ type: "exec-output", stream: "stderr", text: "" });
+    void printer.print({ type: "exec-output", stream: "stderr", text: "two" });
+    expect(output.stdout).toEqual([]);
+    expect(await terminalLines(output.stderr)).toEqual([`${bar}  one`, bar, `${bar}  two`]);
+  });
+
+  it("colors the bar and the text of child output gray", () => {
+    const output = memoryWriters();
+    const printer = createPrettyPrinter({ color: true, unicode: true, ...output.writers });
+    void printer.print({ type: "exec-output", stream: "stdout", text: "hi" });
+    expect(output.stderr.join("")).toBe(
+      `${styleText("gray", "│", { validateStream: false })}  ${styleText("gray", "hi", { validateStream: false })}\n`,
+    );
+  });
+
+  it("draws child output above an animating wait without debris", async () => {
+    const output = sharedTerminal();
+    const printer = createPrettyPrinter({ color: false, unicode: true, ...output.writers });
+    const prompt: WaitPromptState = {
+      kind: "wait",
+      message: "Working",
+      status: "active",
+      frame: 0,
+    };
+    void printer.print({ type: "prompt", prompt });
+    void printer.print({ type: "exec-output", stream: "stdout", text: "line 1" });
+    void printer.print({ type: "prompt", prompt: { ...prompt, frame: 1 } });
+    void printer.print({ type: "exec-output", stream: "stderr", text: "line 2" });
+    expect(await terminalLines(output.chunks)).toEqual(["│  line 1", "│  line 2", "⠙  Working"]);
+    void printer.print({ type: "prompt", prompt: { ...prompt, status: "closed" } });
+    expect(await terminalLines(output.chunks)).toEqual(["│  line 1", "│  line 2", "✔  Working"]);
+  });
 
   it("settles an animated wait into one completion line by default", async () => {
     const output = sharedTerminal();

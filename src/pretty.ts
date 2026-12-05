@@ -7,6 +7,7 @@ import {
   type AutocompletePromptState,
   type ConfirmPromptState,
   type OutputPrintEvent,
+  type ExecOutputPrintEvent,
   type OutputWriter,
   type Printer,
   type PrintEvent,
@@ -19,6 +20,8 @@ import {
 import { normalizeJson } from "./serialization.ts";
 
 type DecoratedEvent = Exclude<PrintEvent, OutputPrintEvent>;
+/** Events drawn with a mark and the generic line layout; child output has its own renderer. */
+type MarkedEvent = Exclude<DecoratedEvent, ExecOutputPrintEvent>;
 
 type PrettyMark =
   | LogLevel
@@ -171,7 +174,7 @@ function outputText(event: OutputPrintEvent): string {
   return `${JSON.stringify(normalizeJson(event.data), null, 2)}\n`;
 }
 
-function eventMark(event: DecoratedEvent): PrettyMark {
+function eventMark(event: MarkedEvent): PrettyMark {
   if (event.type === "usage") return "usage";
   if (event.type === "version") return "version";
   if (event.type === "error") return "errorEvent";
@@ -183,7 +186,7 @@ function eventMark(event: DecoratedEvent): PrettyMark {
   return event.record.kind === "message" ? event.record.level : event.record.kind;
 }
 
-function eventLines(event: DecoratedEvent): string[] {
+function eventLines(event: MarkedEvent): string[] {
   switch (event.type) {
     case "usage":
       return event.text.split("\n");
@@ -432,6 +435,10 @@ export function createPrettyPrinter(options: PrettyPrinterOptions): Printer {
       if (event.prompt.kind === "confirm") return renderConfirm(event.prompt, color);
       if (event.prompt.kind === "select") return renderSelect(event.prompt, color);
       if (event.prompt.kind === "text") return renderText(event.prompt, color);
+    }
+    if (event.type === "exec-output") {
+      const bar = colorize(color, "gray", symbols.bar);
+      return `${bar}${event.text ? `  ${colorize(color, "gray", event.text)}` : ""}`;
     }
     const mark = eventMark(event);
     const lines = eventLines(event);

@@ -149,10 +149,19 @@ export interface ExecPrintEvent {
   command: Omit<ExecCommand, "cwd"> & { cwd?: string };
   stdio: {
     stdin: "ignore" | "input" | "inherit";
-    stdout: "pipe" | "inherit";
-    stderr: "pipe" | "inherit";
+    stdout: "pipe" | "inherit" | "print";
+    stderr: "pipe" | "inherit" | "print";
   };
   interactive: boolean;
+}
+
+/** One line of a child's output, emitted by `exec` for a stream set to `"print"`. */
+export interface ExecOutputPrintEvent {
+  type: "exec-output";
+  /** Which stream of the child the line came from. */
+  stream: "stdout" | "stderr";
+  /** One line without its line terminator, redacted and stripped of control characters. */
+  text: string;
 }
 
 /** A semantic, command- and schema-free output value emitted by hacksh. */
@@ -163,7 +172,8 @@ export type PrintEvent =
   | LogPrintEvent
   | PromptPrintEvent
   | OutputPrintEvent
-  | ExecPrintEvent;
+  | ExecPrintEvent
+  | ExecOutputPrintEvent;
 
 /** Receives every output event produced by one command invocation. */
 export interface Printer {
@@ -171,7 +181,13 @@ export interface Printer {
 }
 
 export function eventStream(event: PrintEvent): PrintStream {
-  if (event.type === "error" || event.type === "exec" || event.type === "log") return "stderr";
+  if (
+    event.type === "error" ||
+    event.type === "exec" ||
+    event.type === "exec-output" ||
+    event.type === "log"
+  )
+    return "stderr";
   if (event.type === "usage") return event.stream;
   return "stdout";
 }

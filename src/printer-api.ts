@@ -21,6 +21,7 @@ export type { PrettyPrinterOptions } from "./pretty.ts";
 export type {
   AutocompletePromptState,
   ErrorPrintEvent,
+  ExecOutputPrintEvent,
   ExecPrintEvent,
   LogPrintEvent,
   OutputMode,

@@ -451,7 +451,7 @@ describe("exec dry-run", () => {
     return createExec({
       env: undefined,
       mode: { interactive: options?.interactive ?? false },
-      print: (event) => void options?.events?.push(event),
+      print: (event) => void (event.type === "exec" && options?.events?.push(event)),
       terminal: new TerminalLock(),
       signal: options?.signal ?? new AbortController().signal,
     });
