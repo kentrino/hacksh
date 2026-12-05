@@ -10,8 +10,8 @@ import {
   type Logger,
 } from "./index.ts";
 import {
-  createJsonPrinter,
   filterLogPrinter,
+  formatLogRecordJsonl,
   type LogRecord,
   type PrintEvent,
 } from "./printer-api.ts";
@@ -252,12 +252,11 @@ describe("run logger", () => {
     expect(log.record.properties.money).toBe(money);
     expect(log.record.properties.buffer).toBe(buffer);
 
-    const lines: string[] = [];
-    const printer = createJsonPrinter({ stderr: { write: (value) => void lines.push(value) } });
-    await printer.print(log);
-    expect(JSON.parse(lines[0]!).record.properties).toMatchObject({
-      money: "$2.50",
-      buffer: { type: "Buffer", data: [1, 2, 3] },
+    expect(JSON.parse(formatLogRecordJsonl(log.record))).toMatchObject({
+      properties: {
+        money: "$2.50",
+        buffer: { type: "Buffer", data: [1, 2, 3] },
+      },
     });
   });
 
@@ -357,7 +356,6 @@ describe("run logger", () => {
     await expect(
       runMain(command, {
         argv: [],
-        output: "json",
         logLevel: "debug",
         env: { MY_CLI_LOG_LEVEL: "fatal" },
         stdout: { isTTY: false, write: () => undefined },
@@ -365,11 +363,10 @@ describe("run logger", () => {
       }),
     ).rejects.toThrow("exit:1");
 
-    expect(stderr).toHaveLength(1);
-    expect(JSON.parse(stderr[0]!)).toMatchObject({
-      type: "error",
-      error: { message: "command failed" },
-    });
+    const text = stderr.join("");
+    expect(text).toContain("command failed");
+    expect(text).not.toContain("suppressed");
+    expect(text).not.toContain('{"type":');
   });
 
   it("ignores HACKSH_LOG_LEVEL and ignores log level env vars for unnamed commands", async () => {

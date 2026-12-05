@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn, type ChildProcess } from "node:child_process";
 import type { Readable } from "node:stream";
 import { HackshExecError } from "./errors.ts";
-import type { ExecPrintEvent, OutputFormat } from "./printer.ts";
+import type { ExecPrintEvent } from "./printer.ts";
 import { TerminalLock } from "./terminal.ts";
 
 type Environment = Readonly<Record<string, string | undefined>>;
@@ -49,7 +49,7 @@ export type ExecFailure = {
   | { reason: "signal"; signal: string }
   | { reason: "spawn"; error: Error }
   | { reason: "timeout" | "aborted" | "output-limit" }
-  | { reason: "json-output" | "non-interactive" | "overlapping" }
+  | { reason: "non-interactive" | "overlapping" }
 );
 
 export type ExecFailureReason = ExecFailure["reason"];
@@ -105,7 +105,7 @@ export type Exec = <const O extends ExecOptions = {}>(
 
 export interface ExecContext {
   env: Environment | undefined;
-  mode: { format: OutputFormat; interactive: boolean };
+  mode: { readonly interactive: boolean };
   print(event: ExecPrintEvent): void | Promise<void>;
   terminal: TerminalLock;
   /** True while this invocation's stdin read is in progress or stopped before EOF. */
@@ -134,7 +134,7 @@ const OPTION_KEYS: ReadonlySet<string> = new Set([
 type TerminationCause = "timeout" | "aborted" | "output-limit";
 type StreamMode = "pipe" | "inherit";
 type ExecStdio = ExecPrintEvent["stdio"];
-type RefusalReason = "aborted" | "json-output" | "non-interactive" | "overlapping";
+type RefusalReason = "aborted" | "non-interactive" | "overlapping";
 
 interface SpawnError extends NodeJS.ErrnoException {
   spawnargs?: readonly string[];
@@ -167,7 +167,6 @@ interface Outcome {
 
 const MAX_DELAY = 2_147_483_647;
 const REFUSAL_MESSAGE = {
-  "json-output": "Command cannot use the terminal in JSON output mode",
   "non-interactive": "Command requires an interactive terminal",
   overlapping: "Command cannot use the terminal while it is in use",
 } as const;
@@ -541,7 +540,6 @@ function failureMessage(plan: ExecPlan, result: ExecFailure): string {
       return `Command was aborted: ${display}`;
     case "output-limit":
       return `Command output exceeded ${plan.maxBuffer} bytes: ${display}`;
-    case "json-output":
     case "non-interactive":
     case "overlapping":
       return `${REFUSAL_MESSAGE[result.reason]}: ${display}`;
@@ -571,14 +569,7 @@ function complete(plan: ExecPlan, result: ExecResult): ExecResult {
   return result;
 }
 
-function blockedReason(
-  plan: ExecPlan,
-  context: ExecContext,
-  stdio: ExecStdio,
-): "json-output" | "non-interactive" | undefined {
-  const inherited =
-    stdio.stdin === "inherit" || stdio.stdout === "inherit" || stdio.stderr === "inherit";
-  if (context.mode.format === "json" && inherited) return "json-output";
+function blockedReason(plan: ExecPlan, context: ExecContext): "non-interactive" | undefined {
   if (plan.interactive && !context.mode.interactive) return "non-interactive";
   return undefined;
 }
@@ -598,7 +589,7 @@ async function execute(
   }
 
   const stdio = commandStdio(plan);
-  const blocked = blockedReason(plan, context, stdio);
+  const blocked = blockedReason(plan, context);
   if (blocked) return complete(plan, emptyFailure(plan, blocked));
 
   if (stdio.stdin === "inherit" && context.blocksInheritedStdin?.()) {

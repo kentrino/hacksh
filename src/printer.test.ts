@@ -1,7 +1,6 @@
 import xterm from "@xterm/headless";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import {
-  createJsonPrinter,
   createPrettyPrinter,
   resolveOutputMode,
   type AutocompletePromptState,
@@ -78,91 +77,31 @@ const allColor = { stdout: true, stderr: true };
 
 describe("output mode", () => {
   it.each([
-    ["auto outside CI on terminals", {}, "auto", [true, true, true], ["pretty", true, allColor]],
-    ["auto in CI", { CI: "1" }, "auto", [true, true, true], ["json", false, noColor]],
+    ["outside CI on terminals", {}, [true, true, true], [true, allColor]],
+    ["in CI", { CI: "1" }, [true, true, true], [false, noColor]],
+    ["with non-empty false CI", { CI: "false" }, [true, true, true], [false, noColor]],
     [
-      "auto with non-empty false CI",
-      { CI: "false" },
-      "auto",
-      [true, true, true],
-      ["json", false, noColor],
-    ],
-    [
-      "auto with stdout through a pipe",
+      "with stdout through a pipe",
       {},
-      "auto",
       [true, false, true],
-      ["pretty", false, { stdout: false, stderr: true }],
+      [false, { stdout: false, stderr: true }],
     ],
+    ["with stderr redirected", {}, [true, true, false], [true, { stdout: true, stderr: false }]],
+    ["with empty NO_COLOR", { NO_COLOR: "" }, [true, true, true], [true, allColor]],
+    ["with non-empty NO_COLOR", { NO_COLOR: "1" }, [true, true, true], [true, noColor]],
+    ["when input is not a TTY", {}, [false, true, true], [false, allColor]],
     [
-      "auto with stderr redirected",
-      {},
-      "auto",
-      [true, true, false],
-      ["pretty", true, { stdout: true, stderr: false }],
-    ],
-    ["explicit JSON", {}, "json", [true, true, true], ["json", false, noColor]],
-    [
-      "explicit pretty in CI",
+      "in CI with a TTY stderr and a pipe on stdout",
       { CI: "1" },
-      "pretty",
-      [true, true, true],
-      ["pretty", false, allColor],
+      [true, false, true],
+      [false, noColor],
     ],
-    ["empty NO_COLOR", { NO_COLOR: "" }, "pretty", [true, true, true], ["pretty", true, allColor]],
-    [
-      "non-empty NO_COLOR",
-      { NO_COLOR: "1" },
-      "pretty",
-      [true, true, true],
-      ["pretty", true, noColor],
-    ],
-    ["input is not a TTY", {}, "pretty", [false, true, true], ["pretty", false, allColor]],
-  ] as const)("resolves %s", (_name, env, output, ttys, expected) => {
+  ] as const)("resolves %s", (_name, env, ttys, expected) => {
     const [inputIsTTY, outputIsTTY, errorOutputIsTTY] = ttys;
-    expect(resolveOutputMode({ env, output, inputIsTTY, outputIsTTY, errorOutputIsTTY })).toEqual({
-      format: expected[0],
-      interactive: expected[1],
-      color: expected[2],
+    expect(resolveOutputMode({ env, inputIsTTY, outputIsTTY, errorOutputIsTTY })).toEqual({
+      interactive: expected[0],
+      color: expected[1],
     });
-  });
-
-  it("gives <PREFIX>_OUTPUT precedence over the configured preference", () => {
-    expect(
-      resolveOutputMode({
-        output: "pretty",
-        envPrefix: "MY_CLI",
-        env: { CI: "1", MY_CLI_OUTPUT: "json" },
-        inputIsTTY: true,
-        outputIsTTY: true,
-        errorOutputIsTTY: true,
-      }),
-    ).toEqual({ format: "json", interactive: false, color: noColor });
-  });
-
-  it("ignores output env overrides when envPrefix is omitted", () => {
-    expect(
-      resolveOutputMode({
-        output: "pretty",
-        env: { HACKSH_OUTPUT: "json", MY_CLI_OUTPUT: "json" },
-        inputIsTTY: true,
-        outputIsTTY: true,
-        errorOutputIsTTY: true,
-      }),
-    ).toEqual({ format: "pretty", interactive: true, color: allColor });
-  });
-
-  it("rejects explicit invalid configuration", () => {
-    expect(() => resolveOutputMode({ output: "yaml" as "json", env: {} })).toThrowError(
-      "Invalid output value yaml; expected auto, pretty, or json",
-    );
-    expect(() =>
-      resolveOutputMode({ envPrefix: "MY_CLI", env: { MY_CLI_OUTPUT: "" } }),
-    ).toThrowError("Invalid MY_CLI_OUTPUT value ; expected auto, pretty, or json");
-    expect(() => resolveOutputMode({ envPrefix: "my-cli", env: {} })).toThrowError(TypeError);
-    expect(() => resolveOutputMode({ envPrefix: "", env: {} })).toThrowError(TypeError);
-    expect(() => resolveOutputMode({ envPrefix: "123", env: {} })).toThrowError(TypeError);
-    expect(() => resolveOutputMode({ envPrefix: "MY__CLI", env: {} })).toThrowError(TypeError);
   });
 
   it("treats environment access denied by a host runtime as unavailable", () => {
@@ -178,12 +117,11 @@ describe("output mode", () => {
     expect(
       resolveOutputMode({
         env,
-        output: "pretty",
         inputIsTTY: true,
         outputIsTTY: true,
         errorOutputIsTTY: true,
       }),
-    ).toEqual({ format: "pretty", interactive: true, color: allColor });
+    ).toEqual({ interactive: true, color: allColor });
   });
 });
 
@@ -866,229 +804,6 @@ describe("pretty printer", () => {
   });
 });
 
-describe("JSON printer", () => {
-  it("writes one parseable, undecorated line per semantic event to its documented stream", () => {
-    const stdout: string[] = [];
-    const stderr: string[] = [];
-    const printer = createJsonPrinter({
-      stdout: { write: (value) => void stdout.push(value) },
-      stderr: { write: (value) => void stderr.push(value) },
-    });
-    const events: PrintEvent[] = [
-      {
-        type: "usage",
-        usage: {
-          name: "tool",
-          synopsis: "tool [OPTIONS]",
-          arguments: [],
-          options: [],
-          rootOptions: [],
-          commands: [],
-        },
-        text: "\u001b[31mUSAGE\u001b[0m tool",
-        stream: "stdout",
-      },
-      { type: "version", version: "1.2.3" },
-      {
-        type: "log",
-        record: {
-          level: "info",
-          kind: "success",
-          category: ["tool"],
-          message: "done",
-          rawMessage: "done",
-          properties: { count: 2 },
-          timestamp: 1,
-        },
-      },
-      {
-        type: "log",
-        record: {
-          level: "warning",
-          kind: "message",
-          category: ["tool"],
-          message: "careful",
-          rawMessage: "careful",
-          properties: {},
-          timestamp: 2,
-        },
-      },
-      { type: "error", error: { kind: "error", name: "Error", message: "failed" } },
-      {
-        type: "usage",
-        usage: {
-          name: "tool",
-          synopsis: "tool [OPTIONS]",
-          arguments: [],
-          options: [],
-          rootOptions: [],
-          commands: [],
-        },
-        text: "USAGE tool",
-        stream: "stderr",
-      },
-      { type: "output", kind: "text", text: "line\n" },
-      { type: "output", kind: "json", data: { count: 2n } },
-    ];
-
-    for (const event of events) void printer.print(event);
-
-    expect(stdout).toHaveLength(4);
-    expect(stderr).toHaveLength(4);
-    for (const line of [...stdout, ...stderr]) {
-      expect(line.endsWith("\n")).toBe(true);
-      expect(line.trim().split("\n")).toHaveLength(1);
-      expect(line).not.toContain("\u001b");
-      expect(() => JSON.parse(line)).not.toThrow();
-    }
-    expect(JSON.parse(stdout[0]!)).toMatchObject({ type: "usage", text: "USAGE tool" });
-    expect(JSON.parse(stdout[2]!)).toEqual({ type: "output", kind: "text", text: "line\n" });
-    expect(JSON.parse(stdout[3]!)).toEqual({ type: "output", kind: "json", data: { count: "2" } });
-    expect(JSON.parse(stderr[0]!)).toMatchObject({
-      type: "log",
-      record: { level: "info", kind: "success", properties: { count: 2 } },
-    });
-  });
-
-  it("normalizes cycles, BigInt, Error causes, unsupported values, and hostile properties", () => {
-    const lines: string[] = [];
-    const printer = createJsonPrinter({
-      stderr: { write: (value) => void lines.push(value) },
-    });
-    const cycle: Record<string, unknown> = { big: 12n, missing: undefined };
-    cycle.self = cycle;
-    Object.defineProperty(cycle, "hostile", {
-      enumerable: true,
-      get() {
-        throw new Error("no access");
-      },
-    });
-    const cause = new Error("root");
-    const failure = new Error("outer", { cause });
-    (cause as Error & { cause?: unknown }).cause = failure;
-
-    void printer.print({
-      type: "log",
-      record: {
-        level: "info",
-        kind: "message",
-        category: [],
-        message: "values",
-        rawMessage: "values",
-        properties: { cycle, failure, fn: vi.fn(), symbol: Symbol("value") },
-        timestamp: Number.NaN,
-      },
-    });
-
-    const parsed = JSON.parse(lines[0]!);
-    expect(parsed.record).toMatchObject({
-      timestamp: null,
-      properties: {
-        cycle: {
-          big: "12",
-          missing: "[undefined]",
-          self: "[Circular]",
-          hostile: "[Unserializable]",
-        },
-        failure: { name: "Error", message: "outer", cause: { message: "root" } },
-        fn: "[function:Mock]",
-        symbol: "[symbol:value]",
-      },
-    });
-    expect(parsed.record.properties.failure.cause.cause).toBe("[Circular]");
-  });
-
-  it("normalizes URL, Buffer, typed arrays, toJSON, ANSI keys, and properties independently", () => {
-    const lines: string[] = [];
-    const printer = createJsonPrinter({ stderr: { write: (value) => void lines.push(value) } });
-    const failure = Object.assign(new Error("partial"), { safe: "kept" });
-    Object.defineProperty(failure, "hostile", {
-      enumerable: true,
-      get() {
-        throw new Error("no access");
-      },
-    });
-    const throwingToJSON = {
-      safe: "still here",
-      toJSON() {
-        throw new Error("no JSON");
-      },
-    };
-
-    void printer.print({
-      type: "log",
-      record: {
-        level: "info",
-        kind: "message",
-        category: [],
-        message: "values",
-        rawMessage: "values",
-        properties: {
-          url: new URL("https://example.com/path?q=1"),
-          buffer: Buffer.from([1, 2, 255]),
-          typed: new Uint16Array([3, 65_535]),
-          custom: { toJSON: () => ({ answer: 42, error: new Error("from toJSON") }) },
-          throwingToJSON,
-          "\u001b[31mcolored\u001b[0m": "\u001b[32mgreen\u001b[0m",
-          failure,
-        },
-        timestamp: 1,
-      },
-    });
-
-    const properties = JSON.parse(lines[0]!).record.properties;
-    expect(properties).toMatchObject({
-      url: "https://example.com/path?q=1",
-      buffer: { type: "Buffer", data: [1, 2, 255] },
-      typed: [3, 65_535],
-      custom: {
-        answer: 42,
-        error: { kind: "error", name: "Error", message: "from toJSON" },
-      },
-      throwingToJSON: { safe: "still here", toJSON: "[function:toJSON]" },
-      colored: "green",
-      failure: {
-        kind: "error",
-        name: "Error",
-        message: "partial",
-        properties: { safe: "kept", hostile: "[Unserializable]" },
-      },
-    });
-    expect(Object.keys(properties)).not.toContain("\u001b[31mcolored\u001b[0m");
-  });
-
-  it("keeps a parseable event line when an exotic value resists inspection", () => {
-    const lines: string[] = [];
-    const printer = createJsonPrinter({ stderr: { write: (value) => void lines.push(value) } });
-    const hostile = new Proxy(
-      {},
-      {
-        getPrototypeOf() {
-          throw new Error("no prototype");
-        },
-      },
-    );
-
-    void printer.print({
-      type: "log",
-      record: {
-        level: "info",
-        kind: "message",
-        category: [],
-        message: "hostile",
-        rawMessage: "hostile",
-        properties: { hostile },
-        timestamp: 1,
-      },
-    });
-
-    expect(JSON.parse(lines[0]!)).toMatchObject({
-      type: "log",
-      record: { properties: { hostile: "[Unserializable]" } },
-    });
-  });
-});
-
 describe("exec events", () => {
   const event: PrintEvent = {
     type: "exec",
@@ -1132,23 +847,5 @@ describe("exec events", () => {
     const ascii = memoryWriters();
     void createPrettyPrinter({ color: false, unicode: false, ...ascii.writers }).print(skip);
     expect(ascii.stderr).toEqual(['#  git commit -m "hello world"\n|    cwd: /repo\n']);
-
-    const json = memoryWriters();
-    void createJsonPrinter(json.writers).print(skip);
-    expect(JSON.parse(json.stderr[0]!)).toEqual(skip);
-    expect(JSON.parse(json.stderr[0]!).phase).not.toBe("start");
-  });
-
-  it("writes one JSON event line to stderr", () => {
-    const stdout: string[] = [];
-    const stderr: string[] = [];
-    void createJsonPrinter({
-      stdout: { write: (value) => void stdout.push(value) },
-      stderr: { write: (value) => void stderr.push(value) },
-    }).print(event);
-
-    expect(stdout).toEqual([]);
-    expect(stderr).toHaveLength(1);
-    expect(JSON.parse(stderr[0]!)).toEqual(event);
   });
 });

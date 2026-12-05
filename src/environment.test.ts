@@ -207,7 +207,6 @@ describe("environment-backed options", () => {
   });
 
   it.each([
-    ["output", "MY_CLI_OUTPUT"],
     ["logLevel", "MY_CLI_LOG_LEVEL"],
     ["logFile", "MY_CLI_LOG_FILE"],
     ["logDir", "MY_CLI_LOG_DIR"],
@@ -231,11 +230,11 @@ describe("environment-backed options", () => {
   it("rejects explicit or subcommand env names colliding with built-in runtime variables", async () => {
     const explicitRoot = defineCommand({
       name: "my-cli",
-      args: z.object({ format: z.string().optional().meta({ env: "MY_CLI_OUTPUT" }) }),
+      args: z.object({ format: z.string().optional().meta({ env: "MY_CLI_LOG_FILE" }) }),
       run: () => undefined,
     });
     await expect(runCommand(explicitRoot, [], { env: {} })).rejects.toThrow(
-      "Environment variable `MY_CLI_OUTPUT` for `--format` conflicts with built-in runtime variable `MY_CLI_OUTPUT`",
+      "Environment variable `MY_CLI_LOG_FILE` for `--format` conflicts with built-in runtime variable `MY_CLI_LOG_FILE`",
     );
 
     const subcommandRoot = defineCommand({

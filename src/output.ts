@@ -2,17 +2,14 @@ import type { LogDestination } from "./log-file.ts";
 import type { LogLevel } from "./logger.ts";
 import { createPrettyPrinter } from "./pretty.ts";
 import {
-  createJsonPrinter,
   resolveOutputMode,
   type OutputMode,
-  type OutputPreference,
   type Printer,
   type TerminalInput,
   type TerminalOutput,
 } from "./printer.ts";
 
 export interface OutputOptions {
-  output?: OutputPreference;
   /** Use Unicode presentation symbols in pretty output. Defaults to true. */
   unicode?: boolean;
   /** Minimum log level emitted to the primary output printer. Defaults to "trace". */
@@ -52,14 +49,12 @@ export function selectOutputPrinter(
   const mode =
     resolvedMode ??
     resolveOutputMode({
-      output: options.output,
       env: options.env,
       inputIsTTY: stdin.isTTY,
       outputIsTTY: stdout.isTTY,
       errorOutputIsTTY: stderr.isTTY,
     });
   if (override) return override;
-  if (mode.format === "json") return createJsonPrinter({ stdout, stderr });
 
   const useConsole = options.stdout === undefined && options.stderr === undefined;
   return createPrettyPrinter({

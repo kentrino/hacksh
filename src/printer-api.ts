@@ -1,4 +1,4 @@
-export { createJsonPrinter, resolveOutputMode } from "./printer.ts";
+export { resolveOutputMode } from "./printer.ts";
 export { createPrettyPrinter } from "./pretty.ts";
 export { filterLogPrinter } from "./logger.ts";
 export {
@@ -22,11 +22,8 @@ export type {
   AutocompletePromptState,
   ErrorPrintEvent,
   ExecPrintEvent,
-  JsonPrinterOptions,
   LogPrintEvent,
-  OutputFormat,
   OutputMode,
-  OutputPreference,
   OutputPrintEvent,
   OutputWriter,
   Printer,

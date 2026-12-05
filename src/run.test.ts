@@ -328,12 +328,12 @@ describe("help and version", () => {
       },
     });
 
-    await runCommand(root, ["--help"], { output: "pretty" });
+    await runCommand(root, ["--help"]);
     const parentHelp = String(log.mock.calls.at(-1)?.[0]);
     expect(parentHelp).toContain("public  Public command");
     expect(parentHelp).not.toContain("internal");
 
-    await runCommand(root, ["internal", "--help"], { output: "pretty" });
+    await runCommand(root, ["internal", "--help"]);
     const hiddenHelp = String(log.mock.calls.at(-1)?.[0]);
     expect(hiddenHelp).toContain("Internal command (internal)");
     expect(hiddenHelp).toContain("USAGE internal [OPTIONS]");
@@ -355,14 +355,10 @@ describe("help and version", () => {
       subCommands: { child },
     });
 
-    await expect(
-      runCommand(root, ["--enabled=no", "child"], { output: "pretty" }),
-    ).rejects.toMatchObject({
+    await expect(runCommand(root, ["--enabled=no", "child"])).rejects.toMatchObject({
       issues: [{ arg: "--enabled", message: "expects true or false" }],
     });
-    await expect(
-      runCommand(root, ["child", "--child-flag=no"], { output: "pretty" }),
-    ).rejects.toMatchObject({
+    await expect(runCommand(root, ["child", "--child-flag=no"])).rejects.toMatchObject({
       issues: [{ arg: "--child-flag", message: "expects true or false" }],
     });
     await expect(runCommand(root, ["child", "--enabled=no"])).rejects.toMatchObject({
@@ -370,12 +366,8 @@ describe("help and version", () => {
       issues: [{ arg: "--enabled", message: "expects true or false" }],
     });
     expect(childRun).not.toHaveBeenCalled();
-    await expect(
-      runCommand(root, ["--enabled=no", "child", "--help"], { output: "pretty" }),
-    ).resolves.toBe(0);
-    await expect(
-      runCommand(root, ["--enabled=no", "--version"], { output: "pretty" }),
-    ).resolves.toBe(0);
+    await expect(runCommand(root, ["--enabled=no", "child", "--help"])).resolves.toBe(0);
+    await expect(runCommand(root, ["--enabled=no", "--version"])).resolves.toBe(0);
     expect(log.mock.calls.at(-1)?.[0]).toBe("●  1.0.0");
   });
 
@@ -391,7 +383,7 @@ describe("help and version", () => {
     });
     const root = defineCommand({ name: "git-worktree", subCommands: { new: leaf } });
 
-    await runCommand(root, ["new", "--help"], { output: "pretty" });
+    await runCommand(root, ["new", "--help"]);
     const help = String(log.mock.calls[0]?.[0]);
     expect(help).toContain("◆  Create a worktree\n│  with a selected branch (new)");
     expect(help).toContain("USAGE new [OPTIONS] <PATH>");
@@ -415,7 +407,7 @@ describe("help and version", () => {
         }),
       },
     });
-    await runCommand(root, ["--help"], { output: "pretty" });
+    await runCommand(root, ["--help"]);
     const help = String(log.mock.calls[0]?.[0]);
     expect(help).toContain("A useful tool (tool v1.2.3)");
     expect(help).toContain("-R, --repo=<repo>  Repository");
@@ -439,9 +431,9 @@ describe("help and version", () => {
     expect(run).toHaveBeenCalledWith(
       expect.objectContaining({ args: { verbose: true, host: true } }),
     );
-    await runCommand(root, ["--version"], { output: "pretty" });
+    await runCommand(root, ["--version"]);
     expect(log).toHaveBeenCalledWith("●  1.2.3");
-    await runCommand(root, ["--help"], { output: "pretty" });
+    await runCommand(root, ["--help"]);
     expect(log.mock.calls.at(-1)?.[0]).toContain("USAGE tool");
   });
 
@@ -841,31 +833,6 @@ describe("runMain", () => {
     expect([process.listenerCount("SIGINT"), process.listenerCount("SIGTERM")]).toEqual(baseline);
   });
 
-  it("rejects invalid output configuration without running, reporting, or falling back to JSON", async () => {
-    const run = vi.fn();
-    const onError = vi.fn();
-    const print = vi.fn();
-    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
-    const stdout = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
-    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
-    const baseline = [process.listenerCount("SIGINT"), process.listenerCount("SIGTERM")];
-    await expect(
-      runMain(defineCommand({ run }), {
-        argv: [],
-        output: "invalid" as never,
-        printer: { print },
-        onError,
-      }),
-    ).rejects.toBeInstanceOf(TypeError);
-    expect(run).not.toHaveBeenCalled();
-    expect(print).not.toHaveBeenCalled();
-    expect(onError).not.toHaveBeenCalled();
-    expect(exit).not.toHaveBeenCalled();
-    expect(stdout).not.toHaveBeenCalled();
-    expect(stderr).not.toHaveBeenCalled();
-    expect([process.listenerCount("SIGINT"), process.listenerCount("SIGTERM")]).toEqual(baseline);
-  });
-
   it("summarizes Error causes and custom properties without retaining the thrown object", async () => {
     const events: PrintEvent[] = [];
     vi.spyOn(process, "exit").mockImplementation((() => {
@@ -987,9 +954,7 @@ describe("runMain", () => {
       },
     });
 
-    await expect(runMain(command, { argv: ["unknown"], output: "pretty" })).rejects.toThrow(
-      "exit:1",
-    );
+    await expect(runMain(command, { argv: ["unknown"] })).rejects.toThrow("exit:1");
     expect(exit).toHaveBeenCalledWith(1);
     const output = error.mock.calls.map(([value]) => String(value)).join("\n");
     expect(output).toContain("Unknown command `unknown`");
@@ -1089,9 +1054,7 @@ describe("runMain", () => {
     }) as never);
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
-    await expect(runMain(defineCommand({ name: "empty" }), { output: "pretty" })).rejects.toThrow(
-      "stopped",
-    );
+    await expect(runMain(defineCommand({ name: "empty" }))).rejects.toThrow("stopped");
     expect(error).toHaveBeenCalledWith(
       [
         "■  No command specified",
@@ -1112,7 +1075,7 @@ describe("runMain", () => {
             throw new HackshError("boom");
           },
         }),
-        { output: "pretty" },
+        {},
       ),
     ).rejects.toThrow("stopped");
     expect(error).toHaveBeenCalledWith("■  boom");
@@ -1135,7 +1098,7 @@ describe("runMain", () => {
             throw new RenamedUsageError("usage failed", usageCommand);
           },
         }),
-        { argv: [], output: "pretty", env: {} },
+        { argv: [], env: {} },
       ),
     ).rejects.toThrow("stopped");
     expect(error).toHaveBeenCalledWith("■  usage failed");
@@ -1151,7 +1114,7 @@ describe("runMain", () => {
             throw failure;
           },
         }),
-        { argv: [], output: "pretty", env: {} },
+        { argv: [], env: {} },
       ),
     ).rejects.toThrow("stopped");
     expect(error).toHaveBeenCalledWith("■  application failed");

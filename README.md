@@ -21,7 +21,7 @@ interactive input with `prompt`.
   - [Structured logging](#structured-logging)
   - [Interactive input](#interactive-input)
   - [Cancellation and exit status](#cancellation-and-exit-status)
-- [Output formats](#output-formats)
+- [Output](#output)
 - [Programmatic API and errors](#programmatic-api-and-errors)
   - [Entry points](#entry-points)
   - [Composable run functions](#composable-run-functions)
@@ -82,7 +82,7 @@ git-summary --version
 captures output with one final newline removed, throws on failure, and observes invocation
 cancellation. See [Arguments](#arguments) for option and positional rules,
 [The run context](#the-run-context) for `exec`, `output`, `logger`, `prompt`, and `signal`, and
-[Output formats](#output-formats) for how results and logs are split between stdout and stderr.
+[Output](#output) for how results and logs are split between stdout and stderr.
 
 ## Arguments
 
@@ -248,8 +248,8 @@ MY_CLI_DEPLOY_TARGET=prod MY_CLI_DEPLOY_DRY_RUN=true GITHUB_TOKEN=t my-cli deplo
   `parseArgs(command, argv, { env })` reads the environment only when `env` is given.
 - Two options that resolve to the same name on one route, such as a root `deployTarget` and a
   `deploy` subcommand's `target`, make the invocation throw a `TypeError`. When the root command
-  has a `name`, the built-in runtime variables `<CLI_NAME>_OUTPUT`, `<CLI_NAME>_LOG_LEVEL`,
-  `<CLI_NAME>_LOG_FILE`, and `<CLI_NAME>_LOG_DIR` (for example `MY_CLI_OUTPUT`) are reserved; an
+  has a `name`, the built-in runtime variables `<CLI_NAME>_LOG_LEVEL`,
+  `<CLI_NAME>_LOG_FILE`, and `<CLI_NAME>_LOG_DIR` (for example `MY_CLI_LOG_LEVEL`) are reserved; an
   option that resolves to one of them also throws a `TypeError` unless it sets `env: false` or an
   explicit non-conflicting `env` name.
 
@@ -536,9 +536,9 @@ await exec("gh", ["run", "watch", id], { stdin: "inherit", stdout: "inherit", st
 ```
 
 These calls fail before starting the child, without an `exec` event, and follow `reject` like any
-other failure: `json-output` when a stream is inherited in JSON mode, `non-interactive` when
-`interactive: true` is used outside an interactive mode (the same rule as prompts), and
-`overlapping` when a call that uses the terminal (interactive or inheriting a stream) starts while
+other failure. `non-interactive` applies when `interactive: true` is used outside an interactive
+mode (the same rule as prompts). `overlapping` applies when a call that uses the terminal
+(interactive or inheriting a stream) starts while
 a prompt or another such call is active. A prompt started during such a call fails with
 `HackshPromptError` reason `overlapping`. Captured calls can run alongside prompts. Signals such
 as Ctrl-C reach the whole foreground process group; hacksh does not forward them or manage jobs.
@@ -567,12 +567,9 @@ const report = defineCommand({
 });
 ```
 
-In pretty output, text goes to stdout unchanged and `json` values are indented with two spaces.
-In JSON output, each call writes one line on stdout: `{"type":"output","kind":"text","text":...}`
-holding the exact text, including the newline `println` adds, or
-`{"type":"output","kind":"json","data":...}`. Concatenating the `text` values reproduces the
-pretty stdout, except that terminal control sequences are removed as in every JSON string. `json`
-values are normalized like log properties.
+Text goes to stdout unchanged, and `json` values are indented with two spaces. The same text is
+written when `CI` is set and when stdout is not a TTY. `json` values are normalized like log
+properties. There is no `PrintEvent` envelope around them.
 
 `run` return values are exit codes, never command output. Use `output` for data, or keep reusable
 domain functions separate from the handler. `runMain` reports thrown `HackshError` instances on
@@ -867,58 +864,40 @@ is omitted; `onError` still receives the error. This error path calls `process.e
 `runCommand` rejects with the error unchanged.
 Other `HackshError` instances exit with 1, or 130 for a cancelled prompt.
 
-## Output formats
+## Output
 
 `runMain` and `runCommand` resolve one output mode before command routing, parsing, or execution.
-Their `output` option accepts `"auto"` (the default), `"pretty"`, or `"json"`. When the root
-command defines `name` (for example `name: "my-cli"`), a valid `<CLI_NAME>_OUTPUT` environment
-value (`MY_CLI_OUTPUT`) takes precedence over that option; unnamed root commands do not read an
-output override variable. `auto` selects JSON only when
-`CI` has a non-empty value; redirecting or piping stdout alone retains pretty output. Invalid
-explicit option or environment values never execute the command. Both entry points reject with a
-`TypeError`; `runMain` does not call `onError`, print a fallback error event, or force an exit.
-Output values are case-sensitive.
+The built-in renderer writes text. A non-empty `CI` value turns color and interaction off. It does
+not switch the renderer to NDJSON. Piping stdout also leaves the renderer as text.
 
-```ts
-await runMain(main, { output: "auto" });
-// MY_CLI_OUTPUT=json my-cli --help overrides the configured preference.
-```
+stdout carries the command's results, help, and version. Every log level, errors, and `exec` events
+go to stderr, so a pipe such as `my-cli | jq` receives only results while logs remain visible on
+the terminal. Direct writes such as `console.log` bypass the printer.
 
-stdout carries the command's results: `output` events, help, and version. Every log level, errors,
-and `exec` events go to stderr, so a pipe such as `my-cli | jq` receives only results while logs
-remain visible on the terminal. Direct writes such as `console.log` bypass the printer and are not
-converted to JSON.
-
-The resolved `OutputMode` has `format`, `interactive`, and `color` fields. Interaction is enabled
-only for pretty output outside CI when both stdin and stdout are TTYs. `color` has a `stdout` and a
-`stderr` flag; each is enabled only for pretty output when that stream is a TTY and `NO_COLOR` is
-empty or absent, so logs stay colored on the terminal when stdout is redirected. These decisions
-are independent: an explicit pretty format in CI can use color, but remains noninteractive. `env`,
-`stdin`, `stdout`,
-and `stderr` can be supplied in execution options for embedded or tested invocations.
+The resolved `OutputMode` has `interactive` and `color` fields. Interaction is enabled only when
+`CI` is unset or empty and both stdin and stdout are TTYs. `color` has a `stdout` flag and a
+`stderr` flag. Each flag is enabled only when `CI` is unset or empty, `NO_COLOR` is unset or empty,
+and that stream is a TTY. Logs stay colored on the terminal when stdout is redirected and `CI` is
+unset. `env`, `stdin`, `stdout`, and `stderr` can be supplied in execution options for embedded or
+tested invocations.
 Custom `stdin` values implement the readable-stream operations `on`, `removeListener`, `resume`,
-and `pause`; `isTTY`, `isRaw`, `readableFlowing`, and `setRawMode` describe optional terminal
+and `pause`. `isTTY`, `isRaw`, `readableFlowing`, and `setRawMode` describe optional terminal
 capabilities. A stream without those readable operations fails with an `input-error` if prompting
 is attempted.
 
-JSON output contains exactly one `PrintEvent` object per line, on the streams described above.
-Usage attached to an error retains its `stderr` stream. Every log level is emitted by default. JSON strings have
-terminal control sequences removed, and the printer never serializes executable command or Zod
-schema objects.
+`output.json(value)` writes indented JSON to stdout, including under `CI` and when stdout is not a
+TTY. It does not wrap the value in a `PrintEvent`. JSONL log files and `output.json` normalize
+values the same way. BigInt values become decimal strings. Non-finite numbers become `null`.
+`undefined`, symbols, and functions receive explicit string markers. Dates and URLs use their
+guarded `toJSON` representations. Buffer uses its `{ type, data }` representation. Typed arrays
+become arrays. Maps and sets become arrays. Cycles become `"[Circular]"`. ANSI sequences are
+removed from keys as well as values. Errors retain their kind, name, message, stack, canonical
+cause, validation issues, and independently readable enumerable properties. Unreadable properties
+become `"[Unserializable]"`. A throwing `toJSON` falls back to those properties. The text renderer
+does not serialize executable command or Zod schema objects.
 
-Arbitrary log properties and error details are normalized predictably: BigInt values become
-decimal strings; non-finite numbers become `null`; `undefined`, symbols, and functions receive
-explicit string markers; dates and URLs use their guarded `toJSON` representations; Buffer uses
-its `{ type, data }` representation; typed arrays become arrays; maps and sets become arrays; and
-cycles become `"[Circular]"`. ANSI sequences are removed from keys as well as values. Errors retain
-their kind, name, message, stack, canonical cause, validation issues, and independently readable
-enumerable properties. Unreadable properties become `"[Unserializable]"`; a throwing `toJSON`
-falls back to those properties. If an exotic value prevents normalization entirely, the line
-keeps the original event `type` and adds `serializationError`, so downstream JSON-lines parsing
-remains synchronized.
-
-Pretty output uses a fixed presentation with semantic marks and a continuation bar. Trace, debug,
-info, warning, error, and fatal records each have a distinct mark; step and success records have
+Text output uses a fixed presentation with semantic marks and a continuation bar. Trace, debug,
+info, warning, error, and fatal records each have a distinct mark. Step and success records have
 their own marks as well, so meaning does not depend on color. Categories appear before log messages,
 and every line of multiline messages, properties, help, and errors remains inside the same visual
 block. All six log levels are displayed by default.
@@ -930,11 +909,11 @@ block. All six log levels are displayed by default.
 ▲  [deploy] Cache was not cleared
 ```
 
-Pretty output uses Unicode symbols by default. Set `unicode: false` on `runMain` or `runCommand` for
-ASCII marks and bars. Color is still resolved from the selected output mode: each event is colored
-only when its stream is a TTY, and any non-empty `NO_COLOR` disables it. Unicode selection does not affect
-JSON output. An invocation does not add automatic start or end messages; the renderer presents only
-the semantic events that the command emits.
+Text output uses Unicode symbols by default. Set `unicode: false` on `runMain` or `runCommand` for
+ASCII marks and bars. Color follows the output mode. Each event is colored only when its stream
+flag is on. Any non-empty `NO_COLOR` disables color, and so does a non-empty `CI`. Unicode
+selection does not change `output.json`. An invocation does not add automatic start or end
+messages. The renderer presents only the semantic events that the command emits.
 
 ## Programmatic API and errors
 
@@ -1080,13 +1059,11 @@ events carry `kind: "text"` with `text` or `kind: "json"` with `data`. Printer c
 drained before `runCommand` or `runMain` completes or exits. A printer rejection rejects
 `runCommand`.
 
-Use `createPrettyPrinter({ color, unicode, stdout, stderr })` to reuse the built-in human-readable
-renderer with custom writable targets; `color` is one boolean or a `{ stdout, stderr }` pair, or `createJsonPrinter({ stdout, stderr })` to reuse the
-built-in JSON-lines behavior. The pretty renderer has no public theme API; replacing the fixed
-presentation requires a custom `Printer`. `resolveOutputMode({ output, env, envPrefix, ... })`
-exposes the selection contract for wrappers and presentation or prompting layers; pass an uppercase
-`envPrefix` (such as `"MY_CLI"`) to read `<PREFIX>_OUTPUT`, or omit it to skip output-override
-environment variables while still honoring `CI` and `NO_COLOR`.
+Use `createPrettyPrinter({ color, unicode, stdout, stderr })` to reuse the built-in text
+renderer with custom writable targets. `color` is one boolean or a `{ stdout, stderr }` pair.
+The renderer has no public theme API. Replacing the fixed presentation requires a custom `Printer`.
+`resolveOutputMode({ env, inputIsTTY, outputIsTTY, errorOutputIsTTY })` exposes the selection
+contract for wrappers. It honors `CI` and `NO_COLOR`.
 
 ### Standalone parsing and help
 

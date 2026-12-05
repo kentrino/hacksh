@@ -52,7 +52,6 @@ import {
   type LogProperties,
   type LogRecord,
   type OutputMode,
-  type OutputPreference,
   type PrettyPrinterOptions,
   type PrintEvent,
   type PromptPrintEvent,
@@ -724,11 +723,7 @@ describe("public exec API", () => {
           // @ts-expect-error hacksh-initiated terminations carry no exit details
           void result.exitCode;
         }
-        if (
-          result.reason === "json-output" ||
-          result.reason === "non-interactive" ||
-          result.reason === "overlapping"
-        ) {
+        if (result.reason === "non-interactive" || result.reason === "overlapping") {
           expectTypeOf(result.stdout).toEqualTypeOf<string>();
           // @ts-expect-error terminal refusals carry no exit details
           void result.exitCode;
@@ -743,7 +738,6 @@ describe("public exec API", () => {
       | "timeout"
       | "aborted"
       | "output-limit"
-      | "json-output"
       | "non-interactive"
       | "overlapping"
     >();
@@ -818,12 +812,9 @@ describe("public usage API", () => {
   });
 
   it("exposes stable output selection contracts", () => {
-    expectTypeOf<RunCommandOptions["output"]>().toEqualTypeOf<OutputPreference | undefined>();
-    expectTypeOf<RunMainOptions["output"]>().toEqualTypeOf<OutputPreference | undefined>();
     expectTypeOf<OutputMode>().toEqualTypeOf<{
-      format: "pretty" | "json";
-      interactive: boolean;
-      color: { stdout: boolean; stderr: boolean };
+      readonly interactive: boolean;
+      readonly color: { stdout: boolean; stderr: boolean };
     }>();
     expectTypeOf<RunCommandOptions["unicode"]>().toEqualTypeOf<boolean | undefined>();
     expectTypeOf<PrettyPrinterOptions>().toEqualTypeOf<{

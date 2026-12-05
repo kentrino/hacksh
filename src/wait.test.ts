@@ -197,7 +197,7 @@ describe("wait prompts", () => {
     expect(terminal.owner).toBeUndefined();
   });
 
-  it("executes JSON-mode work without animation even when streams are terminals", async () => {
+  it("does not animate wait under CI even when streams are terminals", async () => {
     const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode: vi.fn() });
     const output: string[] = [];
     const work = deferred<object>();
@@ -215,20 +215,17 @@ describe("wait prompts", () => {
         stdin: input,
         stdout: { isTTY: true, write: (text) => void output.push(text) },
         stderr: { isTTY: true, write: (text) => void output.push(text) },
-        env: { WAIT_CLI_OUTPUT: "json" },
+        env: { CI: "1" },
       },
     );
     await turn();
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(output).toHaveLength(1);
+    expect(output).toEqual(["│  待機中\n"]);
     expect(vi.getTimerCount()).toBe(0);
     work.resolve(value);
     await result;
     expect(returned).toBe(value);
-    expect(output.map((line) => JSON.parse(line))).toEqual([
-      { type: "prompt", prompt: { kind: "wait", message: "待機中", status: "active" } },
-      { type: "prompt", prompt: { kind: "wait", message: "待機中", status: "closed" } },
-    ]);
+    expect(output.join("")).not.toContain('{"type":');
     expect(input.setRawMode).not.toHaveBeenCalled();
   });
 

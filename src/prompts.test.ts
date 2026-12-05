@@ -233,8 +233,7 @@ describe("interactive prompts", () => {
     const result = runCommand(command, [], {
       stdin: input,
       stdout: terminalOutput,
-      output: "json",
-      env: {},
+      env: { CI: "1" },
     });
     await expect(result).rejects.toMatchObject({
       name: "HackshPromptError",
@@ -1083,9 +1082,8 @@ it("HackshPromptError exposes stable prompt details", () => {
 
 describe("noninteractive prompt subprocess", () => {
   it.each([
-    ["JSON", { PROMPT_NONINTERACTIVE_OUTPUT: "json" }],
-    ["CI", { PROMPT_NONINTERACTIVE_OUTPUT: "pretty", CI: "1" }],
-    ["non-TTY", { PROMPT_NONINTERACTIVE_OUTPUT: "pretty" }],
+    ["CI", { CI: "1" }],
+    ["non-TTY", {}],
   ])("fails immediately in %s mode and identifies required input", async (_name, environment) => {
     const fixture = fileURLToPath(
       new URL("fixtures/prompt-noninteractive-cli.ts", import.meta.url),
@@ -1118,22 +1116,7 @@ describe("noninteractive prompt subprocess", () => {
     expect(result.stderr).toContain("Environment");
     expect(result.stderr).toContain("staging");
     expect(result.stderr).toContain("production");
-    if (_name === "JSON") {
-      const event = JSON.parse(result.stderr);
-      expect(event.error).not.toHaveProperty("properties");
-      expect(event).toMatchObject({
-        type: "error",
-        error: {
-          kind: "prompt",
-          name: "HackshPromptError",
-          reason: "non-interactive",
-          prompt: {
-            kind: "select",
-            message: "Environment",
-            choices: ["staging", "production"],
-          },
-        },
-      });
-    }
+    expect(result.stderr).not.toContain('{"type":');
+    expect(result.stderr).not.toContain("\u001b[");
   });
 });

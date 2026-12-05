@@ -12,14 +12,14 @@ Every `run` receives `exec(file, args, options)`, which starts an executable wit
 - `exec-display` prints the command and cwd on stderr, hides it with `display: false`, and masks `redact` values.
 - `exec-interactive` (fzf-like) sends `input`, lets the child read the keyboard from `/dev/tty`, and returns the captured selection.
 - `exec-inherit` (gh-run-watch-like) gives the child the terminal's stdin, stdout, and stderr.
-- `exec-terminal-refusal` refuses inherit in JSON mode (`json-output`), `interactive: true` without a TTY or in CI (`non-interactive`), and a terminal call during a prompt (`overlapping`), without starting the child.
-- `exec-dry-run` runs one call and skips a later call in the same `run`. Pretty uses `#` for the plan and `$` for a call that started. JSON uses `phase` `skip` or `start`. A non-interactive environment and JSON mode still show the plan when `dryRun: true` is combined with inherited stdio and `interactive: true`. `input` with `stdin: "inherit"` is still a `TypeError`.
+- `exec-terminal-refusal` refuses `interactive: true` without a TTY or in CI (`non-interactive`), and a terminal call during a prompt (`overlapping`), without starting the child. An inherited stream still starts the child.
+- `exec-dry-run` runs one call and skips a later call in the same `run`. Text uses `#` for the plan and `$` for a call that started. A non-interactive environment, including `CI`, still shows the plan when `dryRun: true` is combined with inherited stdio and `interactive: true`. `input` with `stdin: "inherit"` is still a `TypeError`.
 
 ## How to get to it (user POV)
 
 - Run a command whose `run` calls `exec`: `demo exec`.
 - Run a command whose `exec` call fails without `reject: false`: `demo exec fail`.
-- Run `demo term show`, `demo term pick`, `demo term watch`, `demo term flow`, or `demo term overlap` in a terminal, piped, in CI, or with `HACKSH_OUTPUT=json`.
+- Run `demo term show`, `demo term pick`, `demo term watch`, `demo term flow`, or `demo term overlap` in a terminal, piped, or in CI.
 - Run `demo rebase --target <file>` to read that file and skip the following write. Run `demo plan --target <file>` to show a terminal command without starting it. Run `demo conflict` to reject `input` combined with inherited stdin during a dry-run.
 
 ## Driving it with drive.mjs
@@ -62,7 +62,7 @@ Preconditions:
   ```
 
 - **Capture and result.** Run `D --label exec-result --env NO_COLOR=1 --expect-code 0 -- CLI exec`. stdout ends with a `RESULT` line whose `echoed` is `["a b","$HOME",";|*","q\"",""]`, `failed` has `status` `failed`, `reason` `exit-code`, `exitCode` `4`, and `slow` is `timeout`.
-- **Rejected exec.** Run `D --label exec-error-json --env HACKSH_OUTPUT=json --expect-code 1 -- CLI exec fail`. stderr is one `error` line with `name` `HackshExecError`, a `message` containing `exit code 3`, and no `child-secret` anywhere.
+- **Rejected exec.** Run `D --label exec-error --env CI=1 --expect-code 1 -- CLI exec fail`. stderr is uncolored text containing `exit code 3`, with no `child-secret` and no `{"type":` line.
 - **Pretty error.** Run the same with `--label exec-error-pretty --env NO_COLOR=1`. stderr shows `Command failed with exit code 3:` followed by the quoted command.
 
 - Terminal use. Add this command to `cli.ts` and register it as `term` in `subCommands`. `pick` is an fzf stand-in: it reads rows from stdin, draws on `/dev/tty`, and writes the chosen row to stdout. `watch` is a `gh run watch` stand-in: it writes to stdout and stderr and reads one line from stdin.
@@ -143,12 +143,12 @@ Preconditions:
   });
   ```
 
-- **Display and redaction.** Run `D --label show-pretty --env NO_COLOR=1 --expect-code 0 -- CLI term show`. stderr is exactly one `$  <node> -e ... "a b" "--token=***"` line and a `│    cwd: <repo>` line (the `display: false` call adds nothing). stdout's `RESULT` has `stdout` `child-captured` and `command.args` ending in `--token=***`. With `--env HACKSH_OUTPUT=json`, stderr is one `exec` event with `phase` `start`, `stdio` `{"stdin":"ignore","stdout":"pipe","stderr":"pipe"}`, and no `s3cret` anywhere; `child-captured` appears only inside the `RESULT` line.
+- **Display and redaction.** Run `D --label show-pretty --env NO_COLOR=1 --expect-code 0 -- CLI term show`. stderr is exactly one `$  <node> -e ... "a b" "--token=***"` line and a `│    cwd: <repo>` line (the `display: false` call adds nothing). stdout's `RESULT` has `stdout` `child-captured` and `command.args` ending in `--token=***`. `child-captured` appears only inside the `RESULT` line, and `s3cret` appears nowhere.
 - **Interactive selection (PTY).** Write steps `expect Pick> `, `send 1\r`, `expect Picked`. Run `D --label pick-pty --env NO_COLOR=1 --pty <steps> --expect-code 0 -- CLI term pick`. The transcript shows the `$` line, the child's `0: alpha` menu, and `✔  [demo:term] Picked beta`.
 - **Inherited terminal (PTY).** Write steps `expect Press Enter to finish`, `send ok\r`, `expect Watch finished`. Run with `--label watch-pty ... term watch`. The transcript has `watching run 42`, `child-stderr progress`, `child-done "ok"`, and `✔  [demo:term] Watch finished with succeeded`.
 - **Prompt, selection, and inherit in one run (PTY).** Steps `expect Environment`, `send \033[B\r`, `expect Pick> `, `send 2\r`, `expect Press Enter to finish`, `send go\r`, `expect Flow`. The transcript ends with `✔  [demo:term] Flow production gamma`.
 - **Overlap (PTY).** Steps `expect Overlap`, `expect Still there?`, `send y`. The transcript has `Overlap overlapping` and then `✔  Still there?: Yes`.
-- **Refusals without a terminal.** Without `--pty`: `term watch` in pretty exits 0 and the child's lines land directly in the evidence `stdout`/`stderr` (inherit passes the pipes through). `term watch` with `--env HACKSH_OUTPUT=json --expect-code 1` has empty stdout and stderr holds exactly one line, an `error` event whose message starts `Command cannot use the terminal in JSON output mode`. No `exec` event means the child never started (the message quotes the script, so do not grep for its text). `term pick` with `--expect-code 1` (or with `--env CI=1 --env HACKSH_OUTPUT=pretty`) fails with `Command requires an interactive terminal` and no `$` line.
+- **Refusals without a terminal.** Without `--pty`: `term watch` exits 0 and the child's lines land directly in the evidence `stdout`/`stderr` (inherit passes the pipes through), including with `--env CI=1`. `term pick` with `--expect-code 1`, or with `--env CI=1`, fails with `Command requires an interactive terminal` and no `$` line.
 
 - Dry-run. Add these commands to `cli.ts` and register `rebase`, `plan`, and `conflict` in `subCommands`. `rebase` reads a file, branches on the failed read, and dry-runs the write. `plan` dry-runs a terminal call. `conflict` keeps the invalid `input` plus `stdin: "inherit"` pair. Write `main` into the target file before the rebase and plan drives. `dryRun` here is an exec option, not `context.args`.
 
@@ -223,9 +223,9 @@ Preconditions:
   });
   ```
 
-- **Fetch, then skip the write.** Run `D --label rebase-pretty --env NO_COLOR=1 --expect-code 0 -- CLI rebase --target <target>`. stdout's `RESULT` has `fetch` `exit-code`, `exitCode` `1`, `stdout` `main`, `status` `skipped`, `hasStdout` false, `hasExitCode` false, and `file` `main\n`. `command` is the skipped result's redacted command. stderr has a `$` line for the fetch and a `#` line for the write, and no `wrote`. Repeat with `--label rebase-json --env HACKSH_OUTPUT=json`. stderr is two `exec` lines, `phase` `start` then `skip`. The skip event's `command` equals `RESULT.command`, and `stdio.stdin` is `input`. The target file is still `main\n`.
-- **Plan in a non-interactive environment.** Without `--pty`, run `D --label plan-pretty --env NO_COLOR=1 --expect-code 0 -- CLI plan --target <target>`. stderr is one `#` line and no `$` line. `RESULT` has `status` `skipped` and `file` `main\n`. There is no `Command requires an interactive terminal` error. Repeat with `--label plan-json --env HACKSH_OUTPUT=json`. stderr is one `exec` event with `phase` `skip`, `interactive` true, and `stdio` inherit on stdin, stdout, and stderr. stdout has the `RESULT` line and no child output.
-- **Invalid input during dry-run.** Run `D --label dry-run-conflict --env HACKSH_OUTPUT=json --expect-code 1 -- CLI conflict`. stderr is Node's unhandled `TypeError` diagnostic containing `input` and `stdin inherit`, not a hacksh `error` event. There is no `exec` event.
+- **Fetch, then skip the write.** Run `D --label rebase-pretty --env NO_COLOR=1 --expect-code 0 -- CLI rebase --target <target>`. stdout's `RESULT` has `fetch` `exit-code`, `exitCode` `1`, `stdout` `main`, `status` `skipped`, `hasStdout` false, `hasExitCode` false, and `file` `main\n`. `command` is the skipped result's redacted command. stderr has a `$` line for the fetch and a `#` line for the write, and no `wrote`. The target file is still `main\n`. Repeat with `--label rebase-ci --env CI=1`. The same `$` and `#` lines appear, with no `{"type":` line.
+- **Plan in a non-interactive environment.** Without `--pty`, run `D --label plan-pretty --env NO_COLOR=1 --expect-code 0 -- CLI plan --target <target>`. stderr is one `#` line and no `$` line. `RESULT` has `status` `skipped` and `file` `main\n`. There is no `Command requires an interactive terminal` error. Repeat with `--label plan-ci --env CI=1`. stderr is still the `#` line, stdout has the `RESULT` line, and neither stream contains `{"type":`.
+- **Invalid input during dry-run.** Run `D --label dry-run-conflict --expect-code 1 -- CLI conflict`. stderr is Node's unhandled `TypeError` diagnostic containing `input` and `stdin inherit`. There is no `$` or `#` line.
 
 ## Gotchas
 

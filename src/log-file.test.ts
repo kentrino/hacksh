@@ -42,7 +42,6 @@ describe("file and directory log destinations", () => {
 
     await expect(
       runCommand(command, [], {
-        output: "pretty",
         unicode: false,
         env: { NO_COLOR: "1" },
         stdout: { isTTY: false, write: () => undefined },
@@ -289,7 +288,6 @@ describe("file and directory log destinations", () => {
     await expect(
       runMain(command, {
         argv: [],
-        output: "json",
         logLevel: "fatal",
         env: {},
         stdout: { isTTY: false, write: () => undefined },
@@ -297,11 +295,10 @@ describe("file and directory log destinations", () => {
       }),
     ).rejects.toThrow("exit:1");
 
-    expect(stderr).toHaveLength(1);
-    expect(JSON.parse(stderr[0]!)).toMatchObject({
-      type: "error",
-      error: { message: "fatal command failure" },
-    });
+    const text = stderr.join("");
+    expect(text).toContain("fatal command failure");
+    expect(text).not.toContain("suppressed log");
+    expect(text).not.toContain('{"type":');
   });
 
   it("supports <PREFIX>_LOG_LEVEL, <PREFIX>_LOG_FILE, and <PREFIX>_LOG_DIR environment variables", async () => {

@@ -36,7 +36,6 @@ import {
 import {
   createPrintQueue,
   resolveOutputMode,
-  type OutputFormat,
   type Printer,
   type PrintQueue,
   type TerminalInput,
@@ -310,7 +309,7 @@ async function executeCommand<Data>(
   const stdin = createStdin(output.input, output.terminal, signal);
   const execContext: ExecContext = {
     env,
-    mode: { format: output.format, interactive: output.interactive },
+    mode: { interactive: output.interactive },
     print: (event) => printer.print(event),
     terminal: output.terminal,
     blocksInheritedStdin: () => stdin.blocksInheritedStdin,
@@ -506,7 +505,6 @@ async function invocationConfig(
 }
 
 interface PreparedOutput extends PrintQueue {
-  format: OutputFormat;
   interactive: boolean;
   input: TerminalInput;
   terminal: TerminalLock;
@@ -521,9 +519,7 @@ function prepareOutput(
   const envPrefix = commandEnvPrefix(root.name);
   const input = options.stdin ?? process.stdin;
   const mode = resolveOutputMode({
-    output: options.output,
     env,
-    envPrefix,
     inputIsTTY: input.isTTY,
     outputIsTTY: (options.stdout ?? process.stdout).isTTY,
     errorOutputIsTTY: (options.stderr ?? process.stderr).isTTY,
@@ -567,7 +563,6 @@ function prepareOutput(
       if (hasDrainError) throw drainError;
       if (hasCloseError) throw closeError;
     },
-    format: mode.format,
     interactive: mode.interactive,
     input,
     terminal: new TerminalLock(),

@@ -10,14 +10,14 @@
 - `prompt-confirm` accepts `y`, `n`, or Enter (initial value, else No).
 - `prompt-text` shows the placeholder, edits input, and retries on a validation message.
 - `prompt-cancel` cancels on Ctrl-C or Escape with `Prompt cancelled` and exit 130.
-- `prompt-noninteractive` fails without waiting when stdin is not a TTY, in JSON mode, or with `CI`.
+- `prompt-noninteractive` fails without waiting when stdin is not a TTY or when `CI` is non-empty.
 - `prompt-redraw` wraps and erases correctly at narrow widths.
 
 ## How to get to it (user POV)
 
 - Run `demo ask` in a terminal and answer the three prompts.
 - Press Ctrl-C at any prompt.
-- Run `demo ask` with stdin redirected, in CI, or with `HACKSH_OUTPUT=json`.
+- Run `demo ask` with stdin redirected or with `CI=1`.
 
 ## Driving it with drive.mjs
 

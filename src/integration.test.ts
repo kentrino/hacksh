@@ -245,7 +245,7 @@ describe("terminal output integration", () => {
     expect(input.listenerCount("keypress")).toBe(0);
   });
 
-  it("runs identical logger code through pretty and JSON printers", async () => {
+  it("writes the same text under NO_COLOR and CI", async () => {
     const run = vi.fn(({ logger, output }) => {
       logger.info("built {count}", { count: 2 });
       logger.warn("check output", { target: "dist" });
@@ -257,31 +257,25 @@ describe("terminal output integration", () => {
     const prettyStdout: string[] = [];
     const prettyStderr: string[] = [];
     await runCommand(command, [], {
-      output: "pretty",
       env: { NO_COLOR: "1" },
       stdout: { isTTY: true, write: (text) => void prettyStdout.push(text) },
-      stderr: { write: (text) => void prettyStderr.push(text) },
+      stderr: { isTTY: true, write: (text) => void prettyStderr.push(text) },
     });
-    const jsonStdout: string[] = [];
-    const jsonStderr: string[] = [];
+    const ciStdout: string[] = [];
+    const ciStderr: string[] = [];
     await runCommand(command, [], {
-      output: "json",
-      env: {},
-      stdout: { isTTY: true, write: (text) => void jsonStdout.push(text) },
-      stderr: { write: (text) => void jsonStderr.push(text) },
+      env: { CI: "1" },
+      stdout: { isTTY: true, write: (text) => void ciStdout.push(text) },
+      stderr: { isTTY: true, write: (text) => void ciStderr.push(text) },
     });
 
     expect(run).toHaveBeenCalledTimes(2);
     expect(prettyStdout.join("")).toBe('dist/app.js\n{\n  "files": 1\n}\n');
     expect(prettyStderr.join("")).toContain("built 2");
     expect(prettyStderr.join("")).toContain("check output");
-    expect(jsonStdout.map((line) => JSON.parse(line))).toEqual([
-      { type: "output", kind: "text", text: "dist/app.js\n" },
-      { type: "output", kind: "json", data: { files: 1 } },
-    ]);
-    expect(jsonStderr.map((line) => JSON.parse(line))).toMatchObject([
-      { type: "log", record: { level: "info", message: "built 2", properties: { count: 2 } } },
-      { type: "log", record: { level: "warning", properties: { target: "dist" } } },
-    ]);
+    expect(ciStdout.join("")).toBe(prettyStdout.join(""));
+    expect(ciStderr.join("")).toBe(prettyStderr.join(""));
+    expect(ciStdout.join("")).not.toContain('{"type":');
+    expect(ciStderr.join("")).not.toContain("\u001b[");
   });
 });
