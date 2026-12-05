@@ -1,4 +1,3 @@
-import { homedir } from "node:os";
 import type { ArgsSchema, EmptyArgs } from "./schema.ts";
 import {
   assertRootCommandTree,
@@ -342,8 +341,8 @@ async function executeCommand<Data>(
       resolvedPaths = resolveAppPaths({
         name,
         env: argEnv,
-        homeDir: location.homeDir ?? homedir(),
-        platform: location.platform ?? process.platform,
+        homeDir: location.homeDir,
+        platform: location.platform,
       });
       return resolvedPaths;
     },

@@ -28,6 +28,8 @@ theme: new-feature
 
 `resolveAppPaths` は同期で、ファイルを読まない。絶対パスの `XDG_CONFIG_HOME` / `XDG_CACHE_HOME` / `XDG_DATA_HOME` / `XDG_STATE_HOME` を全プラットフォームで優先し、相対パスは無視する。無いときは Linux / macOS が `~/.config/<name>`、`~/.cache/<name>`、`~/.local/share/<name>`、`~/.local/state/<name>`、Windows が `%APPDATA%\<name>` と `%LOCALAPPDATA%\<name>\cache|data|state` である。`CommandContext.paths` はルートコマンドの `name` と呼び出しの `env` / `homeDir` / `platform` から同じ結果を遅延計算する。列挙対象ではないので、コンテキストをコピーしても読まれない。`name` が無いときに読むと `TypeError` になる。
 
+`resolveAppPaths` と `loadConfig` は、`env` を省略すると `process.env` を使う。`env: {}` を渡すと XDG や Windows のアプリデータ用の環境変数は参照しない。`homeDir` を省略した場合は `os.homedir()` を使う。
+
 `loadConfig` はプロジェクト設定を `cwd` から親へ辿り、最初の `<name>.config.json` で止まる。`cwd` が `homeDir` の中なら `homeDir` まで、外ならファイルシステムのルートまでである。ユーザー設定はアプリの config ディレクトリにある `config.json` である。対応形式は JSON のみ。`layers` はプロジェクト、ユーザーの順で、オブジェクトへはマージしない。
 
 `runCommand` / `runMain` で `config` を省略すると設定ファイルは読まない。`true` の場合はルートコマンドの `name` と呼び出しオプションの `cwd` / `homeDir` / `platform` / `env` で探索する。`LoadedConfig` を渡すと設定ファイルは読まない。読み込みはルーティング後、引数検証前に行う。`runCommand` と `runMain` は `--help` と `--version` のとき読み込まない。優先順位は CLI、環境変数、プロジェクト設定、ユーザー設定、スキーマ既定値で、配列とオブジェクトはオプション単位で置き換わる。未知のキーは無視する。位置引数は設定ファイルから埋めない。

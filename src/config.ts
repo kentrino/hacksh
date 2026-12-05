@@ -117,12 +117,11 @@ async function readConfigDocument(file: string): Promise<Record<string, unknown>
 export function loadConfig(options: LoadConfigOptions): Promise<LoadedConfig> {
   const platform = options.platform ?? process.platform;
   const pathImpl = pathFor(platform);
-  const env = options.env ?? process.env;
   const cwd = absoluteDirectory(pathImpl, options.cwd ?? process.cwd());
   const home = absoluteDirectory(pathImpl, options.homeDir ?? homedir());
   const paths = resolveAppPaths({
     name: options.name,
-    env,
+    env: options.env,
     homeDir: home,
     platform,
   });

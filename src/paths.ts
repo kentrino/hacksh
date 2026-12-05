@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import { posix, win32, type PlatformPath } from "node:path";
 
 export interface AppPaths {
@@ -9,8 +10,10 @@ export interface AppPaths {
 
 export interface ResolveAppPathsOptions {
   name: string;
+  /** App directory environment variables. Defaults to `process.env` when omitted. */
   env?: Record<string, string | undefined>;
   platform?: NodeJS.Platform;
+  /** Home directory for fallback paths. Defaults to `os.homedir()`. */
   homeDir?: string;
 }
 
@@ -38,19 +41,20 @@ function absoluteEnv(pathImpl: PlatformPath, value: string | undefined): string 
   return typeof value === "string" && pathImpl.isAbsolute(value) ? value : undefined;
 }
 
-function homeBase(pathImpl: PlatformPath, homeDir: string | undefined, ...parts: string[]): string {
-  if (homeDir === undefined || !pathImpl.isAbsolute(homeDir)) {
-    throw new TypeError("homeDir must be an absolute path to resolve app directories");
-  }
-  return pathImpl.join(homeDir, ...parts);
-}
-
 /** Resolve config, cache, data, and state directories without touching the filesystem. */
 export function resolveAppPaths(options: ResolveAppPathsOptions): AppPaths {
   const name = validateAppName(options.name);
   const platform = options.platform ?? process.platform;
   const pathImpl = pathFor(platform);
-  const env = options.env ?? {};
+  const env = options.env ?? process.env;
+  let homeDir = options.homeDir;
+  const fromHome = (...parts: string[]): string => {
+    homeDir ??= homedir();
+    if (!pathImpl.isAbsolute(homeDir)) {
+      throw new TypeError("homeDir must be an absolute path to resolve app directories");
+    }
+    return pathImpl.join(homeDir, ...parts);
+  };
   const xdg = (key: string): string | undefined => absoluteEnv(pathImpl, env[key]);
   const configBase = xdg("XDG_CONFIG_HOME");
   const cacheBase = xdg("XDG_CACHE_HOME");
@@ -58,12 +62,8 @@ export function resolveAppPaths(options: ResolveAppPathsOptions): AppPaths {
   const stateBase = xdg("XDG_STATE_HOME");
 
   if (platform === "win32") {
-    const roaming =
-      absoluteEnv(pathImpl, env.APPDATA) ??
-      homeBase(pathImpl, options.homeDir, "AppData", "Roaming");
-    const local =
-      absoluteEnv(pathImpl, env.LOCALAPPDATA) ??
-      homeBase(pathImpl, options.homeDir, "AppData", "Local");
+    const roaming = absoluteEnv(pathImpl, env.APPDATA) ?? fromHome("AppData", "Roaming");
+    const local = absoluteEnv(pathImpl, env.LOCALAPPDATA) ?? fromHome("AppData", "Local");
     return {
       config: pathImpl.join(configBase ?? roaming, name),
       cache: cacheBase ? pathImpl.join(cacheBase, name) : pathImpl.join(local, name, "cache"),
@@ -73,9 +73,9 @@ export function resolveAppPaths(options: ResolveAppPathsOptions): AppPaths {
   }
 
   return {
-    config: pathImpl.join(configBase ?? homeBase(pathImpl, options.homeDir, ".config"), name),
-    cache: pathImpl.join(cacheBase ?? homeBase(pathImpl, options.homeDir, ".cache"), name),
-    data: pathImpl.join(dataBase ?? homeBase(pathImpl, options.homeDir, ".local", "share"), name),
-    state: pathImpl.join(stateBase ?? homeBase(pathImpl, options.homeDir, ".local", "state"), name),
+    config: pathImpl.join(configBase ?? fromHome(".config"), name),
+    cache: pathImpl.join(cacheBase ?? fromHome(".cache"), name),
+    data: pathImpl.join(dataBase ?? fromHome(".local", "share"), name),
+    state: pathImpl.join(stateBase ?? fromHome(".local", "state"), name),
   };
 }

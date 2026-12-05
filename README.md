@@ -271,6 +271,10 @@ files are not merged. The user file is `config.json` in the app config directory
 `resolveAppPaths` (`~/.config/my-cli` on Linux and macOS, `%APPDATA%\my-cli` on Windows). Absolute
 `XDG_*_HOME` values win on every platform. Relative XDG values are ignored.
 
+`resolveAppPaths({ name })` and `loadConfig({ name })` use `process.env` for app paths and
+`os.homedir()` for the default home directory. An explicit `env` replaces `process.env` for
+app path variables. Pass `env: {}` to ignore XDG and Windows app-data variables.
+
 With `config: true`, set `cwd`, `homeDir`, `platform`, and `env` on the invocation options to
 override the process defaults.
 

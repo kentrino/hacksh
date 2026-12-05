@@ -1,7 +1,7 @@
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { describe, expect, expectTypeOf, it } from "vite-plus/test";
+import { homedir, tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { afterEach, describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
 import { z } from "zod";
 import {
   defineCommand,
@@ -29,7 +29,48 @@ async function withTemp(run: (dir: string) => Promise<void>): Promise<void> {
 }
 
 describe("resolveAppPaths", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("uses the process XDG config directory by default, just like loadConfig", async () => {
+    await withTemp(async (root) => {
+      const name = basename(root);
+      const xdg = join(root, "xdg");
+      const config = join(xdg, name);
+      const file = join(config, "config.json");
+      const data = { profile: "user" };
+      await mkdir(config, { recursive: true });
+      await writeFile(file, JSON.stringify(data));
+      vi.stubEnv("XDG_CONFIG_HOME", xdg);
+
+      expect(resolveAppPaths({ name }).config).toBe(config);
+      const loaded = await loadConfig({ name });
+      expect(loaded.layers).toContainEqual({ scope: "user", file, data });
+    });
+  });
+
+  it("uses the system home directory when the environment has no app directory overrides", () => {
+    for (const key of [
+      "XDG_CONFIG_HOME",
+      "XDG_CACHE_HOME",
+      "XDG_DATA_HOME",
+      "XDG_STATE_HOME",
+      "APPDATA",
+      "LOCALAPPDATA",
+    ]) {
+      vi.stubEnv(key, undefined);
+    }
+
+    const config =
+      process.platform === "win32"
+        ? join(homedir(), "AppData", "Roaming")
+        : join(homedir(), ".config");
+    expect(resolveAppPaths({ name: "my-cli" }).config).toBe(join(config, "my-cli"));
+  });
+
   it("uses XDG absolute paths and ignores relative ones on macOS and Linux", () => {
+    vi.stubEnv("XDG_CONFIG_HOME", "/process/xdg/config");
     expect(
       resolveAppPaths({
         name: "my-cli",
