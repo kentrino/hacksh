@@ -95,7 +95,7 @@ function optionModel(command: AnyCommandDef): OptionModel {
         key,
         kebabName: kebabCase(key),
         takesValue: info.takesValue,
-        form: namedOptionForm(schema) ?? { repeatable: false, json: false },
+        form: namedOptionForm(schema) ?? "single",
       };
       const type = definition.takesValue ? "string" : "boolean";
       for (const name of new Set([key, definition.kebabName])) {
@@ -186,9 +186,9 @@ function jsonObject(raw: string): object | undefined {
   return undefined;
 }
 
-function jsonObjectIssue(kebabName: string, index?: number): HackshIssue {
+function jsonObjectIssue(kebabName: string): HackshIssue {
   return {
-    arg: optionArg(kebabName, index),
+    arg: optionArg(kebabName),
     message: "expects a JSON object",
     reason: "invalid-json",
     option: kebabName,
@@ -560,30 +560,21 @@ export async function parseCommandArgs<S extends ArgsSchema>(
   const positionalValues: string[] = [];
   if (positionals) input[POSITIONALS_KEY] = positionalValues;
   const extraArgs: string[] = [];
-  const repeated = new Map<string, unknown[]>();
-  const occurrences = new Map<string, number>();
+  const repeated = new Map<string, string[]>();
   const jsonSeen = new Set<string>();
   const duplicated = new Set<string>();
   const structuredIssues: HackshIssue[] = [];
   for (const token of tokenized.tokens) {
     if (token.kind === "known-option") {
       const { key, kebabName, form } = token.definition;
-      if (!form.repeatable && !form.json) {
+      if (form === "single") {
         input[key] = token.value;
-      } else if (form.repeatable) {
-        const index = occurrences.get(key) ?? 0;
-        occurrences.set(key, index + 1);
+      } else if (form === "repeatable") {
         const values = repeated.get(key) ?? [];
         repeated.set(key, values);
         input[key] = values;
         const raw = typeof token.value === "string" ? token.value : "";
-        if (!form.json) {
-          values.push(raw);
-        } else {
-          const parsed = jsonObject(raw);
-          if (parsed === undefined) structuredIssues.push(jsonObjectIssue(kebabName, index));
-          else values.push(parsed);
-        }
+        values.push(raw);
       } else if (jsonSeen.has(key)) {
         if (!duplicated.has(key)) {
           duplicated.add(key);

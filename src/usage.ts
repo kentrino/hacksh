@@ -36,7 +36,6 @@ function optionNote(
   repeatable: boolean,
   valueType: InputValueType | undefined,
 ): string | undefined {
-  if (repeatable && valueType === "json") return "(Repeatable, JSON object)";
   if (repeatable) return "(Repeatable)";
   if (valueType === "json") return "(JSON object)";
   return undefined;
@@ -80,7 +79,7 @@ export interface UsageOptionSummary {
   /** True when the schema adds a check, refinement, or transform that the other fields do not express. */
   opaque: boolean;
   required: boolean;
-  /** True when every occurrence is kept. Omitted occurrences leave the key absent. */
+  /** True when each occurrence adds a scalar array element. Omission leaves the key absent. */
   repeatable: boolean;
   description?: string;
   choices?: readonly string[];
@@ -213,10 +212,10 @@ function describeCommand(command: AnyCommandDef): DescribedCommand {
       const aliases =
         info.alias === undefined ? [] : aliasList(info.alias).map((item) => `-${item}`);
       const name = kebabCase(key);
-      const form = namedOptionForm(schema) ?? { repeatable: false, json: false };
+      const form = namedOptionForm(schema);
       const fields = inputFields(schema);
-      const valueType = form.json ? "json" : fields.valueType;
-      const valueName = info.valueName ?? (form.json ? "JSON" : name);
+      const valueType = form && (form === "json" ? "json" : fields.valueType);
+      const valueName = info.valueName ?? (form === "json" ? "JSON" : name);
       const envName = envNames.get(key);
       return {
         name,
@@ -227,7 +226,7 @@ function describeCommand(command: AnyCommandDef): DescribedCommand {
         ...(valueType === undefined ? {} : { valueType }),
         opaque: fields.opaque,
         required: info.required,
-        repeatable: form.repeatable,
+        repeatable: form === "repeatable",
         ...(info.description === undefined ? {} : { description: info.description }),
         ...(info.choices === undefined ? {} : { choices: info.choices }),
         ...(info.defaultValue === undefined

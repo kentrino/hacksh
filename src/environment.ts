@@ -65,8 +65,7 @@ export function optionEnvNames(
   if (!command.args) return names;
   for (const [key, schema] of Object.entries(schemaShape(command.args))) {
     if (key === POSITIONALS_KEY) continue;
-    const form = namedOptionForm(schema);
-    if (form === undefined || form.repeatable || form.json) continue;
+    if (namedOptionForm(schema) !== "single") continue;
     const configured = readArgInfo(schema).env;
     if (configured === false) continue;
     if (typeof configured === "string") {

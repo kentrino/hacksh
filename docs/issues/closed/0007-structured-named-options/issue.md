@@ -39,14 +39,14 @@ theme: ai-native
 
 `z.array` の要素が文字列、数値、文字列の enum、文字列の literal、またはそれらだけの union なら、オプションは繰り返す。`--tag a --tag b` と `--tag=a` は `["a", "b"]` になる。1回だけなら `["a"]` になる。指定がなければキーは欠けたままなので、`.optional()`、`.default()`、必須時の `missing-argument` は今までどおり動く。指定した値は `.default()` を置き換える。要素は文字列のまま要素スキーマへ渡す。`z.array(z.coerce.number())` もこの形である。
 
-`z.object` と `z.record` は JSON オブジェクトを1つ受け取る。値は JSON オブジェクトだけを通す。`null`、配列、その他の JSON 値は通さない。同じオプションを2回以上書くと reason `duplicate-option` で失敗し、メッセージは `--name: cannot be specified more than once` になる。スカラーの重複は今までどおり最後の値が残る。
+スカラー配列要素の Zod エラーは `--tag (2nd value)` のように順番を示し、`path` は `["tag", 1, ...]` のままである。
 
-`z.array(z.object)` と `z.array(z.record)` は JSON オブジェクトを繰り返す。壊れた JSON やオブジェクトでない JSON は Zod の前に reason `invalid-json` で失敗する。配列要素の Zod エラーは `--tag (2nd value)` のように順番を示し、`path` は `["tag", 1, ...]` のままである。
+`z.object` と `z.record` は JSON オブジェクトを1つ受け取る。壊れた JSON やオブジェクトでない JSON は Zod の前に reason `invalid-json` で失敗する。同じオプションを2回以上書くと reason `duplicate-option` で失敗し、メッセージは `--name: cannot be specified more than once` になる。スカラーの重複は今までどおり最後の値が残る。
 
 `z.string()` と `z.string().transform(JSON.parse)` は文字列オプションのままである。カンマ分割も JSON 解釈もしない。`z.object().transform()` は入力側がオブジェクトなので JSON として読む。
 
 配列、オブジェクト、record は環境変数から指定できない。
 
-`defineCommand` は次の名前付きオプションを拒否する。`z.array(z.boolean())`、配列の配列、`z.tuple`、`z.map`、`z.set`、そして要素が上記のスカラー、オブジェクト、record のいずれでもない配列である。
+`defineCommand` は `z.tuple`、`z.map`、`z.set` と、要素が上記のスカラーではない配列を名前付きオプションとして拒否する。オブジェクトや record の配列は `.optional()`、`.default()`、`.nullable()` などで包んでも指定できない。
 
-ヘルプと `describeCommandTree` の `UsageOptionSummary` は `repeatable` を持つ。JSON の `valueType` は `"json"` で、`valueName` を省略したときの名前は `JSON` である。表示は `--tag=<tag>...` と `(Repeatable)`、`--filter=<JSON>` と `(JSON object)`、`--rule=<JSON>...` と `(Repeatable, JSON object)` である。
+ヘルプと `describeCommandTree` の `UsageOptionSummary` は、スカラー配列のときだけ `repeatable` が `true` になる。JSON の `valueType` は `"json"` で、`valueName` を省略したときの名前は `JSON` である。表示は `--tag=<tag>...` と `(Repeatable)`、`--filter=<JSON>` と `(JSON object)` である。

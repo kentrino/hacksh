@@ -121,17 +121,42 @@ describe("defineCommand", () => {
     );
   });
 
-  it("accepts repeatable scalars, JSON objects, and arrays of JSON objects", () => {
+  it.each([
+    ["objects", z.array(z.object({ a: z.number() }))],
+    ["records", z.array(z.record(z.string(), z.number()))],
+  ] as const)("rejects named option arrays of %s through input wrappers", (kind, array) => {
+    for (const schema of [
+      array,
+      array.optional(),
+      array.default([]),
+      array.nullable(),
+      array.transform((values) => values.length),
+    ]) {
+      expect(() => defineCommand({ args: z.object({ flag: schema }) })).toThrow(
+        new TypeError(
+          `Option \`flag\` cannot use an array of ${kind}; only scalar arrays are supported`,
+        ),
+      );
+    }
+  });
+
+  it("rejects arrays with wrapped JSON object elements", () => {
+    const schema = z.array(z.object({ a: z.number() }).transform(({ a }) => a));
+    expect(() => defineCommand({ args: z.object({ flag: schema }) })).toThrow(
+      /cannot use an array of objects/,
+    );
+  });
+
+  it("accepts repeatable scalars and single JSON objects", () => {
+    const all = z.literal("all");
     expect(() =>
       defineCommand({
         args: z.object({
           tag: z.array(z.string()).meta({ alias: "t" }),
           count: z.array(z.coerce.number()),
-          kind: z.array(z.union([z.string(), z.literal("all")])),
+          kind: z.array(z.union([z.union([z.literal("some"), all]), all])),
           filter: z.object({ env: z.string() }),
           bag: z.record(z.string(), z.number()),
-          rule: z.array(z.object({ a: z.number() })),
-          item: z.array(z.record(z.string(), z.number())).optional(),
           note: z.string(),
         }),
       }),

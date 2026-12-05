@@ -335,6 +335,7 @@ describe("argument parsing and validation", () => {
       name: "tool",
       args: z.object({
         tag: z.array(z.string()).optional().meta({ alias: "t", description: "Labels" }),
+        mode: z.array(z.enum(["fast", "safe"])).optional(),
         count: z.array(z.coerce.number()).optional(),
         plain: z.array(z.number()).optional(),
         note: z.string().optional(),
@@ -355,6 +356,10 @@ describe("argument parsing and validation", () => {
       "-t",
       "b",
       "--tag=c",
+      "--mode",
+      "fast",
+      "--mode",
+      "safe",
       "--count",
       "1",
       "--count",
@@ -368,6 +373,7 @@ describe("argument parsing and validation", () => {
     ]);
     expect(parsed.args).toEqual({
       tag: ["a", "b", "c"],
+      mode: ["fast", "safe"],
       count: [1, 2],
       note: '{"a":1}',
       fallback: ["set"],
@@ -401,14 +407,12 @@ describe("argument parsing and validation", () => {
     });
   });
 
-  it("parses JSON objects once and repeats arrays of JSON objects", async () => {
+  it("parses named options that accept one JSON object", async () => {
     const command = defineCommand({
       name: "tool",
       args: z.object({
         filter: z.object({ env: z.string() }),
         bag: z.record(z.string(), z.number()).optional(),
-        rule: z.array(z.object({ a: z.number() })).meta({ description: "Match rule" }),
-        item: z.array(z.record(z.string(), z.number())).optional(),
         query: z.object({ env: z.string() }).optional(),
         preset: z.object({ env: z.string() }).default({ env: "dev" }),
         scaled: z
@@ -422,30 +426,20 @@ describe("argument parsing and validation", () => {
       '{"env":"prod"}',
       "--scaled",
       '{"a":1}',
-      "--rule",
-      '{"a":1}',
     ]);
     expect(absent.args).toMatchObject({
       filter: { env: "prod" },
       scaled: 1,
       preset: { env: "dev" },
-      rule: [{ a: 1 }],
     });
     expect(absent.args).not.toHaveProperty("query");
     expect(absent.args).not.toHaveProperty("bag");
-    expect(absent.args).not.toHaveProperty("item");
 
     const parsed = await parseCommandArgs(command, [
       "--filter",
       '{"env":"prod"}',
       "--bag",
       '{"n":3}',
-      "--rule",
-      '{"a":1}',
-      "--rule",
-      '{"a":2}',
-      "--item",
-      '{"k":4}',
       "--scaled",
       '{"a":2}',
       "--preset",
@@ -456,8 +450,6 @@ describe("argument parsing and validation", () => {
     expect(parsed.args).toMatchObject({
       filter: { env: "prod" },
       bag: { n: 3 },
-      rule: [{ a: 1 }, { a: 2 }],
-      item: [{ k: 4 }],
       scaled: 2,
       preset: { env: "prod" },
       query: { env: "stage" },
@@ -470,10 +462,6 @@ describe("argument parsing and validation", () => {
       "null",
       "--bag",
       "[]",
-      "--rule",
-      "1",
-      "--rule",
-      '"x"',
       "--scaled",
       '{"a":1}',
     ]).catch((caught: unknown) => caught);
@@ -481,8 +469,6 @@ describe("argument parsing and validation", () => {
     const invalidError = invalid as HackshValidationError;
     expect(invalidError.message).toContain("--filter: expects a JSON object");
     expect(invalidError.message).toContain("--filter: cannot be specified more than once");
-    expect(invalidError.message).toContain("--rule (1st value): expects a JSON object");
-    expect(invalidError.message).toContain("--rule (2nd value): expects a JSON object");
     expect(invalidError.issues).toEqual([
       expect.objectContaining({ arg: "--filter", reason: "invalid-json", option: "filter" }),
       expect.objectContaining({
@@ -495,25 +481,8 @@ describe("argument parsing and validation", () => {
         reason: "invalid-json",
         message: "expects a JSON object",
       }),
-      expect.objectContaining({ arg: "--rule (1st value)", reason: "invalid-json" }),
-      expect.objectContaining({ arg: "--rule (2nd value)", reason: "invalid-json" }),
     ]);
     expect(invalidError.issues[0]).not.toHaveProperty("issue");
-
-    const element = await parseCommandArgs(
-      defineCommand({ args: z.object({ rule: z.array(z.object({ a: z.number() })) }) }),
-      ["--rule", '{"a":1}', "--rule", '{"a":"x"}'],
-    ).catch((caught: unknown) => caught);
-    expect(element).toMatchObject({
-      issues: [
-        {
-          arg: "--rule (2nd value)",
-          reason: "invalid-value",
-          option: "rule",
-          issue: expect.objectContaining({ path: ["rule", 1, "a"] }),
-        },
-      ],
-    });
 
     const duplicate = await parseCommandArgs(
       defineCommand({ args: z.object({ filter: z.object({ env: z.string() }) }) }),
@@ -572,7 +541,7 @@ describe("argument parsing and validation", () => {
         tag: z.array(z.string()).meta({ alias: "t", description: "Labels" }),
         count: z.array(z.coerce.number()),
         filter: z.object({ env: z.string() }),
-        rule: z.array(z.object({ a: z.number() })).meta({ description: "Match rule" }),
+        bag: z.record(z.string(), z.number()).optional(),
         payload: z.string().transform((value) => JSON.parse(value) as unknown),
         scaled: z
           .object({ a: z.number() })
@@ -585,7 +554,7 @@ describe("argument parsing and validation", () => {
     expect(usage).toContain("-t, --tag=<tag>...  Labels (Repeatable) (Required)");
     expect(usage).toContain("--count=<count>...  (Repeatable) (Required)");
     expect(usage).toContain("--filter=<JSON>  (JSON object) (Required)");
-    expect(usage).toContain("--rule=<JSON>...  Match rule (Repeatable, JSON object) (Required)");
+    expect(usage).toContain("--bag=<JSON>  (JSON object)");
     expect(usage).toContain("--scaled=<COUNT>  (JSON object) (Required)");
     expect(usage).toContain("--payload=<payload>  (Required)");
     expect(usage).toContain("--note=<note>");
@@ -611,8 +580,8 @@ describe("argument parsing and validation", () => {
           valueName: "JSON",
         }),
         expect.objectContaining({
-          name: "rule",
-          repeatable: true,
+          name: "bag",
+          repeatable: false,
           valueType: "json",
           valueName: "JSON",
         }),
@@ -642,17 +611,27 @@ describe("argument parsing and validation", () => {
     expect(summary.options.find((option) => option.name === "tag")).not.toHaveProperty("env");
   });
 
-  it("parses repeatable JSON objects from zod/mini", async () => {
+  it("parses repeatable scalars and single JSON objects from zod/mini", async () => {
     const command = defineCommand({
       args: mini.object({
-        rule: mini.array(mini.object({ a: mini.number() })),
+        tag: mini.array(mini.string()),
+        rule: mini.object({ a: mini.number() }),
         bag: mini.record(mini.string(), mini.number()),
       }),
     });
     await expect(
-      parseCommandArgs(command, ["--rule", '{"a":1}', "--bag", '{"n":2}']),
+      parseCommandArgs(command, [
+        "--tag",
+        "a",
+        "--tag",
+        "b",
+        "--rule",
+        '{"a":1}',
+        "--bag",
+        '{"n":2}',
+      ]),
     ).resolves.toMatchObject({
-      args: { rule: [{ a: 1 }], bag: { n: 2 } },
+      args: { tag: ["a", "b"], rule: { a: 1 }, bag: { n: 2 } },
     });
   });
 

@@ -172,46 +172,34 @@ export function isArrayInput(schema: $ZodType): boolean {
 
 /**
  * How a named option is written on the command line.
- * `undefined` means `defineCommand` rejects the schema.
- * Scalar options stay strings. `json` options are one JSON object.
- * `repeatable` options append every occurrence and stay absent when omitted.
+ * `single` options take one scalar. `json` options take one JSON object.
+ * `repeatable` options collect scalar values and stay absent when omitted.
  */
-export interface NamedOptionForm {
-  readonly repeatable: boolean;
-  readonly json: boolean;
-}
+export type NamedOptionForm = "single" | "json" | "repeatable";
 
-function elementKind(schema: $ZodType, seen: Set<$ZodType>): "scalar" | "json" | undefined {
-  if (seen.has(schema)) return undefined;
-  seen.add(schema);
+function isScalarElement(schema: $ZodType, active: Set<$ZodType>): boolean {
   const current = unwrapInput(schema);
   const def = definition(current);
-  if (def.type === "string" || def.type === "number") return "scalar";
-  if (def.type === "enum" && allStrings(enumValues(current))) return "scalar";
-  if (def.type === "literal" && allStrings(def.values)) return "scalar";
-  if (def.type === "object" || def.type === "record") return "json";
-  if (def.type === "union" && Array.isArray(def.options)) {
-    const options = def.options as readonly $ZodType[];
-    if (options.length === 0) return undefined;
-    for (const option of options) {
-      if (elementKind(option, seen) !== "scalar") return undefined;
-    }
-    return "scalar";
-  }
-  return undefined;
+  if (def.type === "string" || def.type === "number") return true;
+  if (def.type === "enum") return allStrings(enumValues(current));
+  if (def.type === "literal") return allStrings(def.values);
+  if (def.type !== "union" || !Array.isArray(def.options) || active.has(current)) return false;
+  const options = def.options as readonly $ZodType[];
+  active.add(current);
+  const scalar = options.length > 0 && options.every((option) => isScalarElement(option, active));
+  active.delete(current);
+  return scalar;
 }
 
-/** Classify a named option after unwrapping optional, default, and pipe input. */
+/** Classify the unwrapped input, or return `undefined` for an unsupported named option. */
 export function namedOptionForm(schema: $ZodType): NamedOptionForm | undefined {
   const def = definition(unwrapInput(schema));
   if (def.type === "tuple" || def.type === "map" || def.type === "set") return undefined;
-  if (def.type === "object" || def.type === "record") return { repeatable: false, json: true };
+  if (def.type === "object" || def.type === "record") return "json";
   if (def.type === "array") {
-    const kind = elementKind(def.element as $ZodType, new Set());
-    if (kind === undefined) return undefined;
-    return { repeatable: true, json: kind === "json" };
+    return isScalarElement(def.element as $ZodType, new Set()) ? "repeatable" : undefined;
   }
-  return { repeatable: false, json: false };
+  return "single";
 }
 
 /** Phrase after "cannot use" for a named option `namedOptionForm` rejects. */
@@ -224,6 +212,9 @@ export function unsupportedNamedOptionPhrase(schema: $ZodType): string {
     const element = definition(unwrapInput(def.element as $ZodType));
     if (element.type === "boolean") return "an array of booleans";
     if (element.type === "array") return "an array of arrays";
+    if (element.type === "object" || element.type === "record") {
+      return `an array of ${element.type}s; only scalar arrays are supported`;
+    }
     return `an array of ${element.type} values`;
   }
   return `a ${def.type} schema`;

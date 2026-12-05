@@ -206,11 +206,16 @@ With `zod/mini`, use `.check(mini.meta({ ... }))`.
 aliases, duplicate aliases, and option-only metadata (`alias`, `env`, `valueName`) on positional
 schemas.
 
+For repeatable named options, use a scalar array. For example, `tag: z.array(z.string())` collects
+`--tag a --tag b` as `["a", "b"]`. A `z.object(...)` or `z.record(...)` option accepts one JSON
+object, such as `--filter '{"env":"prod"}'`. `defineCommand` rejects named options whose input is an
+array of objects or records, even with wrappers such as `.optional()`, `.default()`, or `.nullable()`.
+
 ### Environment variables
 
-Every named option of a command tree whose root has a `name` can also be set from an environment
-variable. The name joins the root name, the subcommand keys on the route, and the option key in
-upper snake case.
+Named options other than arrays, objects, and records can also be set from environment variables.
+If the root command has a `name`, the default variable name joins the root name, the subcommand
+keys on the route, and the option key in upper snake case.
 
 ```ts
 const deploy = defineCommand({
