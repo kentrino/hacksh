@@ -14,7 +14,7 @@ import {
 import type { EmptyArgs } from "./schema.ts";
 import { createPrettyPrinter } from "./pretty.ts";
 import type { TerminalInput } from "./printer.ts";
-import { createStubExec, createStubStdin, runTestCommand } from "./testing.ts";
+import { createStubExec, createStubStdin, runTestCommand, type TestStdin } from "./testing.ts";
 
 const quiet = { isTTY: false, write: () => undefined };
 const ttyOut = { isTTY: true, write: () => undefined };
@@ -495,6 +495,7 @@ describe("context stdin", () => {
   });
 
   it("accepts stub stdin from runTestCommand and createStubStdin", async () => {
+    expectTypeOf<TestStdin>().toEqualTypeOf<string>();
     await runTestCommand(
       defineCommand({
         async run({ stdin }) {
@@ -524,7 +525,7 @@ describe("context stdin", () => {
         },
       }),
       [],
-      { stdin: { json: { ok: true } } },
+      { stdin: JSON.stringify({ ok: true }) },
     );
 
     await runTestCommand(
@@ -534,7 +535,7 @@ describe("context stdin", () => {
         },
       }),
       [],
-      { stdin: { lines: ["a", "b"] } },
+      { stdin: ["a", "b"].join("\n") },
     );
 
     await runTestCommand(
@@ -544,7 +545,7 @@ describe("context stdin", () => {
         },
       }),
       [],
-      { stdin: { jsonLines: [{ n: 1 }, { n: 2 }] } },
+      { stdin: [{ n: 1 }, { n: 2 }].map((line) => JSON.stringify(line)).join("\n") },
     );
 
     await runTestCommand(
@@ -556,7 +557,7 @@ describe("context stdin", () => {
         },
       }),
       [],
-      { stdin: createStubStdin({ text: "tty" }, { isTTY: true }) },
+      { stdin: createStubStdin("tty", { isTTY: true }) },
     );
 
     await runTestCommand(

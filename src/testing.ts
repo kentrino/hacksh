@@ -237,32 +237,13 @@ export interface TestCommandResult {
 
 type OptionsArg<O> = {} extends O ? [options?: O] : [options: O];
 
+/** Text to write to a test command's standard input. */
+export type TestStdin = string;
+
 type TestInvocationOptions<Data> = Omit<RunCommandOptions<Data>, "stdin"> & {
+  /** Text or a supplied input stream. Omit for immediate EOF. */
   stdin?: TerminalInput | TestStdin;
 };
-
-export type TestStdin =
-  | string
-  | { text: string }
-  | { json: unknown }
-  | { lines: readonly string[] }
-  | { jsonLines: readonly unknown[] };
-
-function stringifyTestJson(value: unknown): string {
-  const text = JSON.stringify(value);
-  if (typeof text !== "string") {
-    throw new TypeError("Test stdin JSON value must be serializable");
-  }
-  return text;
-}
-
-function encodeTestStdin(source: TestStdin | undefined): string {
-  if (source === undefined || typeof source === "string") return source ?? "";
-  if ("text" in source) return source.text;
-  if ("json" in source) return stringifyTestJson(source.json);
-  if ("lines" in source) return source.lines.join("\n");
-  return source.jsonLines.map((line) => stringifyTestJson(line)).join("\n");
-}
 
 function chunkedInput(chunks: readonly Uint8Array[], isTTY: boolean): TerminalInput {
   type Listener = (...args: unknown[]) => void;
@@ -305,25 +286,14 @@ function chunkedInput(chunks: readonly Uint8Array[], isTTY: boolean): TerminalIn
   };
 }
 
+/** Create a test input stream that emits the supplied text followed by EOF. */
 export function createStubStdin(source?: TestStdin, options?: { isTTY?: boolean }): TerminalInput {
-  const bytes = new TextEncoder().encode(encodeTestStdin(source));
+  const bytes = new TextEncoder().encode(source);
   return chunkedInput(bytes.byteLength === 0 ? [] : [bytes], options?.isTTY === true);
 }
 
-function isTerminalInput(value: TerminalInput | TestStdin): value is TerminalInput {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "resume" in value &&
-    typeof value.resume === "function" &&
-    "on" in value
-  );
-}
-
 function inputStream(stdin?: TerminalInput | TestStdin): TerminalInput {
-  if (stdin === undefined) return createStubStdin();
-  if (isTerminalInput(stdin)) return stdin;
-  return createStubStdin(stdin);
+  return stdin === undefined || typeof stdin === "string" ? createStubStdin(stdin) : stdin;
 }
 
 function outputStream(): TerminalOutput {

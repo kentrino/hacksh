@@ -7,7 +7,7 @@ import {
   type ResolvedRootNamedArgs,
 } from "./command.ts";
 import { assertUniqueConfigKeys, loadConfig, type LoadedConfig } from "./config.ts";
-import { resolveAppPaths, type AppPaths } from "./paths.ts";
+import { resolveAppPaths } from "./paths.ts";
 import {
   assertUniqueEnvNames,
   commandEnvPath,
@@ -299,7 +299,6 @@ async function executeCommand<Data>(
   );
   output.setCategory(category);
   const stdin = createStdin(output.input, output.terminal, signal);
-  let resolvedPaths: AppPaths | undefined;
   const execContext: ExecContext = {
     env,
     mode: { format: output.format, interactive: output.interactive },
@@ -332,24 +331,16 @@ async function executeCommand<Data>(
     stdin,
     signal,
     data,
-    get paths() {
-      if (resolvedPaths) return resolvedPaths;
-      const name = root.name;
-      if (name === undefined) {
-        throw new TypeError("Cannot resolve app paths without a root command name");
-      }
-      resolvedPaths = resolveAppPaths({
-        name,
-        env: argEnv,
-        homeDir: location.homeDir,
-        platform: location.platform,
-      });
-      return resolvedPaths;
-    },
+    paths:
+      root.name === undefined
+        ? undefined
+        : resolveAppPaths({
+            name: root.name,
+            env: argEnv,
+            homeDir: location.homeDir,
+            platform: location.platform,
+          }),
   };
-  // Copying the context must not read paths. A nameless root throws only on an explicit read.
-  const pathsDescriptor = Object.getOwnPropertyDescriptor(context, "paths");
-  Object.defineProperty(context, "paths", { ...pathsDescriptor, enumerable: false });
   const result = await runWithExecContext(execContext, () => resolved.command.run?.(context));
   if (result === undefined) return 0;
   if (typeof result !== "number" || !Number.isInteger(result) || result < 0 || result > 255) {

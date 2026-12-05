@@ -291,9 +291,9 @@ enabled. A broken file, a non-object document, or a file that cannot be read thr
 It does not include the file contents or the parser's own message, and reporting it does not print
 usage.
 
-`ctx.paths` returns `{ config, cache, data, state }` for the root command name. It does not read
-those directories. It is not enumerable, so copying the context does not read it. Accessing it
-without a root `name` throws `TypeError`.
+`ctx.paths` contains `{ config, cache, data, state }` for the root command name without reading
+those directories. If the root command has no `name`, `ctx.paths` is `undefined`.
+Spreading the context with `{ ...ctx }` preserves `paths`.
 
 ### Unknown arguments and forwarding
 
@@ -400,7 +400,7 @@ Every `run` handler receives a `CommandContext` with:
 - `logger` — emits structured log records to stderr through the invocation's printer.
 - `prompt` — requests interactive `select`, `confirm`, or `text` input.
 - `signal` — an `AbortSignal` for the invocation.
-- `paths` — config, cache, data, and state directories for the root command name.
+- `paths` — config, cache, data, and state directories, or `undefined` if the root command is unnamed.
 - `data` — the value for this call. `defineCommand` types it as `unknown`.
   `defineCommandWith<Data>()` types it as `Data`. Pass it to `runCommand` or `runMain`. The
   command definition does not store it, so repeated and overlapping calls can pass different values.
@@ -1158,6 +1158,10 @@ Import `runTestCommand`, `createStubExec`, `createStubPrompter`, and `createStub
 `PrintEvent` values from that call. The default environment is empty, and the default streams are
 not a terminal. The module does not import a test runner.
 
+Pass `stdin` as a string or a `TerminalInput` stream. Omit it for immediate EOF. Use
+`JSON.stringify(value)` for JSON, `["a", "b"].join("\n")` for text lines, or
+`values.map((value) => JSON.stringify(value)).join("\n")` for JSON Lines.
+
 `prompt` and `exec` default to stubs that throw when the command asks for an answer or runs a
 command you did not describe. The test still fails when the command catches that error.
 Pass answers and an exec handler for the calls you expect. `calls` lists each prompt and each
@@ -1181,7 +1185,7 @@ const exec = createStubExec(() => ({ stdout: "built\n" }));
 const result = await runTestCommand(deploy, [], {
   prompt,
   exec,
-  stdin: { json: { name: "demo" } },
+  stdin: JSON.stringify({ name: "demo" }),
 });
 
 result.exitCode; // 0

@@ -34,7 +34,7 @@ TTY で `allowTTY` がない読み取りは `HackshStdinError`（`reason: "tty"`
 
 `HackshStdinError` は `HackshError` の子なので、報告時に usage は出ない。要約は `reason` と、あるときは `line` と `issues` をトップレベルに置く。
 
-`hacksh/testing` の `createStubStdin` と `runTestCommand` の `stdin` は文字列、JSON、行、JSON Lines を受け取る。`runCommand` の `stdin` は `TerminalInput` のまま。0037 のパイプ事前検証とは接続していない。
+`hacksh/testing` の `createStubStdin` には文字列を渡す。`runTestCommand` の `stdin` には文字列または `TerminalInput` を渡せる。入力を省略すると EOF になる。JSON は `JSON.stringify` で文字列に変換し、複数行は `"\n"` で連結する。`runCommand` の `stdin` は `TerminalInput` のまま。0037 のパイプ事前検証とは接続していない。
 
 # Related Files
 

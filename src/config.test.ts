@@ -574,52 +574,48 @@ describe("runCommand config", () => {
     });
   });
 
-  it("exposes lazy app paths and fails config loading without a root name", async () => {
-    let configPath = "";
-    const named = defineCommand({
-      name: "hacksh-cfg",
-      run: ({ paths }) => {
-        configPath = paths.config;
+  it("preserves root app paths when copying a child command's context", async () => {
+    let configPath: string | undefined;
+    const child = defineCommand({
+      run(ctx) {
+        const copy = { ...ctx };
+        expect(copy.paths).toBe(ctx.paths);
+        configPath = copy.paths?.config;
       },
     });
-    await runCommand(named, [], {
+    const named = defineCommand({
+      name: "hacksh-cfg",
+      subCommands: { child },
+    });
+    await runCommand(named, ["child"], {
       env: { XDG_CONFIG_HOME: "/xdg" },
       homeDir: "/home/ada",
       platform: "linux",
     });
     expect(configPath).toBe("/xdg/hacksh-cfg");
-    configPath = "";
-    await runTestCommand(named, []);
+    configPath = undefined;
+    await runTestCommand(named, ["child"]);
     expect(configPath).toBe(
       process.platform === "win32"
         ? "C:\\hacksh-test-unavailable\\AppData\\Roaming\\hacksh-cfg"
         : "/hacksh-test-unavailable/.config/hacksh-cfg",
     );
+  });
 
+  it("exposes undefined app paths when the root is unnamed", async () => {
     const unnamed = defineCommand({
-      run: ({ paths }) => {
-        configPath = paths.config;
-      },
-    });
-    await expect(runCommand(unnamed, [])).rejects.toThrow(
-      /Cannot resolve app paths without a root command name/,
-    );
-
-    let copied = false;
-    const copiedContext = defineCommand({
       run(ctx) {
         const copy = { ...ctx };
-        Object.assign({}, ctx);
-        Object.entries(ctx);
-        expect("paths" in ctx).toBe(true);
-        expect("paths" in copy).toBe(false);
-        expect(() => ctx.paths).toThrow(/Cannot resolve app paths without a root command name/);
-        copied = true;
+        expect(Object.hasOwn(copy, "paths")).toBe(true);
+        expect(copy.paths).toBeUndefined();
+        expect(ctx.paths).toBeUndefined();
+        return 17;
       },
     });
-    await runTestCommand(copiedContext, []);
-    expect(copied).toBe(true);
+    await expect(runTestCommand(unnamed, [])).resolves.toMatchObject({ exitCode: 17 });
+  });
 
+  it("fails config loading without a root name", async () => {
     await withTemp(async (root) => {
       const project = join(root, "app");
       await mkdir(project, { recursive: true });
