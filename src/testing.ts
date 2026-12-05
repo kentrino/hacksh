@@ -26,7 +26,6 @@ import type {
   TextOptions,
   WaitOptions,
 } from "./prompts.ts";
-import { isLoadedConfig } from "./config.ts";
 import { runCommand, type RunCommandOptions } from "./run.ts";
 import type { ArgsSchema, EmptyArgs } from "./schema.ts";
 
@@ -358,12 +357,10 @@ export async function runTestCommand<
   const platform = options?.platform ?? process.platform;
   const isolated =
     platform === "win32" ? "C:\\hacksh-test-unavailable" : "/hacksh-test-unavailable";
-  const config = options?.config;
-  const loadsFiles = config === true || (config !== undefined && !isLoadedConfig(config));
   const invocation = {
     ...options,
     env: options?.env ?? {},
-    cwd: options?.cwd ?? (loadsFiles ? isolated : undefined),
+    cwd: options?.cwd ?? (options?.config === true ? isolated : undefined),
     homeDir: options?.homeDir ?? isolated,
     stdin: inputStream(options?.stdin),
     stdout: options?.stdout ?? outputStream(),

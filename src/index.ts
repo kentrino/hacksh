@@ -41,14 +41,7 @@ export type {
 } from "./exec.ts";
 export type { Stdin, StdinReadOptions } from "./stdin.ts";
 export { loadConfig } from "./config.ts";
-export type {
-  ConfigLayer,
-  ConfigLoader,
-  ConfigLoaderContext,
-  ConfigScope,
-  LoadConfigOptions,
-  LoadedConfig,
-} from "./config.ts";
+export type { ConfigLayer, ConfigScope, LoadConfigOptions, LoadedConfig } from "./config.ts";
 export { resolveAppPaths } from "./paths.ts";
 export type { AppPaths, ResolveAppPathsOptions } from "./paths.ts";
 export type { Output } from "./command-output.ts";

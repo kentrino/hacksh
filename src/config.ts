@@ -19,22 +19,12 @@ export interface LoadedConfig {
   readonly layers: readonly ConfigLayer[];
 }
 
-export interface ConfigLoaderContext {
-  readonly path: string;
-  readonly read: () => Promise<string>;
-}
-
-type MaybePromise<T> = T | Promise<T>;
-
-export type ConfigLoader = (context: ConfigLoaderContext) => MaybePromise<unknown>;
-
 export interface LoadConfigOptions {
   name: string;
   cwd?: string;
   env?: Readonly<Record<string, string | undefined>>;
   homeDir?: string;
   platform?: NodeJS.Platform;
-  loaders?: Readonly<Record<string, ConfigLoader>>;
 }
 
 function pathFor(platform: NodeJS.Platform): PlatformPath {
@@ -58,23 +48,9 @@ function isInside(pathImpl: PlatformPath, parent: string, child: string): boolea
   );
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
-
 function isMissingFile(error: unknown): boolean {
   if (typeof error !== "object" || error === null || !("code" in error)) return false;
   return error.code === "ENOENT" || error.code === "ENOTDIR";
-}
-
-function fileExtension(file: string): string {
-  const slash = Math.max(file.lastIndexOf("/"), file.lastIndexOf("\\"));
-  const base = slash === -1 ? file : file.slice(slash + 1);
-  const dot = base.lastIndexOf(".");
-  if (dot <= 0) return "";
-  return base.slice(dot);
 }
 
 function jsonLocation(
@@ -106,51 +82,19 @@ function jsonLocation(
   return { line, column };
 }
 
-function configExtensions(
-  loaders: Readonly<Record<string, ConfigLoader>> | undefined,
-): readonly string[] {
-  const extras: string[] = [];
-  for (const key of Object.keys(loaders ?? {})) {
-    if (!key.startsWith(".") || key === "." || key.includes("/") || key.includes("\\")) {
-      throw new TypeError(`Config loader extension \`${key}\` must start with a dot`);
-    }
-    if (key === ".json" || extras.includes(key)) continue;
-    extras.push(key);
-  }
-  return [".json", ...extras];
-}
-
-function projectFileNames(name: string, extensions: readonly string[]): readonly string[] {
-  const names: string[] = [];
-  for (const extension of extensions)
-    names.push(`${name}.config${extension}`, `.${name}rc${extension}`);
-  return names;
-}
-
-async function readConfigDocument(
-  file: string,
-  loaders: Readonly<Record<string, ConfigLoader>> | undefined,
-): Promise<{ found: false } | { found: true; data: Record<string, unknown> }> {
+async function readConfigDocument(file: string): Promise<Record<string, unknown> | undefined> {
   let text: string;
   try {
     text = await readFile(file, "utf8");
   } catch (error) {
-    if (isMissingFile(error)) return { found: false };
+    if (isMissingFile(error)) return undefined;
     throw new HackshConfigError(file, "read", `Cannot read config file: ${file}`);
   }
 
-  const ext = fileExtension(file);
   let value: unknown;
   try {
-    const loader = loaders?.[ext];
-    if (ext === ".json" && loader === undefined) value = JSON.parse(text);
-    else if (loader === undefined) {
-      throw new HackshConfigError(file, "parse", `Invalid config file: ${file}`);
-    } else {
-      value = await loader({ path: file, read: () => Promise.resolve(text) });
-    }
+    value = JSON.parse(text);
   } catch (error) {
-    if (error instanceof HackshConfigError) throw error;
     throw new HackshConfigError(
       file,
       "parse",
@@ -159,53 +103,30 @@ async function readConfigDocument(
     );
   }
 
-  if (!isPlainObject(value)) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new HackshConfigError(
       file,
       "invalid-shape",
       `Config file must contain an object: ${file}`,
     );
   }
-  return { found: true, data: { ...value } };
+  return { ...value };
 }
 
-async function firstDocument(
-  pathImpl: PlatformPath,
-  directory: string,
-  names: readonly string[],
-  loaders: Readonly<Record<string, ConfigLoader>> | undefined,
-): Promise<{ file: string; data: Record<string, unknown> } | undefined> {
-  for (const name of names) {
-    const file = pathImpl.join(directory, name);
-    const document = await readConfigDocument(file, loaders);
-    if (document.found) return { file, data: document.data };
-  }
-  return undefined;
-}
-
-/** Load the nearest project config and the user config without merging them. */
+/** Load the nearest project `<name>.config.json` and user `config.json` without merging them. */
 export function loadConfig(options: LoadConfigOptions): Promise<LoadedConfig> {
   const platform = options.platform ?? process.platform;
   const pathImpl = pathFor(platform);
   const env = options.env ?? process.env;
   const cwd = absoluteDirectory(pathImpl, options.cwd ?? process.cwd());
   const home = absoluteDirectory(pathImpl, options.homeDir ?? homedir());
-  const extensions = configExtensions(options.loaders);
   const paths = resolveAppPaths({
     name: options.name,
     env,
     homeDir: home,
     platform,
   });
-  return loadConfigLayers(
-    pathImpl,
-    options.name,
-    cwd,
-    home,
-    paths.config,
-    extensions,
-    options.loaders,
-  );
+  return loadConfigLayers(pathImpl, options.name, cwd, home, paths.config);
 }
 
 async function loadConfigLayers(
@@ -214,21 +135,16 @@ async function loadConfigLayers(
   cwd: string,
   home: string,
   userDirectory: string,
-  extensions: readonly string[],
-  loaders: Readonly<Record<string, ConfigLoader>> | undefined,
 ): Promise<LoadedConfig> {
   const layers: ConfigLayer[] = [];
+  const projectName = `${name}.config.json`;
   const bounded = isInside(pathImpl, home, cwd);
   let current = cwd;
   for (;;) {
-    const project = await firstDocument(
-      pathImpl,
-      current,
-      projectFileNames(name, extensions),
-      loaders,
-    );
-    if (project) {
-      layers.push({ scope: "project", file: project.file, data: project.data });
+    const file = pathImpl.join(current, projectName);
+    const data = await readConfigDocument(file);
+    if (data !== undefined) {
+      layers.push({ scope: "project", file, data });
       break;
     }
     if (bounded && pathImpl.relative(home, current) === "") break;
@@ -237,18 +153,10 @@ async function loadConfigLayers(
     current = parent;
   }
 
-  const user = await firstDocument(
-    pathImpl,
-    userDirectory,
-    extensions.map((extension) => `config${extension}`),
-    loaders,
-  );
-  if (user) layers.push({ scope: "user", file: user.file, data: user.data });
+  const file = pathImpl.join(userDirectory, "config.json");
+  const data = await readConfigDocument(file);
+  if (data !== undefined) layers.push({ scope: "user", file, data });
   return { layers };
-}
-
-export function isLoadedConfig(value: object): value is LoadedConfig {
-  return "layers" in value && Array.isArray(value.layers);
 }
 
 export function lookupConfigValue(

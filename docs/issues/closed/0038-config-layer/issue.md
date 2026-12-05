@@ -5,7 +5,7 @@ theme: new-feature
 
 # Problem
 
-現在 hacksh は「CLI 引数 > 環境変数 > スキーマデフォルト」の優先順位で引数を解決できるが、設定ファイル（`~/.config/<app>/...` やプロジェクト直下の `.<app>rc` / `*.config.json`）の探索・読み込みや、OS 標準パス（XDG Base Directory 等に基づく `config` / `cache` / `data` / `state`）を扱う仕組みがない。
+現在 hacksh は「CLI 引数 > 環境変数 > スキーマデフォルト」の優先順位で引数を解決できるが、設定ファイル（`~/.config/<app>/config.json` やプロジェクト直下の `<app>.config.json`）の探索・読み込みや、OS 標準パス（XDG Base Directory 等に基づく `config` / `cache` / `data` / `state`）を扱う仕組みがない。
 
 実務的な CLI では設定ファイルと標準ディレクトリの解決を毎回自前で実装する必要があり、Zod スキーマによる検証や優先順位マージも各アプリ任せになっている。
 
@@ -28,9 +28,9 @@ theme: new-feature
 
 `resolveAppPaths` は同期で、ファイルを読まない。絶対パスの `XDG_CONFIG_HOME` / `XDG_CACHE_HOME` / `XDG_DATA_HOME` / `XDG_STATE_HOME` を全プラットフォームで優先し、相対パスは無視する。無いときは Linux / macOS が `~/.config/<name>`、`~/.cache/<name>`、`~/.local/share/<name>`、`~/.local/state/<name>`、Windows が `%APPDATA%\<name>` と `%LOCALAPPDATA%\<name>\cache|data|state` である。`CommandContext.paths` はルートコマンドの `name` と呼び出しの `env` / `homeDir` / `platform` から同じ結果を遅延計算する。列挙対象ではないので、コンテキストをコピーしても読まれない。`name` が無いときに読むと `TypeError` になる。
 
-`loadConfig` はプロジェクト設定を `cwd` から親へ辿り、最初の `<name>.config<ext>` または `.<name>rc<ext>` で止まる。`cwd` が `homeDir` の中なら `homeDir` まで、外ならファイルシステムのルートまでである。ユーザー設定はアプリの config ディレクトリにある `config<ext>` である。組み込み形式は JSON だけで、他の拡張子は `loaders` に渡す。`.json` が先である。`layers` はプロジェクト、ユーザーの順で、オブジェクトへはマージしない。
+`loadConfig` はプロジェクト設定を `cwd` から親へ辿り、最初の `<name>.config.json` で止まる。`cwd` が `homeDir` の中なら `homeDir` まで、外ならファイルシステムのルートまでである。ユーザー設定はアプリの config ディレクトリにある `config.json` である。対応形式は JSON のみ。`layers` はプロジェクト、ユーザーの順で、オブジェクトへはマージしない。
 
-`runCommand` / `runMain` で `config` を省略すると設定ファイルは読まない。`true` または探索オプションで読み、`LoadedConfig` を渡すと I/O しない。読み込みはルーティングのあと、`--help` と `--version` より後、引数検証より前である。優先順位は CLI、環境変数、プロジェクト設定、ユーザー設定、スキーマ既定値で、配列とオブジェクトはオプション単位で置き換わる。未知のキーは無視する。位置引数は設定ファイルから埋めない。
+`runCommand` / `runMain` で `config` を省略すると設定ファイルは読まない。`true` の場合はルートコマンドの `name` と呼び出しオプションの `cwd` / `homeDir` / `platform` / `env` で探索する。`LoadedConfig` を渡すと設定ファイルは読まない。読み込みはルーティング後、引数検証前に行う。`runCommand` と `runMain` は `--help` と `--version` のとき読み込まない。優先順位は CLI、環境変数、プロジェクト設定、ユーザー設定、スキーマ既定値で、配列とオブジェクトはオプション単位で置き換わる。未知のキーは無視する。位置引数は設定ファイルから埋めない。
 
 `.meta({ config: false })` は設定対象から外し、`.meta({ config: "auth.token" })` はキーパスを指定する。省略時はルート名を除いたサブコマンド名とオプションキーである。同じキーパス、またはサブコマンド名と衝突するキーは、config を有効にしたときに `TypeError` になる。
 

@@ -7,13 +7,7 @@ import {
   type CommandDef,
   type ResolvedRootNamedArgs,
 } from "./command.ts";
-import {
-  assertUniqueConfigKeys,
-  isLoadedConfig,
-  loadConfig,
-  type LoadedConfig,
-  type LoadConfigOptions,
-} from "./config.ts";
+import { assertUniqueConfigKeys, loadConfig, type LoadedConfig } from "./config.ts";
 import { resolveAppPaths, type AppPaths } from "./paths.ts";
 import {
   assertUniqueEnvNames,
@@ -392,7 +386,7 @@ export interface ConfigRunOptions {
    * Omitted means no config file is read. `true` loads them.
    * Pass `LoadedConfig` to supply layers without file I/O.
    */
-  config?: true | Omit<LoadConfigOptions, "name"> | LoadedConfig;
+  config?: true | LoadedConfig;
 }
 
 export type RunCommandOptions<Data = unknown> = OutputOptions &
@@ -407,7 +401,7 @@ async function invocationConfig(
 ): Promise<LoadedConfig | undefined> {
   const config = location.config;
   if (config === undefined) return undefined;
-  if (config !== true && isLoadedConfig(config)) {
+  if (config !== true) {
     assertUniqueConfigKeys(root);
     return config;
   }
@@ -415,14 +409,12 @@ async function invocationConfig(
     throw new TypeError("Cannot load config without a root command name");
   }
   assertUniqueConfigKeys(root);
-  const overrides = config === true ? {} : config;
   return loadConfig({
     name: root.name,
-    cwd: overrides.cwd ?? location.cwd ?? process.cwd(),
-    env: overrides.env ?? env,
-    homeDir: overrides.homeDir ?? location.homeDir ?? homedir(),
-    platform: overrides.platform ?? location.platform ?? process.platform,
-    loaders: overrides.loaders,
+    cwd: location.cwd,
+    env,
+    homeDir: location.homeDir,
+    platform: location.platform,
   });
 }
 
@@ -523,12 +515,7 @@ export async function runCommand<
       options?.signal ?? new AbortController().signal,
       invocationData(options),
       { prompt: options?.prompt, exec: options?.exec },
-      {
-        cwd: options?.cwd,
-        homeDir: options?.homeDir,
-        platform: options?.platform,
-        config: options?.config,
-      },
+      options,
     );
   } finally {
     await output.drain();
@@ -587,12 +574,7 @@ export async function runMain<
         signals.signal,
         invocationData(options),
         undefined,
-        {
-          cwd: options?.cwd,
-          homeDir: options?.homeDir,
-          platform: options?.platform,
-          config: options?.config,
-        },
+        options,
         () => findPackageVersion(process.argv[1]),
       );
       if (result !== 0) exitCode = result;

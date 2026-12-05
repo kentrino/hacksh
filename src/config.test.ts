@@ -1,7 +1,7 @@
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, expectTypeOf, it } from "vite-plus/test";
 import { z } from "zod";
 import {
   defineCommand,
@@ -10,8 +10,9 @@ import {
   parseArgs,
   resolveAppPaths,
   runCommand,
-  type ConfigLoaderContext,
   type LoadedConfig,
+  type RunCommandOptions,
+  type RunMainOptions,
 } from "./index.ts";
 import { summarizeError } from "./errors.ts";
 import { runTestCommand } from "./testing.ts";
@@ -182,39 +183,30 @@ describe("loadConfig", () => {
     });
   });
 
-  it("reads the user config after the project config and prefers .json over a custom loader", async () => {
+  it("reads only the canonical project and user JSON files, in that order", async () => {
     await withTemp(async (root) => {
       const home = join(root, "home");
       const project = join(home, "app");
+      const child = join(project, "child");
       const xdg = join(root, "xdg");
       await mkdir(join(xdg, "hacksh-cfg"), { recursive: true });
-      await mkdir(project, { recursive: true });
-      await writeFile(join(project, ".hacksh-cfgrc.json"), JSON.stringify({ profile: "rc" }));
+      await mkdir(child, { recursive: true });
+      await writeFile(join(child, ".hacksh-cfgrc.json"), JSON.stringify({ profile: "rc" }));
+      await writeFile(join(child, "hacksh-cfg.config.toml"), "profile=from-toml");
       await writeFile(
         join(project, "hacksh-cfg.config.json"),
         JSON.stringify({ profile: "project" }),
       );
       await writeFile(join(xdg, "hacksh-cfg", "config.toml"), "profile=from-toml");
       await writeFile(join(xdg, "hacksh-cfg", "config.json"), JSON.stringify({ profile: "user" }));
-      const loader = vi.fn(async ({ read }: ConfigLoaderContext) => {
-        const text = await read();
-        const data: Record<string, string> = {};
-        for (const line of text.split("\n")) {
-          const index = line.indexOf("=");
-          if (index === -1) continue;
-          data[line.slice(0, index)] = line.slice(index + 1);
-        }
-        return data;
-      });
-
-      const loaded = await loadConfig({
+      const options = {
         name: "hacksh-cfg",
-        cwd: project,
+        cwd: child,
         homeDir: home,
         env: { XDG_CONFIG_HOME: xdg },
-        loaders: { ".toml": loader },
-      });
-      expect(loader).not.toHaveBeenCalled();
+      };
+
+      const loaded = await loadConfig(options);
       expect(loaded.layers).toEqual([
         {
           scope: "project",
@@ -230,17 +222,7 @@ describe("loadConfig", () => {
 
       await rm(join(project, "hacksh-cfg.config.json"));
       await rm(join(xdg, "hacksh-cfg", "config.json"));
-      const custom = await loadConfig({
-        name: "hacksh-cfg",
-        cwd: project,
-        homeDir: home,
-        env: { XDG_CONFIG_HOME: xdg },
-        loaders: { ".toml": loader },
-      });
-      expect(custom.layers.map((layer) => layer.data)).toEqual([
-        { profile: "rc" },
-        { profile: "from-toml" },
-      ]);
+      await expect(loadConfig(options)).resolves.toEqual({ layers: [] });
     });
   });
 
@@ -450,12 +432,21 @@ describe("config precedence", () => {
 });
 
 describe("runCommand config", () => {
-  it("keeps parent options at the root and nests subcommand options", async () => {
+  it("accepts only opt-in or preloaded layers across invocation APIs", () => {
+    type ConfigOption = true | LoadedConfig | undefined;
+    expectTypeOf<RunCommandOptions["config"]>().toEqualTypeOf<ConfigOption>();
+    expectTypeOf<RunMainOptions["config"]>().toEqualTypeOf<ConfigOption>();
+    expectTypeOf<
+      NonNullable<Parameters<typeof runTestCommand>[2]>["config"]
+    >().toEqualTypeOf<ConfigOption>();
+  });
+
+  it("keeps root options at the root and nests subcommand options", async () => {
     let captured: unknown;
     const deploy = defineCommand({
       args: z.object({ dryRun: z.boolean().default(false) }),
-      run: ({ args, parentArgs }) => {
-        captured = { args, parentArgs };
+      run: ({ args, rootArgs }) => {
+        captured = { args, rootArgs };
       },
     });
     const root = defineCommand({
@@ -480,7 +471,7 @@ describe("runCommand config", () => {
     expect(exitCode).toBe(0);
     expect(captured).toEqual({
       args: { dryRun: true },
-      parentArgs: { profile: "prod" },
+      rootArgs: { profile: "prod" },
     });
   });
 

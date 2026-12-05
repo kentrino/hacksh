@@ -255,20 +255,24 @@ MY_CLI_DEPLOY_TARGET=prod MY_CLI_DEPLOY_DRY_RUN=true GITHUB_TOKEN=t my-cli deplo
 
 ### Config files
 
-Config files are off until an invocation opts in. `runCommand` and `runMain` accept `config: true`,
-or a `LoadedConfig` when the caller already has the layers. `parseArgs` accepts only `LoadedConfig`
-and does not read files. Help and version return before any config file is read.
+Config files are off until an invocation opts in. `runCommand` and `runMain`
+accept `config: true`, or a `LoadedConfig` when the caller already has the layers. `parseArgs`
+accepts only `LoadedConfig` and does not read files. When running a command, help and version
+return before any config file is read.
 
 ```ts
 await runCommand(main, process.argv.slice(2), { config: true });
 ```
 
-With `name: "my-cli"`, the nearest project file is `my-cli.config.json` or `.my-clirc.json`,
-walking from `cwd` toward the home directory. The walk stops at the home directory when `cwd` is
+With a root command named `my-cli`, hacksh looks for `my-cli.config.json` in `cwd` and walks up
+through its parent directories. The walk stops at the home directory when `cwd` is
 inside it, and otherwise continues to the filesystem root. The first matching file wins. Ancestor
 files are not merged. The user file is `config.json` in the app config directory from
 `resolveAppPaths` (`~/.config/my-cli` on Linux and macOS, `%APPDATA%\my-cli` on Windows). Absolute
 `XDG_*_HOME` values win on every platform. Relative XDG values are ignored.
+
+With `config: true`, set `cwd`, `homeDir`, `platform`, and `env` on the invocation options to
+override the process defaults.
 
 Layers come back as `{ scope, file, data }` with the project layer before the user layer. hacksh
 does not merge those objects. Each named option takes the first layer that has its key. The default
@@ -282,10 +286,6 @@ enabled. A broken file, a non-object document, or a file that cannot be read thr
 `HackshConfigError`. The error names the file and a `reason` of `parse`, `invalid-shape`, or `read`.
 It does not include the file contents or the parser's own message, and reporting it does not print
 usage.
-
-Pass `loaders: { ".toml": loader }` to read other extensions. A loader receives `{ path, read }` and
-returns the parsed value. `.json` stays first. `cwd`, `homeDir`, `platform`, and `env` on the
-invocation replace the process defaults, for tests as well as embedded runs.
 
 `ctx.paths` returns `{ config, cache, data, state }` for the root command name. It does not read
 those directories. It is not enumerable, so copying the context does not read it. Accessing it
