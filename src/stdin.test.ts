@@ -10,6 +10,8 @@ import {
   runCommand,
   type CommandContext,
   type Exec,
+  type StdinIssue,
+  type ValidationIssueSummary,
 } from "./index.ts";
 import type { EmptyArgs } from "./schema.ts";
 import { createPrettyPrinter } from "./pretty.ts";
@@ -121,7 +123,7 @@ describe("context stdin", () => {
       expect(summary).toMatchObject({
         kind: "stdin",
         reason: "invalid-value",
-        issues: [{ reason: "invalid-value", arg: "count", path: ["count"] }],
+        issues: [{ reason: "invalid-value", arg: "count", path: ["count"], code: "invalid_type" }],
       });
       expect(summary.properties).toBeUndefined();
       expect(JSON.stringify(summary)).not.toContain("secret-token");
@@ -136,6 +138,20 @@ describe("context stdin", () => {
       expect((error as HackshStdinError).line).toBeUndefined();
       await expect(inherited(exec)).resolves.toMatchObject({ status: "succeeded" });
     });
+  });
+
+  it("summarizes stdin issues without a path as stdin failures", () => {
+    expectTypeOf<StdinIssue>().toEqualTypeOf<
+      Pick<ValidationIssueSummary, "message" | "path" | "code">
+    >();
+    const error = new HackshStdinError("invalid-value", "Invalid value on standard input", {
+      issues: [{ message: "Missing path" }, { message: "Empty path", path: [], code: "custom" }],
+    });
+
+    expect(summarizeError(error).issues).toEqual([
+      { reason: "invalid-value", arg: "stdin", message: "Missing path" },
+      { reason: "invalid-value", arg: "stdin", message: "Empty path", code: "custom" },
+    ]);
   });
 
   it("splits lines on LF and CRLF, including chunk and UTF-8 boundaries", async () => {

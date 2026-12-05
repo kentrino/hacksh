@@ -1102,13 +1102,11 @@ returns the same canonical help metadata carried by a usage event. Argument and 
 include `valueType` (`"string"`, `"number"`, or `"boolean"`) when the schema is one of those inputs,
 and `opaque: true` when a check, refinement, or transform is not expressed by the other fields.
 
-`explainArgs(command, argv, options)` explains that same segment. It returns `ArgsExplanation`
-with `ok: false` and `issues` when validation fails, and it does not throw `HackshValidationError`.
-Pass `env` to read environment variables and `config` as a `LoadedConfig`. It does not route
-subcommands or read config files. `explainCommand(root, argv, options)` routes like `runCommand`,
-loads config with the same rules, and explains each ancestor segment before the leaf. It never calls
-`run`. `renderProvenance` prints each adopted value, its source, and the shadowed candidates in
-priority order.
+`explainCommand(root, argv, options)` routes like `runCommand`, loads config with the same rules,
+and explains each segment from the root to the leaf without calling `run`. It returns a
+`CommandExplanation` with `ok: false` and `issues` when validation fails. Pass `env` to override
+`process.env`. `renderExplanation(explanation)` returns a string with each adopted value, its
+source, and the shadowed candidates in priority order.
 
 Each `ValueExplanation` has a `status` of `"unset"`, `"set"`, or `"default"`. If `status !== "unset"`,
 `source` is available. If also `!redacted`, `value` is available as `unknown`. A CLI option supplied
@@ -1164,8 +1162,10 @@ await showUsage(main, {
 - `HackshPromptError` — interactive prompt failures. Summaries place `reason` and `prompt` on the
   summary itself.
 - `HackshStdinError` — standard input failures (`tty`, `empty`, `invalid-json`, `invalid-value`,
-  `consumed`, `overlapping`, `aborted`, `input-error`). Summaries place `reason` on the summary,
-  plus `line` and `issues` when a JSON value names them. This error does not print usage.
+  `consumed`, `overlapping`, `aborted`, `input-error`). The error carries `reason`, a 1-based `line`
+  for JSON Lines failures, and `issues` for schema failures. Each `StdinIssue` has a `message`
+  and optional `path` and `code` from `ValidationIssueSummary`. Error summaries include these
+  failures as `ValidationIssueSummary` entries. This error does not print usage.
 - `HackshConfigError` — config file failures (`read`, `parse`, `invalid-shape`). Summaries place
   `reason`, `file`, and, when known, `line` and `column` on the summary. The message does not
   include file contents. This error does not print usage.

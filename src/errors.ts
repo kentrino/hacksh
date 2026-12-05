@@ -130,11 +130,7 @@ export type StdinErrorReason =
   | "input-error";
 
 /** One schema failure from `stdin.readJson` or `stdin.readJsonLines`. */
-export interface StdinIssue {
-  message: string;
-  path: readonly PropertyKey[];
-  code?: string;
-}
+export type StdinIssue = Pick<ValidationIssueSummary, "message" | "path" | "code">;
 
 export interface HackshStdinErrorOptions extends ErrorOptions {
   /** 1-based line number for a JSON Lines failure. */
@@ -400,13 +396,16 @@ function errorKind(error: Error): HackshErrorKind {
 }
 
 function summarizeStdinIssues(issues: readonly StdinIssue[]): ValidationIssueSummary[] {
-  return issues.map((issue) => ({
-    reason: "invalid-value",
-    arg: issue.path.length === 0 ? "stdin" : issue.path.map(String).join("."),
-    message: issue.message,
-    ...(issue.code === undefined ? {} : { code: issue.code }),
-    ...(issue.path.length === 0 ? {} : { path: [...issue.path] }),
-  }));
+  return issues.map(({ message, path, code }) => {
+    const hasPath = path !== undefined && path.length > 0;
+    return {
+      reason: "invalid-value",
+      arg: hasPath ? path.map(String).join(".") : "stdin",
+      message,
+      ...(code === undefined ? {} : { code }),
+      ...(hasPath ? { path: [...path] } : {}),
+    };
+  });
 }
 
 function summarizeErrorWithSeen(error: Error, seen: WeakMap<object, unknown>): HackshErrorSummary {

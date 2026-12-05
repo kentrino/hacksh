@@ -25,11 +25,11 @@ hacksh は各レイヤーの優先順位とスキーマメタデータを把握�
 
 # Resolution
 
-`explainArgs` は1つのコマンド区間を説明する。サブコマンドへはルーティングせず、設定ファイルも読まない。環境変数は `env` を渡したときだけ読み、設定は `LoadedConfig` だけを受け取る。`explainCommand` は `runCommand` と同じ規則でルートを解決して設定を読む。`run` は呼ばない。`run` が無いコマンドも説明できる。
+`explainCommand` は `runCommand` と同じ規則でコマンドを解決して設定を読み、ルートから末端までの各区間を説明する。`run` は呼ばない。`run` が無いコマンドも説明できる。
 
 採用値は `parseCommandArgs` と共通の解決関数が決める。順は CLI、環境変数、プロジェクト設定、ユーザー設定、スキーマの既定値である。各フィールドは `ValueExplanation` で、採用元、候補の入力値、上書きされた候補を持つ。検証やトークン化に失敗すると `ok: false` と `issues` と由来を返す。未知のコマンドは `HackshUsageError`、壊れた設定ファイルは `HackshConfigError`、定義の衝突は `TypeError` になる。
 
-オプションまたは位置引数へ `.meta({ secret: true })` を付けると、値があるとき `value` を出さず `redacted: true` にする。配列、オブジェクト、上書きされた候補も同じである。`renderProvenance` は `[REDACTED]` と書く。`summarizeUsage`、`renderUsage`、`describeCommandTree` は秘密の既定値を出さない。環境変数名は残す。
+オプションまたは位置引数へ `.meta({ secret: true })` を付けると、値があるとき `value` を出さず `redacted: true` にする。配列、オブジェクト、上書きされた候補も同じである。`renderExplanation` は `[REDACTED]` と書く。`summarizeUsage`、`renderUsage`、`describeCommandTree` は秘密の既定値を出さない。環境変数名は残す。
 
 # Related Files
 

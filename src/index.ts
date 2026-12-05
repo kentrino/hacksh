@@ -66,9 +66,8 @@ export type {
 } from "./prompts.ts";
 export { parseArgs } from "./parser.ts";
 export type { ParseArgsOptions } from "./parser.ts";
-export { explainArgs, renderProvenance } from "./provenance.ts";
+export { renderExplanation } from "./provenance.ts";
 export type {
-  ArgsExplanation,
   CommandExplanation,
   CommandSegmentExplanation,
   ConfigValueOrigin,

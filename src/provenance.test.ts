@@ -6,16 +6,15 @@ import { z } from "zod";
 import {
   defineCommand,
   describeCommandTree,
-  explainArgs,
   explainCommand,
   HackshConfigError,
   HackshUsageError,
   parseArgs,
-  renderProvenance,
+  renderExplanation,
   renderUsage,
   summarizeUsage,
-  type ArgsExplanation,
   type CommandExplanation,
+  type CommandSegmentExplanation,
   type UsageArgumentSummary,
   type UsageOptionSummary,
   type LoadedConfig,
@@ -48,16 +47,13 @@ function layers(project?: Record<string, unknown>, user?: Record<string, unknown
   };
 }
 
-function byName(
-  explanation: ArgsExplanation | { values: ArgsExplanation["values"] },
-  name: string,
-) {
+function byName(explanation: CommandSegmentExplanation, name: string) {
   const found = explanation.values.find((item) => item.name === name);
   expect(found, name).toBeDefined();
   return found!;
 }
 
-describe("explainArgs", () => {
+describe("explainCommand for a single segment", () => {
   const command = defineCommand({
     name: "hacksh-cfg",
     args: z.object({
@@ -89,8 +85,8 @@ describe("explainArgs", () => {
   const env = { HACKSH_CFG_PROFILE: "from-env", HACKSH_CFG_TOKEN: SECRET };
 
   it("narrows the public value explanation by status and redaction", async () => {
-    const explained = await explainArgs(command, ["out", "hidden"], { env, config });
-    for (const field of explained.values) {
+    const explained = await explainCommand(command, ["out", "hidden"], { env, config });
+    for (const field of explained.segments[0]!.values) {
       if (field.status !== "unset") {
         expectTypeOf(field.source.kind).toEqualTypeOf<ValueSource["kind"]>();
       }
@@ -120,14 +116,15 @@ describe("explainArgs", () => {
   });
 
   it("reports the adopted layer and the shadowed candidates in priority order", async () => {
-    const explained = await explainArgs(command, ["--profile", "from-cli", "out", "hidden"], {
+    const explained = await explainCommand(command, ["--profile", "from-cli", "out", "hidden"], {
       env,
       config,
     });
     expect(explained.ok).toBe(true);
-    expect(explained.commandPath).toEqual(["hacksh-cfg"]);
+    expect(explained.commandPath).toEqual([]);
+    expect(explained.segments.map((segment) => segment.commandPath)).toEqual([[]]);
     expect(explained.issues).toEqual([]);
-    expect(byName(explained, "profile")).toEqual({
+    expect(byName(explained.segments[0]!, "profile")).toEqual({
       name: "profile",
       kind: "option",
       flag: "--profile",
@@ -157,7 +154,7 @@ describe("explainArgs", () => {
         { source: { kind: "default" }, value: "fallback" },
       ],
     });
-    expect(byName(explained, "port")).toEqual({
+    expect(byName(explained.segments[0]!, "port")).toEqual({
       name: "port",
       kind: "option",
       flag: "--port",
@@ -176,7 +173,7 @@ describe("explainArgs", () => {
         },
       ],
     });
-    expect(byName(explained, "note")).toEqual({
+    expect(byName(explained.segments[0]!, "note")).toEqual({
       name: "note",
       kind: "option",
       flag: "--note",
@@ -187,11 +184,14 @@ describe("explainArgs", () => {
       parseArgs(command, ["--profile", "from-cli", "out", "hidden"], { env, config }),
     ).resolves.toMatchObject({ profile: "from-cli", port: 8080 });
 
-    const fromEnv = await explainArgs(command, ["out", "hidden"], { env, config });
-    expect(byName(fromEnv, "profile").source).toEqual({ kind: "env", name: "HACKSH_CFG_PROFILE" });
-    expect(byName(fromEnv, "profile").value).toBe("from-env");
-    const fromDefault = await explainArgs(command, ["out", "hidden"], { config: layers({}, {}) });
-    expect(byName(fromDefault, "profile")).toMatchObject({
+    const fromEnv = await explainCommand(command, ["out", "hidden"], { env, config });
+    expect(byName(fromEnv.segments[0]!, "profile").source).toEqual({
+      kind: "env",
+      name: "HACKSH_CFG_PROFILE",
+    });
+    expect(byName(fromEnv.segments[0]!, "profile").value).toBe("from-env");
+    const fromDefault = await explainCommand(command, ["out", "hidden"], { env: {} });
+    expect(byName(fromDefault.segments[0]!, "profile")).toMatchObject({
       status: "default",
       source: { kind: "default" },
       value: "fallback",
@@ -200,7 +200,7 @@ describe("explainArgs", () => {
   });
 
   it("explains positionals, repeatable options, JSON objects, and negation", async () => {
-    const explained = await explainArgs(
+    const explained = await explainCommand(
       command,
       [
         "--tag",
@@ -219,18 +219,18 @@ describe("explainArgs", () => {
       { env: {} },
     );
     expect(explained.ok).toBe(true);
-    expect(byName(explained, "tag")).toMatchObject({
+    expect(byName(explained.segments[0]!, "tag")).toMatchObject({
       status: "set",
       value: ["a", "b"],
       source: { kind: "cli", flag: "--tag", count: 2 },
     });
-    const once = await explainArgs(command, ["--tag", "a", "out", "hidden"], { env: {} });
-    expect(byName(once, "tag").source).toEqual({ kind: "cli", flag: "--tag" });
-    expect(byName(explained, "meta")).toMatchObject({
+    const once = await explainCommand(command, ["--tag", "a", "out", "hidden"], { env: {} });
+    expect(byName(once.segments[0]!, "tag").source).toEqual({ kind: "cli", flag: "--tag" });
+    expect(byName(explained.segments[0]!, "meta")).toMatchObject({
       value: { a: 1 },
       source: { kind: "cli", flag: "--meta" },
     });
-    expect(byName(explained, "verbose")).toEqual({
+    expect(byName(explained.segments[0]!, "verbose")).toEqual({
       name: "verbose",
       kind: "option",
       flag: "--no-verbose",
@@ -239,23 +239,23 @@ describe("explainArgs", () => {
       value: false,
       shadowed: [{ source: { kind: "default" }, value: true }],
     });
-    expect(byName(explained, "DEST")).toMatchObject({
+    expect(byName(explained.segments[0]!, "DEST")).toMatchObject({
       kind: "argument",
       status: "set",
       value: "out",
       source: { kind: "cli", position: 1 },
     });
-    expect(byName(explained, "NOTE")).toMatchObject({
+    expect(byName(explained.segments[0]!, "NOTE")).toMatchObject({
       value: "note",
       source: { kind: "cli", position: 3 },
     });
-    expect(byName(explained, "FILES")).toMatchObject({
+    expect(byName(explained.segments[0]!, "FILES")).toMatchObject({
       value: ["file-a", "file-b"],
       source: { kind: "cli", position: 4 },
     });
 
-    const optional = await explainArgs(command, ["out", "hidden"], { env: {} });
-    expect(byName(optional, "FILES")).toEqual({
+    const optional = await explainCommand(command, ["out", "hidden"], { env: {} });
+    expect(byName(optional.segments[0]!, "FILES")).toEqual({
       name: "FILES",
       kind: "argument",
       status: "unset",
@@ -264,7 +264,7 @@ describe("explainArgs", () => {
   });
 
   it("redacts secret options and positionals without inferring secrecy from the name", async () => {
-    const explained = await explainArgs(
+    const explained = await explainCommand(
       command,
       [
         "--password",
@@ -284,13 +284,13 @@ describe("explainArgs", () => {
       { env, config },
     );
     expect(explained.ok).toBe(true);
-    expect(byName(explained, "password")).toMatchObject({
+    expect(byName(explained.segments[0]!, "password")).toMatchObject({
       value: "visible-password",
       status: "set",
     });
-    expect(byName(explained, "password")).not.toHaveProperty("redacted");
+    expect(byName(explained.segments[0]!, "password")).not.toHaveProperty("redacted");
 
-    const token = byName(explained, "token");
+    const token = byName(explained.segments[0]!, "token");
     expect(token).toEqual({
       name: "token",
       kind: "option",
@@ -317,14 +317,14 @@ describe("explainArgs", () => {
       ],
     });
     expect(token).not.toHaveProperty("value");
-    expect(byName(explained, "tags")).toMatchObject({
+    expect(byName(explained.segments[0]!, "tags")).toMatchObject({
       redacted: true,
       source: { kind: "cli", flag: "--tags", count: 2 },
     });
-    expect(byName(explained, "tags")).not.toHaveProperty("value");
-    expect(byName(explained, "bag")).toMatchObject({ redacted: true });
-    expect(byName(explained, "bag")).not.toHaveProperty("value");
-    expect(byName(explained, "bag").shadowed[0]).toEqual({
+    expect(byName(explained.segments[0]!, "tags")).not.toHaveProperty("value");
+    expect(byName(explained.segments[0]!, "bag")).toMatchObject({ redacted: true });
+    expect(byName(explained.segments[0]!, "bag")).not.toHaveProperty("value");
+    expect(byName(explained.segments[0]!, "bag").shadowed[0]).toEqual({
       source: {
         kind: "config",
         scope: "project",
@@ -333,7 +333,7 @@ describe("explainArgs", () => {
       },
       redacted: true,
     });
-    expect(byName(explained, "TOKEN")).toEqual({
+    expect(byName(explained.segments[0]!, "TOKEN")).toEqual({
       name: "TOKEN",
       kind: "argument",
       status: "set",
@@ -342,7 +342,7 @@ describe("explainArgs", () => {
       shadowed: [],
     });
 
-    const rendered = renderProvenance(explained);
+    const rendered = renderExplanation(explained);
     const serialized = JSON.stringify(explained);
     for (const secret of [
       SECRET,
@@ -383,8 +383,8 @@ describe("explainArgs", () => {
     expectTypeOf<UsageArgumentSummary["secret"]>().toEqualTypeOf<boolean>();
   });
 
-  it("keeps provenance when validation fails and throws definition and routing errors elsewhere", async () => {
-    const invalid = await explainArgs(command, ["--port", "nope", "out", "note", "hidden"], {
+  it("keeps provenance when validation fails and throws for invalid definitions", async () => {
+    const invalid = await explainCommand(command, ["--port", "nope", "out", "note", "hidden"], {
       env: {},
     });
     expect(invalid.ok).toBe(false);
@@ -393,27 +393,27 @@ describe("explainArgs", () => {
         expect.objectContaining({ option: "port", reason: "invalid-value" }),
       ]),
     );
-    expect(byName(invalid, "port")).toMatchObject({
+    expect(byName(invalid.segments[0]!, "port")).toMatchObject({
       status: "set",
       value: "nope",
       source: { kind: "cli", flag: "--port" },
     });
 
-    const missing = await explainArgs(command, ["--profile"], { env: {} });
+    const missing = await explainCommand(command, ["--profile"], { env: {} });
     expect(missing.ok).toBe(false);
     expect(missing.issues).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ option: "profile", reason: "missing-value" }),
       ]),
     );
-    expect(byName(missing, "profile")).toMatchObject({
+    expect(byName(missing.segments[0]!, "profile")).toMatchObject({
       status: "set",
       source: { kind: "cli", flag: "--profile" },
     });
-    expect(byName(missing, "profile")).toHaveProperty("value", undefined);
-    expect(renderProvenance(missing)).toContain("--profile  (missing)  cli --profile");
+    expect(byName(missing.segments[0]!, "profile")).toHaveProperty("value", undefined);
+    expect(renderExplanation(missing)).toContain("--profile  (missing)  cli --profile");
 
-    const brokenJson = await explainArgs(command, ["--meta", "nope", "out", "note", "hidden"], {
+    const brokenJson = await explainCommand(command, ["--meta", "nope", "out", "note", "hidden"], {
       env: {},
     });
     expect(brokenJson.ok).toBe(false);
@@ -428,7 +428,7 @@ describe("explainArgs", () => {
         two: z.string().meta({ env: "SHARED" }),
       }),
     });
-    await expect(explainArgs(collided, [], { env: {} })).rejects.toThrow(TypeError);
+    await expect(explainCommand(collided, [], { env: {} })).rejects.toThrow(TypeError);
     expect(() =>
       defineCommand({
         args: z.object({ token: z.string().meta({ secret: "yes" } as never) }),
@@ -437,8 +437,8 @@ describe("explainArgs", () => {
   });
 
   it("does not redact a missing CLI value for a secret option", async () => {
-    const explained = await explainArgs(command, ["--token"]);
-    const token = byName(explained, "token");
+    const explained = await explainCommand(command, ["--token"], { env: {} });
+    const token = byName(explained.segments[0]!, "token");
     expect(token).toMatchObject({
       status: "set",
       source: { kind: "cli", flag: "--token" },
@@ -446,16 +446,16 @@ describe("explainArgs", () => {
     });
     expect(token).toHaveProperty("value", undefined);
     expect(token).not.toHaveProperty("redacted");
-    expect(renderProvenance(explained)).toContain("--token  (missing)  cli --token");
+    expect(renderExplanation(explained)).toContain("--token  (missing)  cli --token");
   });
 
   it("renders adopted values, sources, and shadowed candidates", async () => {
-    const explained = await explainArgs(
+    const explained = await explainCommand(
       command,
       ["--profile", "from-cli", "out", "hidden", "note"],
       { env, config },
     );
-    expect(renderProvenance(explained)).toBe(`hacksh-cfg
+    expect(renderExplanation(explained)).toBe(`(root)
   --profile  from-cli  cli --profile
     shadowed:
       env HACKSH_CFG_PROFILE  from-env
@@ -481,7 +481,6 @@ describe("explainArgs", () => {
   TOKEN  [REDACTED]  cli position 2
   NOTE  note  cli position 3
   FILES  (unset)`);
-    expectTypeOf(explained).toEqualTypeOf<ArgsExplanation>();
   });
 });
 
@@ -517,7 +516,7 @@ describe("explainCommand", () => {
     expect(explained.segments[0]!.values.map((item) => item.name)).not.toContain("name");
     expect(byName(explained.segments[1]!, "name")).toMatchObject({ value: "demo" });
     expect(explained.segments[1]!.values.map((item) => item.name)).not.toContain("verbose");
-    expect(renderProvenance(explained)).toBe(`(root)
+    expect(renderExplanation(explained)).toBe(`(root)
   --repo  (unset)
   --verbose  true  cli --verbose
     shadowed:
@@ -580,9 +579,9 @@ serve
       name: "app",
       args: z.object({ verbose: z.boolean().default(false) }),
     });
-    const explained = await explainArgs(command, ["--verbose"], { env: { APP_VERBOSE: "1" } });
+    const explained = await explainCommand(command, ["--verbose"], { env: { APP_VERBOSE: "1" } });
     expect(explained.ok).toBe(true);
-    expect(byName(explained, "verbose")).toMatchObject({
+    expect(byName(explained.segments[0]!, "verbose")).toMatchObject({
       value: true,
       source: { kind: "cli", flag: "--verbose" },
       shadowed: [

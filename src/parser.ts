@@ -665,7 +665,7 @@ function positionalFields(
 /**
  * Resolve one command segment's candidates.
  * The first candidate is the one parsing adopts. Later candidates are shadowed, in priority order.
- * `parseCommandArgs` and `explainArgs` both call this, so the layer order lives in one place.
+ * `parseCommandArgs` and `explainCommand` both call this, so the layer order lives in one place.
  */
 export function resolveArgLayers(
   command: AnyCommandDef,

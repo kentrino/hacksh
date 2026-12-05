@@ -14,7 +14,7 @@ import {
   commandEnvPrefix,
   descendCommand,
 } from "./environment.ts";
-import { HackshError, HackshUsageError } from "./errors.ts";
+import { HackshError, HackshUsageError, type HackshIssue } from "./errors.ts";
 import { commandErrorExitCode, reportCommandError } from "./command-error.ts";
 import { createOutput } from "./command-output.ts";
 import { createExec, runWithExecContext, type Exec, type ExecContext } from "./exec.ts";
@@ -29,6 +29,7 @@ import { findPackageVersion } from "./package-version.ts";
 import {
   ownedArgv,
   parseCommandArgs,
+  settleCommandArgs,
   tokenizeCommandArgs,
   type TokenizedCommandArgs,
 } from "./parser.ts";
@@ -45,7 +46,14 @@ import { POSITIONALS_KEY } from "./schema.ts";
 import { createStdin } from "./stdin.ts";
 import { TerminalLock } from "./terminal.ts";
 import { selectOutputPrinter, type OutputOptions } from "./output.ts";
-import { explainResolvedArgs, type CommandExplanation } from "./provenance.ts";
+import type {
+  CommandExplanation,
+  ResolvedCandidate,
+  ResolvedField,
+  ShadowedValue,
+  ValidationIssue,
+  ValueExplanation,
+} from "./provenance.ts";
 import { showUsage } from "./usage.ts";
 
 export type { OutputOptions } from "./output.ts";
@@ -394,6 +402,40 @@ export interface ExplainCommandOptions extends ConfigRunOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
+function publicIssue(issue: HackshIssue): ValidationIssue {
+  return {
+    arg: issue.arg,
+    message: issue.message,
+    ...(issue.reason === undefined ? {} : { reason: issue.reason }),
+    ...(issue.option === undefined ? {} : { option: issue.option }),
+    ...(issue.positional === undefined ? {} : { positional: issue.positional }),
+    ...(issue.env === undefined ? {} : { env: issue.env }),
+    ...(issue.config === undefined ? {} : { config: issue.config }),
+    ...(issue.index === undefined ? {} : { index: issue.index }),
+  };
+}
+
+function publishShadow(secret: boolean, item: ResolvedCandidate): ShadowedValue {
+  if (!item.hasValue) return { source: item.source };
+  if (secret) return { source: item.source, redacted: true };
+  return { source: item.source, value: item.value };
+}
+
+function publishField(field: ResolvedField): ValueExplanation {
+  const [adopted, ...rest] = field.candidates;
+  const base = {
+    name: field.name,
+    kind: field.kind,
+    ...(field.flag === undefined ? {} : { flag: field.flag }),
+    shadowed: rest.map((item) => publishShadow(field.secret, item)),
+  };
+  if (adopted === undefined) return { ...base, status: "unset" };
+  const source = adopted.source;
+  const status = source.kind === "default" ? "default" : "set";
+  if (field.secret && adopted.hasValue) return { ...base, status, source, redacted: true };
+  return { ...base, status, source, value: adopted.value };
+}
+
 /**
  * Explain a routed invocation without calling `run`, prompting, or writing output.
  * Config loads with the same rules as `runCommand`. Validation returns `ok: false`.
@@ -414,7 +456,7 @@ export async function explainCommand(
   const segments: CommandExplanation["segments"][number][] = [];
   const issues: CommandExplanation["issues"][number][] = [];
   for (const [index, segment] of resolved.segments.entries()) {
-    const explained = await explainResolvedArgs(
+    const settled = await settleCommandArgs(
       segment.command,
       segment.tokenized,
       env,
@@ -423,9 +465,9 @@ export async function explainCommand(
     );
     segments.push({
       commandPath: resolved.commandPath.slice(0, index),
-      values: explained.values,
+      values: settled.fields.map(publishField),
     });
-    issues.push(...explained.issues);
+    issues.push(...settled.issues.map(publicIssue));
   }
   return {
     ok: issues.length === 0,
