@@ -116,10 +116,14 @@ export interface AutocompletePromptState extends PromptStateBase {
   value?: string;
 }
 
+export type WaitEnd = "done" | "vanish";
+
 /** Waiting for callback completion; frame is present only for animated output. */
 export interface WaitPromptState extends PromptStateBase {
   kind: "wait";
   frame?: number;
+  /** Only on the closed state: leave a completion line ("done", default) or erase it ("vanish"). */
+  end?: WaitEnd;
 }
 
 export type PromptState =

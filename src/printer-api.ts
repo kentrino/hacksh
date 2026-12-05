@@ -42,6 +42,7 @@ export type {
   TextPromptState,
   UsagePrintEvent,
   VersionPrintEvent,
+  WaitEnd,
   WaitPromptState,
 } from "./printer.ts";
 export type { LogKind, LogLevel, LogProperties, LogRecord } from "./logger.ts";

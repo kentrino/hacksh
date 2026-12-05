@@ -463,10 +463,12 @@ export function createPrettyPrinter(options: PrettyPrinterOptions): Printer {
     return `${rendered}\n${up > 0 ? `\u001b[${up}A` : ""}\u001b[${cursor.column + 1}G\u001b[?25${cursor.visible ? "h" : "l"}`;
   }
 
-  function finishActivePrompt(): string {
+  function finishActivePrompt(railOnFinish = true): string {
     const restore = activePrompt?.cursor ? "\u001b[?25h" : "";
     const rail =
-      activePrompt?.kind === "wait" ? `${colorize(colors.stdout, "gray", symbols.bar)}\n` : "";
+      activePrompt?.kind === "wait" && railOnFinish
+        ? `${colorize(colors.stdout, "gray", symbols.bar)}\n`
+        : "";
     activePrompt = undefined;
     return `${restore}${rail}`;
   }
@@ -499,8 +501,13 @@ export function createPrettyPrinter(options: PrettyPrinterOptions): Printer {
       if (event.type === "prompt") {
         const erase = eraseActivePrompt();
         if (event.prompt.status === "closed") {
-          const restore = finishActivePrompt();
-          if (erase || restore) stdout.write(`${erase}${restore}`);
+          const wasWait = activePrompt?.kind === "wait";
+          const restore = finishActivePrompt(false);
+          const settled =
+            wasWait && erase && !(event.prompt.kind === "wait" && event.prompt.end === "vanish")
+              ? `${colorize(colors.stdout, markStyles.success, symbols.marks.success)}  ${event.prompt.message.split("\n").join(`\n${colorize(colors.stdout, "gray", symbols.bar)}  `)}\n`
+              : "";
+          if (erase || restore || settled) stdout.write(`${erase}${restore}${settled}`);
           return;
         }
         if (event.prompt.status === "submitted") {

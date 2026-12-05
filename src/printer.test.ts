@@ -147,7 +147,10 @@ describe("pretty printer", () => {
       output.stdout.push("^C");
       void printer.print({ type: "prompt", prompt: { ...prompt, status: "closed" } });
       void printer.print({ type: "output", kind: "text", text: "after\n" });
-      expect(await terminalLines(output.stdout)).toEqual([rail, "after"]);
+      expect(await terminalLines(output.stdout)).toEqual([
+        `${unicode ? "✔" : "+"}  待機中`,
+        "after",
+      ]);
     },
   );
 
@@ -186,7 +189,7 @@ describe("pretty printer", () => {
       "{",
       '  "ready": true',
       "}",
-      "│",
+      "✔  Loading",
     ]);
   });
 
@@ -213,10 +216,53 @@ describe("pretty printer", () => {
       void printer.print({ type: "prompt", prompt });
       void printer.print({ type: "prompt", prompt: { ...prompt, message: "ok", frame: 1 } });
       expect(await terminalLines(output.stdout, columns)).toEqual(["⠙  ok"]);
-      void printer.print({ type: "prompt", prompt: { ...prompt, status: "closed" } });
-      expect(await terminalLines(output.stdout, columns)).toEqual(["│"]);
+      void printer.print({
+        type: "prompt",
+        prompt: { ...prompt, status: "closed", end: "vanish" },
+      });
+      expect(await terminalLines(output.stdout, columns)).toEqual([]);
     },
   );
+
+  it("settles an animated wait into one completion line by default", async () => {
+    const output = sharedTerminal();
+    const printer = createPrettyPrinter({ color: false, unicode: true, ...output.writers });
+    const prompt: WaitPromptState = {
+      kind: "wait",
+      message: "Loading",
+      status: "active",
+      frame: 0,
+    };
+    void printer.print({ type: "prompt", prompt });
+    void printer.print({ type: "prompt", prompt: { ...prompt, status: "closed" } });
+    void printer.print({ type: "output", kind: "text", text: "after\n" });
+    expect(await terminalLines(output.chunks)).toEqual(["✔  Loading", "after"]);
+  });
+
+  it("uses the ascii success mark for a completion line", async () => {
+    const output = sharedTerminal();
+    const printer = createPrettyPrinter({ color: false, unicode: false, ...output.writers });
+    const prompt: WaitPromptState = {
+      kind: "wait",
+      message: "Loading",
+      status: "active",
+      frame: 0,
+    };
+    void printer.print({ type: "prompt", prompt });
+    void printer.print({ type: "prompt", prompt: { ...prompt, status: "closed", end: "done" } });
+    expect(await terminalLines(output.chunks)).toEqual(["+  Loading"]);
+  });
+
+  it("leaves nothing behind when an animated wait vanishes", async () => {
+    const output = sharedTerminal();
+    const printer = createPrettyPrinter({ color: false, unicode: true, ...output.writers });
+    const prompt: WaitPromptState = { kind: "wait", message: "Typing", status: "active", frame: 0 };
+    void printer.print({ type: "output", kind: "text", text: "before\n" });
+    void printer.print({ type: "prompt", prompt });
+    void printer.print({ type: "prompt", prompt: { ...prompt, status: "closed", end: "vanish" } });
+    void printer.print({ type: "output", kind: "text", text: "after\n" });
+    expect(await terminalLines(output.chunks)).toEqual(["before", "after"]);
+  });
 
   it("restores the rail once when an error removes an animated wait", async () => {
     const output = sharedTerminal();

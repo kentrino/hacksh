@@ -11,6 +11,7 @@ import type {
   SelectPromptState,
   TerminalInput,
   TextPromptState,
+  WaitEnd,
   WaitPromptState,
 } from "./printer.ts";
 import { TerminalLock, type TerminalOwner } from "./terminal.ts";
@@ -50,6 +51,12 @@ export interface TextOptions {
 
 export interface WaitOptions {
   message?: string;
+  /**
+   * How the wait ends on an animated terminal.
+   * "done" (default) settles the message into one completion line; "vanish" erases it.
+   * A wait that fails or is aborted always vanishes.
+   */
+  end?: WaitEnd;
 }
 
 export interface Prompter {
@@ -452,10 +459,15 @@ export class PromptController implements Prompter {
     let rendering = Promise.resolve();
     let closing: Promise<void> | undefined;
     let failure: unknown;
+    let succeeded = false;
+    const end: WaitEnd | undefined = options?.end;
     const state = (status: PromptStatus): WaitPromptState => ({
       kind: "wait",
       message,
       status,
+      ...(status === "closed" && (end !== undefined || !succeeded)
+        ? { end: succeeded ? end : "vanish" }
+        : {}),
       ...(this.#interactive ? { frame } : {}),
     });
     const recordFailure = (error: unknown): void => {
@@ -495,7 +507,9 @@ export class PromptController implements Prompter {
       await rendering;
       if (failure !== undefined) throw failure;
       if (this.#interactive) timer = setTimeout(tick, 80);
-      outcome = { ok: true, value: await work() };
+      const value = await work();
+      succeeded = failure === undefined;
+      outcome = { ok: true, value };
     } catch (error) {
       outcome = { ok: false, error };
     } finally {
