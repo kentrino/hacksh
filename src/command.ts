@@ -16,11 +16,11 @@ import {
   type EmptyArgs,
 } from "./schema.ts";
 
-export interface CommandContext<S extends ArgsSchema, Data = unknown, Parent = unknown> {
+export interface CommandContext<S extends ArgsSchema, Data = unknown, Root = unknown> {
   command: CommandDef<S>;
   args: output<S>;
-  /** Named options parsed for every ancestor, outermost first. `{}` at the root. */
-  parentArgs: Parent;
+  /** Named options parsed for the root command. Positional arguments are omitted. */
+  rootArgs: Root;
   input: {
     argv: string[];
     unknown: string[];
@@ -34,14 +34,23 @@ export interface CommandContext<S extends ArgsSchema, Data = unknown, Parent = u
   data: Data;
 }
 
-/** Named options of a command schema. Positional arguments stay on `args`. */
-type ResolvedParentNamedArgs<S extends ArgsSchema> = Omit<output<S>, typeof POSITIONALS_KEY>;
+/**
+ * Named options of a root schema.
+ * An empty schema is `{}`. `positionals` stays on `args`.
+ */
+export type ResolvedRootNamedArgs<S extends ArgsSchema> = [S] extends [EmptyArgs]
+  ? [EmptyArgs] extends [S]
+    ? {}
+    : Omit<output<S>, typeof POSITIONALS_KEY>
+  : Omit<output<S>, typeof POSITIONALS_KEY>;
+
+type SchemaRoot<Schema> = [Schema] extends [ArgsSchema] ? ResolvedRootNamedArgs<Schema> : unknown;
 
 export interface CommandDef<
   S extends ArgsSchema = EmptyArgs,
   Children extends Record<string, AnyCommandDef> = Record<string, AnyCommandDef>,
   in Data = unknown,
-  in Parent = unknown,
+  in Root = unknown,
 > {
   name?: string;
   version?: string;
@@ -50,27 +59,77 @@ export interface CommandDef<
   /** Keep unknown options and excess positionals in input.unknown. Inherits from the parent; defaults to false. */
   allowUnknownArgs?: boolean;
   args?: S;
+  /** Root schema this command reads. Omit it to type `ctx.rootArgs` as `unknown`. */
+  rootArgs?: ArgsSchema;
   subCommands?: Children;
-  run?(context: CommandContext<S, Data, Parent>): number | void | Promise<number | void>;
+  run?(context: CommandContext<S, Data, Root>): number | void | Promise<number | void>;
 }
 
 export type AnyCommandDef = CommandDef<ArgsSchema, Record<string, any>, any, any>;
 
-type ChildCommand<Data, Parent> = CommandDef<
-  ArgsSchema,
-  Record<string, AnyCommandDef>,
-  Data,
-  Parent
->;
+type ChildCommand<Data> = CommandDef<ArgsSchema, Record<string, AnyCommandDef>, Data, any>;
 
-export interface DefineCommand<Data, ParentArgs = unknown> {
+type CommandRootOf<T> = [T] extends [never]
+  ? unknown
+  : [T] extends [CommandDef<any, any, any, infer R>]
+    ? R
+    : unknown;
+
+type DropUnknown<T> = T extends unknown ? ([unknown] extends [T] ? never : T) : never;
+
+type UnionToIntersection<U> = (U extends unknown ? (arg: U) => void : never) extends (
+  arg: infer I,
+) => void
+  ? I
+  : never;
+
+type IntersectKnown<U> = [DropUnknown<U>] extends [never]
+  ? unknown
+  : UnionToIntersection<DropUnknown<U>>;
+
+type ChildRoots<Children> = IntersectKnown<CommandRootOf<Children[keyof Children]>>;
+
+type CombineRoots<Own, ChildrenRoot> = [unknown] extends [Own]
+  ? [unknown] extends [ChildrenRoot]
+    ? unknown
+    : ChildrenRoot
+  : [unknown] extends [ChildrenRoot]
+    ? Own
+    : Own & ChildrenRoot;
+
+type BubbledRoot<RootSchema, Children> = CombineRoots<SchemaRoot<RootSchema>, ChildRoots<Children>>;
+
+type CommandBody<
+  S extends ArgsSchema,
+  Children extends Record<string, AnyCommandDef>,
+  Data,
+  Root,
+> = Omit<CommandDef<S, Children, Data, Root>, "rootArgs">;
+
+type WithRootArgs<
+  S extends ArgsSchema,
+  Children extends Record<string, ChildCommand<Data>>,
+  Data,
+  RootSchema extends ArgsSchema,
+> = CommandBody<S, Children, Data, ResolvedRootNamedArgs<RootSchema>> & { rootArgs: RootSchema };
+
+type WithoutRootArgs<
+  S extends ArgsSchema,
+  Children extends Record<string, ChildCommand<Data>>,
+  Data,
+> = CommandBody<S, Children, Data, unknown> & { rootArgs?: undefined };
+
+export interface DefineCommand<Data> {
   <
+    RootSchema extends ArgsSchema,
     S extends ArgsSchema = EmptyArgs,
-    Children extends Record<string, ChildCommand<Data, ParentArgs & ResolvedParentNamedArgs<S>>> =
-      {},
+    Children extends Record<string, ChildCommand<Data>> = {},
   >(
-    def: CommandDef<S, Children, Data, ParentArgs>,
-  ): NoInfer<CommandDef<S, Children, Data, ParentArgs>>;
+    def: WithRootArgs<S, Children, Data, RootSchema>,
+  ): NoInfer<CommandDef<S, Children, Data, BubbledRoot<RootSchema, Children>>>;
+  <S extends ArgsSchema = EmptyArgs, Children extends Record<string, ChildCommand<Data>> = {}>(
+    def: WithoutRootArgs<S, Children, Data>,
+  ): NoInfer<CommandDef<S, Children, Data, BubbledRoot<undefined, Children>>>;
 }
 
 const COMMAND_NAME_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
@@ -85,36 +144,26 @@ export function assertValidCommandName(name: unknown, label = "Command name"): s
   return name;
 }
 
-function validateCommand<
-  S extends ArgsSchema,
-  Children extends Record<string, AnyCommandDef>,
-  Data,
-  Parent,
->(def: CommandDef<S, Children, Data, Parent>): NoInfer<CommandDef<S, Children, Data, Parent>> {
-  if (def.name !== undefined) {
-    assertValidCommandName(def.name, "Command name");
+function validateArgsSchema(
+  schema: ArgsSchema,
+  label = "Arguments",
+): ReturnType<typeof readPositionals> {
+  const shape = schemaShape(schema);
+  if (typeof shape !== "object" || shape === null) {
+    throw new TypeError(`${label} must be a Zod object schema`);
   }
-  if (def.subCommands !== undefined) {
-    for (const key of Object.keys(def.subCommands)) {
-      assertValidCommandName(key, "Subcommand name");
-    }
-  }
-  if (def.allowUnknownArgs !== undefined && typeof def.allowUnknownArgs !== "boolean") {
-    throw new TypeError("allowUnknownArgs must be a boolean");
-  }
-  const shape = def.args ? schemaShape(def.args) : {};
   const positionals = readPositionals(shape);
 
   if (positionals) {
     let sawOptional = false;
-    for (const { schema, label } of positionals.items) {
-      const info = readArgInfo(schema);
+    for (const { schema: item, label } of positionals.items) {
+      const info = readArgInfo(item);
       if (info.alias !== undefined || info.env !== undefined || info.valueName !== undefined) {
         throw new TypeError(
           `Positional argument \`${label}\` cannot have alias, env, or valueName metadata`,
         );
       }
-      if (isArrayInput(schema)) {
+      if (isArrayInput(item)) {
         throw new TypeError(
           `Positional argument \`${label}\` cannot be an array; use a tuple rest`,
         );
@@ -137,14 +186,11 @@ function validateCommand<
         );
       }
     }
-    if (def.subCommands && Object.keys(def.subCommands).length > 0) {
-      throw new TypeError("A command cannot define both positional arguments and subcommands");
-    }
   }
 
   const usedAliases = new Set<string>();
-  for (const [key, schema] of Object.entries(shape)) {
-    const options = readArgInfo(schema);
+  for (const [key, field] of Object.entries(shape)) {
+    const options = readArgInfo(field);
     if (key === POSITIONALS_KEY) {
       if (
         options.alias !== undefined ||
@@ -155,9 +201,9 @@ function validateCommand<
       }
       continue;
     }
-    const form = namedOptionForm(schema);
+    const form = namedOptionForm(field);
     if (form === undefined) {
-      throw new TypeError(`Option \`${key}\` cannot use ${unsupportedNamedOptionPhrase(schema)}`);
+      throw new TypeError(`Option \`${key}\` cannot use ${unsupportedNamedOptionPhrase(field)}`);
     }
     if (options.env !== undefined) {
       if (options.env === "") {
@@ -192,7 +238,30 @@ function validateCommand<
     }
   }
 
-  assertAncestorOptionCollisions(def, new Map(), []);
+  return positionals;
+}
+
+function validateCommand(def: AnyCommandDef): AnyCommandDef {
+  if (def.name !== undefined) {
+    assertValidCommandName(def.name, "Command name");
+  }
+  if (def.subCommands !== undefined) {
+    for (const key of Object.keys(def.subCommands)) {
+      assertValidCommandName(key, "Subcommand name");
+    }
+  }
+  if (def.allowUnknownArgs !== undefined && typeof def.allowUnknownArgs !== "boolean") {
+    throw new TypeError("allowUnknownArgs must be a boolean");
+  }
+  if (def.args) {
+    const positionals = validateArgsSchema(def.args);
+    if (positionals && def.subCommands && Object.keys(def.subCommands).length > 0) {
+      throw new TypeError("A command cannot define both positional arguments and subcommands");
+    }
+  }
+  if (def.rootArgs !== undefined) {
+    validateArgsSchema(def.rootArgs, "rootArgs");
+  }
   return def;
 }
 
@@ -217,67 +286,61 @@ function optionFlags(command: AnyCommandDef): readonly string[] {
   return flags;
 }
 
-function claimOptionFlags(
-  command: AnyCommandDef,
-  label: string,
-  inherited: ReadonlyMap<string, string>,
-): Map<string, string> {
-  const claimed = new Map(inherited);
-  for (const flag of optionFlags(command)) {
-    const previous = inherited.get(flag);
-    if (previous !== undefined) {
-      throw new TypeError(
-        `Option \`${flag}\` on \`${label}\` collides with \`${flag}\` on \`${previous}\``,
-      );
+function namedOptionKeys(schema: ArgsSchema | undefined): readonly string[] {
+  if (schema === undefined) return [];
+  return Object.keys(schemaShape(schema)).filter((key) => key !== POSITIONALS_KEY);
+}
+
+/** Check a root command tree before it runs. `describeCommandTree` does not call this. */
+export function assertRootCommandTree(root: AnyCommandDef): void {
+  if (root.rootArgs !== undefined) {
+    throw new TypeError("The root command cannot define rootArgs; define its options in args");
+  }
+  const rootLabel = commandLabel([], root);
+  const rootFlags = new Set(optionFlags(root));
+  const rootKeys = new Set(namedOptionKeys(root.args));
+  const visit = (command: AnyCommandDef, path: readonly string[]): void => {
+    if (path.length > 0) {
+      const label = commandLabel(path, command);
+      for (const flag of optionFlags(command)) {
+        if (!rootFlags.has(flag)) continue;
+        throw new TypeError(
+          `Option \`${flag}\` on \`${label}\` collides with \`${flag}\` on \`${rootLabel}\``,
+        );
+      }
+      if (command.rootArgs !== undefined) {
+        const missing = namedOptionKeys(command.rootArgs).filter((key) => !rootKeys.has(key));
+        if (missing.length > 0) {
+          const quoted = missing.map((key) => `\`${key}\``).join(", ");
+          const noun = missing.length === 1 ? "key" : "keys";
+          const verb = missing.length === 1 ? "is" : "are";
+          throw new TypeError(
+            `Command \`${label}\` rootArgs ${noun} ${quoted} ${verb} not defined on the root command`,
+          );
+        }
+      }
     }
-    claimed.set(flag, label);
-  }
-  return claimed;
+    for (const [key, child] of Object.entries(command.subCommands ?? {})) {
+      visit(child, [...path, key]);
+    }
+  };
+  visit(root, []);
 }
 
-function assertAncestorOptionCollisions(
-  command: AnyCommandDef,
-  inherited: ReadonlyMap<string, string>,
-  path: readonly string[],
-): void {
-  const claimed = claimOptionFlags(command, commandLabel(path, command), inherited);
-  for (const [key, child] of Object.entries(command.subCommands ?? {})) {
-    assertAncestorOptionCollisions(child, claimed, [...path, key]);
-  }
-}
-
-/** Reject ancestor and descendant option collisions along one resolved route. */
-export function assertRouteOptionCollisions(
-  segments: readonly { command: AnyCommandDef; path: readonly string[] }[],
-): void {
-  let inherited = new Map<string, string>();
-  for (const segment of segments) {
-    inherited = claimOptionFlags(
-      segment.command,
-      commandLabel(segment.path, segment.command),
-      inherited,
-    );
-  }
-}
-
-export function defineCommand<
-  S extends ArgsSchema = EmptyArgs,
-  Children extends Record<string, ChildCommand<unknown, ResolvedParentNamedArgs<S>>> = {},
->(def: CommandDef<S, Children, unknown>): NoInfer<CommandDef<S, Children, unknown>> {
+function define(def: AnyCommandDef): AnyCommandDef {
   return validateCommand(def);
 }
+
+export const defineCommand = define as DefineCommand<unknown>;
 
 /**
  * Return `defineCommand` bound to invocation data of type `Data`.
  * Each `runCommand` or `runMain` call passes that value as `options.data`.
  * The command definition does not store it.
  * A parent accepts a child that expects `Data`, a supertype of `Data`, or `unknown`.
- * `ParentArgs` is the named options this command reads from its ancestors.
- * Each child must accept `ParentArgs` plus this command's own named options.
+ * Pass `rootArgs` to type `ctx.rootArgs` from that schema.
+ * Descendants' requirements are checked at `runCommand`, `runMain`, and `runTestCommand`.
  */
-export function defineCommandWith<Data = unknown, ParentArgs = unknown>(): DefineCommand<
-  Data,
-  ParentArgs
-> {
-  return (def) => validateCommand(def);
+export function defineCommandWith<Data = unknown>(): DefineCommand<Data> {
+  return define as DefineCommand<Data>;
 }

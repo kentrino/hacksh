@@ -18,17 +18,27 @@ theme: new-feature
 
 # Resolution
 
-`CommandContext.parentArgs` は祖先の名前付きオプションを外側から順に一つへまとめたオブジェクトである。ルートの値は `{}` である。位置引数は入れない。
+`ctx.rootArgs` はルートコマンドの名前付きオプションである。位置引数は入れない。ルート自身の `run` でも配下のコマンドでも同じ値である。ルートに名前付きオプションがなければ `{}` である。
 
-`CommandDef` の 4 番目の型引数 `Parent` が、そのコマンドの `parentArgs` の形である。`defineCommandWith<Data, ParentArgs>()` の 2 番目の型引数で、祖先に要求する形を指定する。親の `defineCommand` は、子が要求する `Parent` へ親自身の `Parent` と親の名前付きオプションを渡せることを検査する。どの祖先もそのオプションを定義していなければ、その親の `defineCommand` が型エラーになる。
+コマンドが `rootArgs` を省略すると、`ctx.rootArgs` の型は `unknown` である。実行時の値は解析済みオブジェクトのままである。コマンドが `rootArgs: rootSchema` を渡すと、型はそのスキーマの名前付き出力になる。`positionals` は型から除く。
 
-サブコマンド名より後ろに書いた祖先のオプションも、その祖先の引数として読む。`--` より後ろは passthrough のままである。まだ選んでいない子のオプションは、今のコマンドの未知の引数である。
+`defineCommandWith` の型引数は `Data` だけである。`defineCommand` は中間コマンドに `rootArgs` を要求しない。戻り値の `CommandDef` は、配下が要求する `Root` を反変の型引数として合成する。`unknown` は合成から外れる。子を指定しないコマンドの `Root` は `unknown` のままである。
 
-同じロングオプション、kebab-case の名前、エイリアス、または `--no-` 形が祖先と子孫で重なると `TypeError` になる。`defineCommand` は配下のコマンド全体を検査する。`defineCommand` を通らないオブジェクトは、`runCommand` が解決した経路で同じ検査をする。
+`runCommand`、`runMain`、`runTestCommand` は、ルートの名前付き引数が合成された `Root` を満たすことを要求する。満たさない呼び出しは型エラーになる。`rootArgs` を宣言したコマンドをルートとして渡す呼び出しも型エラーになる。
 
-祖先オプションの環境変数は、そのオプションを定義したコマンドの接頭辞を使う。CLI 引数、環境変数、既定値の順は、オプションがサブコマンドの前でも後ろでも同じである。検証エラーはそのオプションを持つコマンドの経路を示す。
+実行時に子孫へ継承される名前付きオプションはルートだけである。`root -> child` でも `root -> mid -> leaf` でも、ルートのフラグは子孫の引数からルートへ戻る。エイリアス、繰り返しフラグ、短いフラグのまとまり、`--` より後ろの passthrough、`-h` の上書きも同じである。中間コマンドのオプションは子孫へ渡らない。`cli mid leaf --mid-flag` は `leaf` の未知のオプションとして拒否される。中間コマンドのオプションは `ctx.rootArgs` に入らず、`leaf` の `ROOT OPTIONS` にも出ない。中間コマンドと子が同じオプション名を使っても衝突しない。
 
-`summarizeUsage` は `globalOptions` を返す。ルーティングで到達したコマンドのヘルプは `OPTIONS` の後に `GLOBAL OPTIONS` を出す。`describeCommandTree` のノードは同じ配列を持たない。祖先ノードの `options` が同じ情報である。
+`route.parents` と、経路上の各コマンドの引数検証は残る。環境変数名は `root -> mid -> leaf` の経路のまま、そのオプションを定義したコマンドの接頭辞を使う。`ctx.rootArgs` はルートの解析結果だけを使い、子の `rootArgs` スキーマでは再解析しない。
+
+オプション衝突は `resolveCommand` がルートから木全体を検査する。
+
+- ルートが `rootArgs` を持つと `TypeError` になる。ルートのオプションは `args` に書く。
+- ルートの名前付きオプションと子孫の名前付きオプションが、長い名前、kebab-case、短いエイリアス、または `--no-` 形で重なると `TypeError` になる。兄弟どうしは同じ名前を使える。
+- 子孫の `rootArgs` にある名前付きキーがルートの `args` に無いとき、`TypeError` はコマンド経路と欠けているキーを示す。
+
+`rootArgs` を渡したコマンドは、`args` と同じ Zod オブジェクト検査を受ける。`positionals` は書けて、キー検査では無視する。
+
+`summarizeUsage` は `rootOptions` を返す。ルーティングで到達したコマンドのヘルプは `OPTIONS` の後に `ROOT OPTIONS` を出す。`describeCommandTree` は例外を投げず、ノードに `rootOptions` を持たない。
 
 # Related Files
 

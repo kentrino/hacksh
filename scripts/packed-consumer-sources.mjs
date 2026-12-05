@@ -696,6 +696,23 @@ const checked = defineChecked({ run: ({ data }) => data.id.length });
 // @ts-expect-error invocation data is required
 void runTestCommand(checked, []);
 const checkedResult: Promise<TestCommandResult> = runTestCommand(checked, [], { data: { id: "a" } });
+const rootSchema = z.object({ repo: z.string() });
+const rootArgsLeaf = defineCommand({
+  rootArgs: rootSchema,
+  run({ rootArgs }) {
+    const repo: string = rootArgs.repo;
+    void repo;
+  },
+});
+const rootArgsMid = defineCommand({ subCommands: { leaf: rootArgsLeaf } });
+const rootArgsRoot = defineCommand({ args: rootSchema, subCommands: { mid: rootArgsMid } });
+const rootArgsRun: Promise<number> = runCommand(rootArgsRoot, ["mid", "leaf", "--repo", "app"]);
+const rootArgsMain: Promise<void> = runMain(rootArgsRoot, { argv: ["mid", "leaf"] });
+const rootArgsTest: Promise<TestCommandResult> = runTestCommand(rootArgsRoot, ["mid", "leaf"]);
+// @ts-expect-error root args do not include the option this command reads
+void runCommand(defineCommand({ subCommands: { leaf: rootArgsLeaf } }), []);
+// @ts-expect-error a command that declares rootArgs is not a root command
+void runCommand(rootArgsLeaf, []);
 void [
   parsed,
   rendered,
@@ -712,6 +729,9 @@ void [
   json,
   testingResult,
   checkedResult,
+  rootArgsRun,
+  rootArgsMain,
+  rootArgsTest,
 ];
 `;
 }

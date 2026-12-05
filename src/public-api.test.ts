@@ -803,7 +803,7 @@ describe("public usage API", () => {
         synopsis: "tool [OPTIONS]",
         arguments: [],
         options: [],
-        globalOptions: [],
+        rootOptions: [],
         commands: [],
       });
     }

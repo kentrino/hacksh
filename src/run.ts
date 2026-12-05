@@ -1,9 +1,10 @@
-import type { ArgsSchema } from "./schema.ts";
+import type { ArgsSchema, EmptyArgs } from "./schema.ts";
 import {
-  assertRouteOptionCollisions,
+  assertRootCommandTree,
   assertValidCommandName,
   type AnyCommandDef,
   type CommandDef,
+  type ResolvedRootNamedArgs,
 } from "./command.ts";
 import {
   assertUniqueEnvNames,
@@ -151,12 +152,9 @@ function walkCommand(
   state.segments.push(segment);
   state.commandPath.push(key);
   const descended = descendCommand(command, key, child, commandEnvPath(command));
-  const childResult = walkCommand(
-    descended,
-    rawArgs.slice(positional.index + 1),
-    [...ancestors, command],
-    state,
-  );
+  // Only the root command's options stay visible below it.
+  const inherited = ancestors.length === 0 ? [command] : ancestors;
+  const childResult = walkCommand(descended, rawArgs.slice(positional.index + 1), inherited, state);
   const owned = [...segment.rawArgs, ...(childResult.lifted[ancestors.length] ?? [])];
   segment.rawArgs = owned;
   segment.tokenized = parsedTokens(command, owned);
@@ -222,12 +220,7 @@ function resolveCommand(root: AnyCommandDef, rawArgs: string[]): CommandRoute {
   assertUniqueEnvNames(
     route.segments.map(({ command }) => ({ command, path: commandEnvPath(command) })),
   );
-  assertRouteOptionCollisions(
-    route.segments.map(({ command }, index) => ({
-      command,
-      path: route.commandPath.slice(0, index),
-    })),
-  );
+  assertRootCommandTree(root);
   return route;
 }
 
@@ -238,7 +231,7 @@ function namedOptionValues(args: object): Record<string, unknown> {
 }
 
 async function executeCommand<Data>(
-  root: CommandDef<ArgsSchema, Record<string, any>, Data>,
+  root: CommandDef<ArgsSchema, Record<string, any>, Data, any>,
   argv: string[],
   output: PreparedOutput,
   env: ExecContext["env"],
@@ -260,26 +253,33 @@ async function executeCommand<Data>(
     return 0;
   }
 
-  let parentArgs: Record<string, unknown> = {};
-  for (const [index, parent] of resolved.parents.entries()) {
-    const parsed = await parseCommandArgs(
-      parent.command,
-      parent.rawArgs,
-      parent.tokenized,
+  const parseSegment = (
+    segment: CommandSegment,
+    path: readonly string[],
+  ): ReturnType<typeof parseCommandArgs> =>
+    parseCommandArgs(
+      segment.command,
+      segment.rawArgs,
+      segment.tokenized,
       argEnv,
-      commandEnvPath(parent.command),
-      resolved.commandPath.slice(0, index),
+      commandEnvPath(segment.command),
+      path,
     );
-    parentArgs = { ...parentArgs, ...namedOptionValues(parsed.args) };
+  const rootSegment = resolved.parents[0];
+  let rootArgs: Record<string, unknown>;
+  let parsed: Awaited<ReturnType<typeof parseCommandArgs>>;
+  if (rootSegment === undefined) {
+    parsed = await parseSegment(resolved, resolved.commandPath);
+    rootArgs = namedOptionValues(parsed.args);
+  } else {
+    const rootParsed = await parseSegment(rootSegment, []);
+    rootArgs = namedOptionValues(rootParsed.args);
+    for (let index = 1; index < resolved.parents.length; index += 1) {
+      const parent = resolved.parents[index]!;
+      await parseSegment(parent, resolved.commandPath.slice(0, index));
+    }
+    parsed = await parseSegment(resolved, resolved.commandPath);
   }
-  const parsed = await parseCommandArgs(
-    resolved.command,
-    resolved.rawArgs,
-    resolved.tokenized,
-    argEnv,
-    commandEnvPath(resolved.command),
-    resolved.commandPath,
-  );
   if (!resolved.command.run) {
     throw new HackshUsageError("No command specified", resolved.command, {
       reason: "missing-command",
@@ -303,7 +303,7 @@ async function executeCommand<Data>(
     resolved.command.run?.({
       command: resolved.command,
       args: parsed.args,
-      parentArgs,
+      rootArgs,
       input: {
         argv: resolved.rawArgs,
         unknown: parsed.extraArgs,
@@ -427,8 +427,12 @@ function invocationData<Data>(options: { data?: Data } | undefined): Data {
 }
 
 // NoInfer reads `Data` from the command. Inferring it from options would accept a payload for `unknown`.
-export async function runCommand<Data = unknown>(
-  root: CommandDef<ArgsSchema, Record<string, any>, Data>,
+export async function runCommand<
+  S extends ArgsSchema = EmptyArgs,
+  Children extends Record<string, AnyCommandDef> = Record<string, AnyCommandDef>,
+  Data = unknown,
+>(
+  root: CommandDef<S, Children, Data, ResolvedRootNamedArgs<S>>,
   argv: string[],
   ...[options]: OptionsArg<RunCommandOptions<NoInfer<Data>>>
 ): Promise<number> {
@@ -478,8 +482,12 @@ function listenForExitSignals() {
 }
 
 // NoInfer reads `Data` from the command. Inferring it from options would accept a payload for `unknown`.
-export async function runMain<Data = unknown>(
-  command: CommandDef<ArgsSchema, Record<string, any>, Data>,
+export async function runMain<
+  S extends ArgsSchema = EmptyArgs,
+  Children extends Record<string, AnyCommandDef> = Record<string, AnyCommandDef>,
+  Data = unknown,
+>(
+  command: CommandDef<S, Children, Data, ResolvedRootNamedArgs<S>>,
   ...[options]: OptionsArg<RunMainOptions<NoInfer<Data>>>
 ): Promise<void> {
   const output = prepareOutput(command, options ?? {}, options?.env ?? process.env);

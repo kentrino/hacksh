@@ -4,7 +4,7 @@ import { runtimeEnvNames } from "./runtime-env.ts";
 import { namedOptionForm, POSITIONALS_KEY, readArgInfo, schemaShape } from "./schema.ts";
 
 const commandPaths = new WeakMap<AnyCommandDef, readonly string[] | undefined>();
-const commandAncestors = new WeakMap<AnyCommandDef, readonly AnyCommandDef[]>();
+const commandRoots = new WeakMap<AnyCommandDef, AnyCommandDef>();
 
 export function registerCommandPath(
   command: AnyCommandDef,
@@ -16,7 +16,7 @@ export function registerCommandPath(
 /**
  * Copy a child the same way runtime routing does.
  * `parentEnvPath` is `commandEnvPath(parent)`. The copy receives `name ?? key`, inherited
- * `allowUnknownArgs`, a registered env path, and the ancestor chain used by help.
+ * `allowUnknownArgs`, a registered env path, and the root command used by help.
  * The caller's child object is left unchanged.
  */
 export function descendCommand(
@@ -31,14 +31,13 @@ export function descendCommand(
     allowUnknownArgs: child.allowUnknownArgs ?? parent.allowUnknownArgs,
   };
   registerCommandPath(descended, parentEnvPath === undefined ? undefined : [...parentEnvPath, key]);
-  const ancestors = commandAncestors.get(parent) ?? [];
-  commandAncestors.set(descended, [...ancestors, parent]);
+  commandRoots.set(descended, commandRoots.get(parent) ?? parent);
   return descended;
 }
 
-/** Ancestors recorded for a command copy produced by `descendCommand`. Empty otherwise. */
-export function commandAncestorsOf(command: AnyCommandDef): readonly AnyCommandDef[] {
-  return commandAncestors.get(command) ?? [];
+/** Root recorded for a command copy produced by `descendCommand`. Undefined for the root itself. */
+export function commandRootOf(command: AnyCommandDef): AnyCommandDef | undefined {
+  return commandRoots.get(command);
 }
 
 export function commandEnvPath(command: AnyCommandDef): readonly string[] | undefined {

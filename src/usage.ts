@@ -1,10 +1,5 @@
 import type { AnyCommandDef } from "./command.ts";
-import {
-  commandAncestorsOf,
-  commandEnvPath,
-  descendCommand,
-  optionEnvNames,
-} from "./environment.ts";
+import { commandRootOf, commandEnvPath, descendCommand, optionEnvNames } from "./environment.ts";
 import { summarizeErrors } from "./errors.ts";
 import { aliasList, kebabCase } from "./options.ts";
 import type { Printer, PrintStream } from "./printer.ts";
@@ -108,11 +103,11 @@ export interface UsageSummary {
   arguments: readonly UsageArgumentSummary[];
   options: readonly UsageOptionSummary[];
   /**
-   * Named options inherited from ancestor commands.
-   * Empty for a command that was not reached by subcommand routing.
-   * `describeCommandTree` does not copy this field. Ancestor nodes already list those options.
+   * Named options of the root command.
+   * Empty when `command` is the root or was not reached by subcommand routing.
+   * `describeCommandTree` does not copy this field.
    */
-  globalOptions: readonly UsageOptionSummary[];
+  rootOptions: readonly UsageOptionSummary[];
   commands: readonly UsageCommandSummary[];
 }
 
@@ -125,7 +120,7 @@ export interface UsageSummary {
  * Arguments after `--` are passthrough for every command and are not a field here.
  * `opaque` is true when the args object itself has a check, refinement, or transform.
  * Field-level checks are `opaque` on `arguments` and `options` instead.
- * `options` are this command's own options. Walk ancestor nodes for options they define.
+ * `options` are this command's own options. The root node's `options` are the root options.
  * `describeCommandTree` does not reject duplicate environment names. `runCommand` checks the path it actually routes.
  */
 export interface CommandTreeNode {
@@ -274,6 +269,11 @@ export function describeCommandTree(root: AnyCommandDef): CommandTreeNode {
   return describeLevel(root, []);
 }
 
+function rootOptionsOf(command: AnyCommandDef): readonly UsageOptionSummary[] {
+  const root = commandRootOf(command);
+  return root === undefined ? [] : describeCommand(root).options;
+}
+
 /** Build a serializable help summary without retaining command or schema objects. */
 export function summarizeUsage(command: AnyCommandDef): UsageSummary {
   const described = describeCommand(command);
@@ -300,9 +300,7 @@ export function summarizeUsage(command: AnyCommandDef): UsageSummary {
     synopsis: `${described.name} [OPTIONS]${syntax.length ? ` ${syntax.join(" ")}` : ""}`,
     arguments: described.arguments,
     options: described.options,
-    globalOptions: commandAncestorsOf(command).flatMap(
-      (ancestor) => describeCommand(ancestor).options,
-    ),
+    rootOptions: rootOptionsOf(command),
     commands,
   };
 }
@@ -345,7 +343,7 @@ function formatUsage(summary: UsageSummary): string {
   }
 
   appendOptions(lines, "OPTIONS", summary.options);
-  appendOptions(lines, "GLOBAL OPTIONS", summary.globalOptions);
+  appendOptions(lines, "ROOT OPTIONS", summary.rootOptions);
 
   if (summary.commands.length > 0) {
     lines.push("", "COMMANDS", "");
