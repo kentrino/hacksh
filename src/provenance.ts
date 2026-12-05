@@ -11,16 +11,22 @@ import {
 
 export type { ParseArgsOptions } from "./parser.ts";
 
+/** Config file and key that supplied an option value. */
+export interface ConfigValueOrigin {
+  readonly scope: ConfigScope;
+  readonly file: string;
+  readonly keyPath: readonly string[];
+}
+
 export type ValueSource =
   | { readonly kind: "cli"; readonly flag: string; readonly count?: number }
-  | { readonly kind: "cli"; readonly position: number }
-  | { readonly kind: "env"; readonly name: string }
   | {
-      readonly kind: "config";
-      readonly scope: ConfigScope;
-      readonly file: string;
-      readonly keyPath: readonly string[];
+      readonly kind: "cli";
+      /** 1-based position among positional CLI arguments. */
+      readonly position: number;
     }
+  | { readonly kind: "env"; readonly name: string }
+  | ({ readonly kind: "config" } & ConfigValueOrigin)
   | { readonly kind: "default" };
 
 export interface ShadowedValue {
@@ -61,12 +67,17 @@ export interface CommandExplanation {
 
 /** A validation failure safe to serialize. Zod's raw input is not included. */
 export interface ValidationIssue {
+  /** Human-readable label. Use the structured fields to identify the target and origin. */
   readonly arg: string;
   readonly message: string;
   readonly reason?: ValidationIssueReason;
   readonly option?: string;
   readonly positional?: number;
   readonly env?: string;
+  /** Config file and key that supplied the value. */
+  readonly config?: ConfigValueOrigin;
+  /** 1-based index of the invalid element in a repeated option. */
+  readonly index?: number;
 }
 
 export interface ResolvedCandidate {
@@ -92,6 +103,8 @@ function publicIssue(issue: HackshIssue): ValidationIssue {
     ...(issue.option === undefined ? {} : { option: issue.option }),
     ...(issue.positional === undefined ? {} : { positional: issue.positional }),
     ...(issue.env === undefined ? {} : { env: issue.env }),
+    ...(issue.config === undefined ? {} : { config: issue.config }),
+    ...(issue.index === undefined ? {} : { index: issue.index }),
   };
 }
 

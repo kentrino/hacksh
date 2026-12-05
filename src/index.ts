@@ -27,6 +27,7 @@ export {
   type HackshIssue,
   type UsageErrorDetails,
   type ValidationIssueReason,
+  type ValidationIssueSummary,
 } from "./errors.ts";
 export type {
   Exec,
@@ -70,6 +71,7 @@ export type {
   ArgsExplanation,
   CommandExplanation,
   CommandSegmentExplanation,
+  ConfigValueOrigin,
   ShadowedValue,
   ValidationIssue,
   ValueExplanation,

@@ -511,9 +511,14 @@ function missingFixedTuple(
   return missing;
 }
 
-function sourceLabel(source: ValueSource | undefined): { arg?: string; env?: string } {
+function issueSource(
+  source: ValueSource | undefined,
+): Partial<Pick<HackshIssue, "arg" | "env" | "config">> {
   if (source?.kind === "env") return { arg: source.name, env: source.name };
-  if (source?.kind === "config") return { arg: `${source.file}:${source.keyPath.join(".")}` };
+  if (source?.kind === "config") {
+    const { scope, file, keyPath } = source;
+    return { arg: `${file}:${keyPath.join(".")}`, config: { scope, file, keyPath } };
+  }
   return {};
 }
 
@@ -525,22 +530,28 @@ function zodIssues(
 ): HackshIssue[] {
   const positionals = input[POSITIONALS_KEY];
   const positionalCount = Array.isArray(positionals) ? positionals.length : 0;
+  const shape = command.args ? schemaShape(command.args) : {};
   return issues.flatMap((issue) => {
     const missing = missingFixedTuple(command, issue, positionalCount);
     if (missing) return missing;
-    const key = issue.path[0];
+    const [key, element] = issue.path;
     const source = typeof key === "string" ? valueSources.get(key)?.[0] : undefined;
-    const labeled = sourceLabel(source);
     const option = typeof key === "string" && key !== POSITIONALS_KEY ? kebabCase(key) : undefined;
     const positional = positionalIndex(command, issue.path);
+    const schema = typeof key === "string" && option !== undefined ? shape[key] : undefined;
+    const index =
+      typeof element === "number" && schema && namedOptionForm(schema) === "repeatable"
+        ? element + 1
+        : undefined;
     return [
       {
-        arg: labeled.arg ?? displayName(command, issue.path),
+        arg: displayName(command, issue.path),
+        ...issueSource(source),
         message: issue.message,
         reason: zodReason(issue, input, positionalCount),
         ...(option === undefined ? {} : { option }),
         ...(positional === undefined ? {} : { positional }),
-        ...(labeled.env === undefined ? {} : { env: labeled.env }),
+        ...(index === undefined ? {} : { index }),
         issue,
       },
     ];

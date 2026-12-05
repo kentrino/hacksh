@@ -9,10 +9,14 @@ import {
   HackshValidationError,
   parseArgs,
   runCommand,
+  type ConfigValueOrigin,
   type HackshUsageErrorOptions,
   type HackshUsageErrorReason,
   type UsageErrorDetails,
+  type ValidationIssue,
   type ValidationIssueReason,
+  type ValidationIssueSummary,
+  type ValueSource,
 } from "./index.ts";
 import { createPrettyPrinter } from "./pretty.ts";
 import type {
@@ -40,6 +44,11 @@ describe("structured error exports", () => {
     expectTypeOf<HackshUsageErrorReason>().toEqualTypeOf<PrinterUsageReason>();
     expectTypeOf<UsageErrorDetails>().toEqualTypeOf<PrinterUsageDetails>();
     expectTypeOf<ValidationIssueReason>().toEqualTypeOf<PrinterValidationReason>();
+    expectTypeOf<ValidationIssue["config"]>().toEqualTypeOf<ConfigValueOrigin | undefined>();
+    expectTypeOf<ValidationIssueSummary["config"]>().toEqualTypeOf<ValidationIssue["config"]>();
+    expectTypeOf<ConfigValueOrigin>().toEqualTypeOf<
+      Omit<Extract<ValueSource, { kind: "config" }>, "kind">
+    >();
     expectTypeOf<HackshUsageErrorOptions>().toMatchTypeOf<ErrorOptions>();
     const promptReason = "cancelled" as const satisfies HackshPromptErrorReason;
     const prompt = { kind: "text", message: "Name" } as const satisfies PromptErrorDetails;
@@ -140,6 +149,38 @@ describe("validation issue reasons", () => {
     run: () => 0,
   });
 
+  it("reports the adopted config layer and array element in parse errors and their summaries", async () => {
+    const command = defineCommand({
+      args: z.object({ tag: z.array(z.string().min(2)).meta({ config: "filters.tags" }) }),
+    });
+    const config = {
+      layers: [
+        { scope: "project", file: "/project/tool.json", data: { filters: { tags: ["ok", "x"] } } },
+        { scope: "user", file: "/home/tool.json", data: { filters: { tags: ["valid"] } } },
+      ],
+    } as const;
+    const expected = {
+      arg: "/project/tool.json:filters.tags",
+      option: "tag",
+      reason: "invalid-value",
+      config: { scope: "project", file: "/project/tool.json", keyPath: ["filters", "tags"] },
+      index: 2,
+    };
+
+    const fromConfig = await rejection(parseArgs(command, [], { config }));
+    expect(fromConfig.issues[0]).toMatchObject(expected);
+    expect(summarizeError(fromConfig).issues?.[0]).toMatchObject(expected);
+
+    const fromCli = await rejection(parseArgs(command, ["--tag", "ok", "--tag", "x"], { config }));
+    const cliIssue = summarizeError(fromCli).issues?.[0];
+    expect(cliIssue).toMatchObject({
+      arg: "--tag (2nd value)",
+      option: "tag",
+      index: 2,
+    });
+    expect(cliIssue).not.toHaveProperty("config");
+  });
+
   it("classifies parser failures and keeps option, env, and clamped positional targets", async () => {
     const missingValue = await rejection(runCommand(flags, ["--port"], { printer, env: {} }));
     expect(missingValue.issues[0]).toMatchObject({
@@ -223,6 +264,7 @@ describe("validation issue reasons", () => {
       ["positionals", 1],
       ["positionals", 2],
     ]);
+    expect(summarizeError(variadic).issues?.[0]).not.toHaveProperty("index");
   });
 
   it("treats an absent invalid_type index as a missing positional", async () => {

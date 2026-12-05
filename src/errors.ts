@@ -1,6 +1,7 @@
 import type { $ZodIssue } from "zod/v4/core";
 import type { AnyCommandDef } from "./command.ts";
 import type { ExecFailure } from "./exec.ts";
+import type { ConfigValueOrigin } from "./provenance.ts";
 
 export type HackshUsageErrorReason = "unknown-command" | "missing-command" | "invalid-arguments";
 
@@ -35,10 +36,10 @@ export type ValidationIssueReason =
 
 /**
  * One argument failure before it is summarized.
- * `reason`, `option`, `positional`, and `env` are hacksh fields.
  * `issue` is the Zod issue, when the failure came from Zod, and is not part of the stable summary contract.
  */
 export interface HackshIssue {
+  /** Human-readable label. */
   arg: string;
   message: string;
   reason?: ValidationIssueReason;
@@ -48,6 +49,10 @@ export interface HackshIssue {
   positional?: number;
   /** Environment variable that supplied the value. */
   env?: string;
+  /** Config file and key that supplied the value. */
+  readonly config?: ConfigValueOrigin;
+  /** 1-based index of the invalid element in a repeated option. */
+  readonly index?: number;
   issue?: $ZodIssue;
 }
 
@@ -241,17 +246,22 @@ export type HackshErrorKind =
 
 /**
  * One validation failure in an error summary.
- * hacksh guarantees `reason`, `arg`, `message`, `option`, `positional`, and `env`.
  * `code`, `path`, and `details` are copied from Zod and can change with the Zod version.
+ * The other fields are part of hacksh's summary contract.
  * `details` omits Zod `input` values, including values nested under `errors` or `issues`.
  */
 export interface ValidationIssueSummary {
   reason: ValidationIssueReason;
+  /** Human-readable label. Use the structured fields to identify the target and origin. */
   arg: string;
   message: string;
   option?: string;
   positional?: number;
   env?: string;
+  /** Config file and key that supplied the value. */
+  readonly config?: ConfigValueOrigin;
+  /** 1-based index of the invalid element in a repeated option. */
+  readonly index?: number;
   code?: string;
   path?: readonly PropertyKey[];
   details?: Readonly<Record<string, unknown>>;
@@ -360,6 +370,8 @@ function summarizeIssue(
     ...(issue.option === undefined ? {} : { option: issue.option }),
     ...(issue.positional === undefined ? {} : { positional: issue.positional }),
     ...(issue.env === undefined ? {} : { env: issue.env }),
+    ...(issue.config === undefined ? {} : { config: issue.config }),
+    ...(issue.index === undefined ? {} : { index: issue.index }),
   };
   if (!issue.issue) return summary;
   const details: Record<string, unknown> = {};

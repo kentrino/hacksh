@@ -1102,10 +1102,6 @@ returns the same canonical help metadata carried by a usage event. Argument and 
 include `valueType` (`"string"`, `"number"`, or `"boolean"`) when the schema is one of those inputs,
 and `opaque: true` when a check, refinement, or transform is not expressed by the other fields.
 
-`summarizeUsage` includes `rootOptions` for a command reached by subcommand routing. Help prints
-those options under `ROOT OPTIONS` after `OPTIONS`. `describeCommandTree` does not reject colliding
-option names. Its nodes omit `rootOptions`.
-
 `explainArgs(command, argv, options)` explains that same segment. It returns `ArgsExplanation`
 with `ok: false` and `issues` when validation fails, and it does not throw `HackshValidationError`.
 Pass `env` to read environment variables and `config` as a `LoadedConfig`. It does not route
@@ -1114,6 +1110,15 @@ loads config with the same rules, and explains each ancestor segment before the 
 `run`. `renderProvenance` prints each adopted value, its source, and the shadowed candidates in
 priority order. `.meta({ secret: true })` on an option or positional argument omits that raw value
 from provenance and from help defaults. The environment variable name stays visible.
+
+Validation issues in explanations, `HackshValidationError.issues`, and error summaries include
+`config: { scope, file, keyPath }` when a config file supplied the invalid value. An issue that
+points to an element of a repeated option includes its 1-based `index`. Both fields can appear on
+the same issue. Use these fields instead of parsing the human-readable `arg` label.
+
+`summarizeUsage` includes `rootOptions` for a command reached by subcommand routing. Help prints
+those options under `ROOT OPTIONS` after `OPTIONS`. `describeCommandTree` does not reject colliding
+option names. Its nodes omit `rootOptions`.
 
 `describeCommandTree(command)` returns that command and its nested subcommands as `CommandTreeNode`
 values. Each node has the invocation `commandPath`, `hidden`, `runnable`, the resolved

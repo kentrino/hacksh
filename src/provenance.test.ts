@@ -617,6 +617,54 @@ serve
     expect(ran).not.toHaveBeenCalled();
   });
 
+  it("explains config and repeated option validation failures with structured targets", async () => {
+    const root = defineCommand({
+      name: "app",
+      subCommands: {
+        child: defineCommand({
+          args: z.object({
+            tag: z.array(z.string().min(2)).meta({ config: "filters.tags" }),
+            mode: z.enum(["dev", "prod"]).meta({ config: "filters.mode" }),
+          }),
+        }),
+      },
+    });
+    const config = layers(undefined, { filters: { tags: ["ok", "x"], mode: "test" } });
+    const fromConfig = await explainCommand(root, ["child"], { env: {}, config });
+    expect(fromConfig.ok).toBe(false);
+    expect(fromConfig.issues).toEqual([
+      {
+        arg: "/home/config.json:filters.tags",
+        message: expect.any(String),
+        reason: "invalid-value",
+        option: "tag",
+        config: { scope: "user", file: "/home/config.json", keyPath: ["filters", "tags"] },
+        index: 2,
+      },
+      {
+        arg: "/home/config.json:filters.mode",
+        message: expect.any(String),
+        reason: "invalid-value",
+        option: "mode",
+        config: { scope: "user", file: "/home/config.json", keyPath: ["filters", "mode"] },
+      },
+    ]);
+
+    const fromCli = await explainCommand(root, ["child", "--tag", "x", "--mode", "dev"], {
+      env: {},
+      config,
+    });
+    expect(fromCli.issues).toEqual([
+      {
+        arg: "--tag (1st value)",
+        message: expect.any(String),
+        reason: "invalid-value",
+        option: "tag",
+        index: 1,
+      },
+    ]);
+  });
+
   it("throws HackshUsageError for an unknown command", async () => {
     const root = defineCommand({
       name: "app",
