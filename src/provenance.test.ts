@@ -19,6 +19,8 @@ import {
   type UsageArgumentSummary,
   type UsageOptionSummary,
   type LoadedConfig,
+  type ValueExplanation,
+  type ValueSource,
 } from "./index.ts";
 
 const SECRET = "super-secret-token";
@@ -85,6 +87,37 @@ describe("explainArgs", () => {
     { profile: "from-user", port: 7, token: "secret-from-user" },
   );
   const env = { HACKSH_CFG_PROFILE: "from-env", HACKSH_CFG_TOKEN: SECRET };
+
+  it("narrows the public value explanation by status and redaction", async () => {
+    const explained = await explainArgs(command, ["out", "hidden"], { env, config });
+    for (const field of explained.values) {
+      if (field.status !== "unset") {
+        expectTypeOf(field.source.kind).toEqualTypeOf<ValueSource["kind"]>();
+      }
+      if (field.status !== "unset" && !field.redacted) {
+        expectTypeOf(field.value).toEqualTypeOf<unknown>();
+        expectTypeOf(field).toMatchTypeOf<{ readonly value: unknown }>();
+      }
+    }
+  });
+
+  it("rejects impossible public value explanations", () => {
+    type Base = Pick<ValueExplanation, "name" | "kind" | "shadowed">;
+    type Unset = Base & { status: "unset" };
+    type Set = Base & { status: "set" };
+    type Default = Base & { status: "default" };
+    type Sourced = { source: ValueSource };
+    type Visible = { value: string };
+    type Redacted = { redacted: true };
+
+    expectTypeOf<Unset & Sourced>().not.toMatchTypeOf<ValueExplanation>();
+    expectTypeOf<Unset & Visible>().not.toMatchTypeOf<ValueExplanation>();
+    expectTypeOf<Unset & Redacted>().not.toMatchTypeOf<ValueExplanation>();
+    expectTypeOf<Set & Visible>().not.toMatchTypeOf<ValueExplanation>();
+    expectTypeOf<Default & Redacted>().not.toMatchTypeOf<ValueExplanation>();
+    expectTypeOf<Set & Sourced>().not.toMatchTypeOf<ValueExplanation>();
+    expectTypeOf<Set & Sourced & Visible & Redacted>().not.toMatchTypeOf<ValueExplanation>();
+  });
 
   it("reports the adopted layer and the shadowed candidates in priority order", async () => {
     const explained = await explainArgs(command, ["--profile", "from-cli", "out", "hidden"], {
@@ -373,7 +406,12 @@ describe("explainArgs", () => {
         expect.objectContaining({ option: "profile", reason: "missing-value" }),
       ]),
     );
-    expect(byName(missing, "profile").value).toBeUndefined();
+    expect(byName(missing, "profile")).toMatchObject({
+      status: "set",
+      source: { kind: "cli", flag: "--profile" },
+    });
+    expect(byName(missing, "profile")).toHaveProperty("value", undefined);
+    expect(renderProvenance(missing)).toContain("--profile  (missing)  cli --profile");
 
     const brokenJson = await explainArgs(command, ["--meta", "nope", "out", "note", "hidden"], {
       env: {},
@@ -396,6 +434,19 @@ describe("explainArgs", () => {
         args: z.object({ token: z.string().meta({ secret: "yes" } as never) }),
       }),
     ).toThrow(TypeError);
+  });
+
+  it("does not redact a missing CLI value for a secret option", async () => {
+    const explained = await explainArgs(command, ["--token"]);
+    const token = byName(explained, "token");
+    expect(token).toMatchObject({
+      status: "set",
+      source: { kind: "cli", flag: "--token" },
+      shadowed: [{ source: { kind: "default" }, redacted: true }],
+    });
+    expect(token).toHaveProperty("value", undefined);
+    expect(token).not.toHaveProperty("redacted");
+    expect(renderProvenance(explained)).toContain("--token  (missing)  cli --token");
   });
 
   it("renders adopted values, sources, and shadowed candidates", async () => {

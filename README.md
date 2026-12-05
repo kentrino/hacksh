@@ -1108,8 +1108,14 @@ Pass `env` to read environment variables and `config` as a `LoadedConfig`. It do
 subcommands or read config files. `explainCommand(root, argv, options)` routes like `runCommand`,
 loads config with the same rules, and explains each ancestor segment before the leaf. It never calls
 `run`. `renderProvenance` prints each adopted value, its source, and the shadowed candidates in
-priority order. `.meta({ secret: true })` on an option or positional argument omits that raw value
-from provenance and from help defaults. The environment variable name stays visible.
+priority order.
+
+Each `ValueExplanation` has a `status` of `"unset"`, `"set"`, or `"default"`. If `status !== "unset"`,
+`source` is available. If also `!redacted`, `value` is available as `unknown`. A CLI option supplied
+without its required value still has a source, but its `value` is `undefined`.
+`.meta({ secret: true })` on an option or positional argument reports `redacted: true` instead of
+exposing a supplied value in provenance. Help omits secret defaults. The environment variable name
+stays visible.
 
 Validation issues in explanations, `HackshValidationError.issues`, and error summaries include
 `config: { scope, file, keyPath }` when a config file supplied the invalid value. An issue that

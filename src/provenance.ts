@@ -35,16 +35,38 @@ export interface ShadowedValue {
   readonly redacted?: true;
 }
 
-export interface ValueExplanation {
+interface ValueExplanationBase {
   readonly name: string;
   readonly kind: "option" | "argument";
   readonly flag?: string;
-  readonly status: "set" | "default" | "unset";
-  readonly source?: ValueSource;
-  readonly value?: unknown;
-  readonly redacted?: true;
   readonly shadowed: readonly ShadowedValue[];
 }
+
+/**
+ * An unset field has no source or value. A set or default field has a source
+ * and either a value or `redacted: true`. A missing input value is `undefined`.
+ */
+export type ValueExplanation = ValueExplanationBase &
+  (
+    | {
+        readonly status: "unset";
+        readonly source?: never;
+        readonly value?: never;
+        readonly redacted?: never;
+      }
+    | {
+        readonly status: "set" | "default";
+        readonly source: ValueSource;
+        readonly value: unknown;
+        readonly redacted?: never;
+      }
+    | {
+        readonly status: "set" | "default";
+        readonly source: ValueSource;
+        readonly redacted: true;
+        readonly value?: never;
+      }
+  );
 
 export interface ArgsExplanation {
   readonly ok: boolean;
@@ -116,19 +138,17 @@ function publishShadow(secret: boolean, item: ResolvedCandidate): ShadowedValue 
 
 function publishField(field: ResolvedField): ValueExplanation {
   const [adopted, ...rest] = field.candidates;
-  const status =
-    adopted === undefined ? "unset" : adopted.source.kind === "default" ? "default" : "set";
-  const explanation: ValueExplanation = {
+  const base: ValueExplanationBase = {
     name: field.name,
     kind: field.kind,
     ...(field.flag === undefined ? {} : { flag: field.flag }),
-    status,
-    ...(adopted === undefined ? {} : { source: adopted.source }),
     shadowed: rest.map((item) => publishShadow(field.secret, item)),
   };
-  if (adopted === undefined || !adopted.hasValue) return explanation;
-  if (field.secret) return { ...explanation, redacted: true };
-  return { ...explanation, value: adopted.value };
+  if (adopted === undefined) return { ...base, status: "unset" };
+  const source = adopted.source;
+  const status = source.kind === "default" ? "default" : "set";
+  if (field.secret && adopted.hasValue) return { ...base, status, source, redacted: true };
+  return { ...base, status, source, value: adopted.value };
 }
 
 export async function explainResolvedArgs(
@@ -207,30 +227,21 @@ function formatSource(source: ValueSource): string {
   }
 }
 
-function shownValue(field: {
-  readonly status?: "set" | "default" | "unset";
-  readonly redacted?: true;
-  readonly value?: unknown;
-}): string {
+function shownValue(field: { readonly redacted?: true; readonly value?: unknown }): string {
   if (field.redacted) return "[REDACTED]";
-  if (field.status === "unset") return "(unset)";
   if (field.value === undefined) return "(missing)";
   return formatLiteral(field.value);
 }
 
 function fieldLines(field: ValueExplanation): string[] {
   const label = field.kind === "option" ? (field.flag ?? field.name) : field.name;
-  const source = field.source === undefined ? "" : `  ${formatSource(field.source)}`;
-  const lines = [`  ${label}  ${shownValue(field)}${source}`];
+  const text =
+    field.status === "unset" ? "(unset)" : `${shownValue(field)}  ${formatSource(field.source)}`;
+  const lines = [`  ${label}  ${text}`];
   if (field.shadowed.length === 0) return lines;
   lines.push("    shadowed:");
   for (const shadow of field.shadowed) {
-    const text = shadow.redacted
-      ? "[REDACTED]"
-      : shadow.value === undefined
-        ? "(missing)"
-        : formatLiteral(shadow.value);
-    lines.push(`      ${formatSource(shadow.source)}  ${text}`);
+    lines.push(`      ${formatSource(shadow.source)}  ${shownValue(shadow)}`);
   }
   return lines;
 }
