@@ -1,0 +1,33 @@
+---
+title: 引数や設定値がどのレイヤーから採用されたかを CLI 自身が説明できない
+theme: new-feature
+---
+
+# Problem
+
+引数が「CLI 引数 > 環境変数 > 設定ファイル（0038） > スキーマデフォルト」と複数レイヤーで解決されるようになると、ローカルと CI で挙動が異なるときに「なぜ `profile = staging` になったのか」を調べるために、利用者が環境変数や複数の設定ファイルを順番に開いて推理する必要がある。
+
+hacksh は各レイヤーの優先順位とスキーマメタデータを把握しているため、解決された値だけでなく「`APP_PROFILE` から採用（プロジェクト設定の `production` より優先）」のように採用理由と上書きされた候補を CLI 自身が説明できる。
+
+解決後は、どのレイヤーから値が採用され、どの候補が上書きされたかを構造化データおよび人間向け表示で確認でき、秘密値はマスクしたまま由来だけを示せる。
+
+# Rules
+
+- 秘密値（トークンやパスワード等）の生値は表示・JSON イベント・ログに出さず、由来（環境変数名や設定ファイルパス等）だけを示す。
+- 説明・診断の実行で `run` の副作用を起こさない。
+- 予約フラグをむやみに増やさない方針との整合を取る。
+
+# Open Decisions
+
+- 秘密値としてマスクすべきフィールドの指定方法（Zod `.meta({ secret: true })` 等）。
+- 確認手段の提供形態（`parseArgs` 等のプログラム API での provenance 取得、CLI での診断フラグ／サブコマンド、オプトイン合成 0044 との連携）。
+- 0038（Config レイヤー）導入前でも、既存の「CLI 引数 > 環境変数 > デフォルト」に対して先行実装するか。
+
+# Related Files
+
+- `src/parser.ts` — 引数解決
+- `src/environment.ts` — 環境変数マッピング
+- `src/schema.ts` — スキーマメタデータ
+- `docs/issues/closed/0030-argument-environment/issue.md`
+- `docs/issues/open/0038-config-layer/issue.md`
+- `docs/issues/parked/0044-standard-flag-presets/issue.md`
