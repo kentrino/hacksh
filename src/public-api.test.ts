@@ -439,10 +439,15 @@ describe("public logger API", () => {
         >().toEqualTypeOf<never>();
         expectTypeOf(prompt.confirm({ message: "Continue?" })).toEqualTypeOf<Promise<boolean>>();
         expectTypeOf(prompt.text({ message: "Name" })).toEqualTypeOf<Promise<string>>();
-        expectTypeOf(prompt.wait(async () => ({ count: 3 }))).toEqualTypeOf<
-          Promise<{ count: number }>
-        >();
-        expectTypeOf(prompt.wait(() => "ready" as const)).toEqualTypeOf<Promise<"ready">>();
+        expectTypeOf(
+          prompt.wait(async () => ({ count: 3 }), { message: "Counting" }),
+        ).toEqualTypeOf<Promise<{ count: number }>>();
+        const work = () => "ready" as const;
+        expectTypeOf(prompt.wait(work, { message: "Loading" })).toEqualTypeOf<Promise<"ready">>();
+        // @ts-expect-error wait requires an options argument
+        void prompt.wait(work);
+        // @ts-expect-error wait options require a message
+        void prompt.wait(work, {});
       },
     });
 

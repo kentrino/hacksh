@@ -50,7 +50,7 @@ export interface TextOptions {
 }
 
 export interface WaitOptions {
-  message?: string;
+  message: string;
   /**
    * How the wait ends on an animated terminal.
    * "done" (default) settles the message into one line: a completion line, or a failure line
@@ -68,7 +68,7 @@ export interface Prompter {
   ): Promise<TItem["value"]>;
   confirm(options: ConfirmOptions): Promise<boolean>;
   text(options: TextOptions): Promise<string>;
-  wait<T>(work: () => T | Promise<T>, options?: WaitOptions): Promise<T>;
+  wait<T>(work: () => T | Promise<T>, options: WaitOptions): Promise<T>;
 }
 
 interface Key {
@@ -439,8 +439,8 @@ export class PromptController implements Prompter {
     }
   }
 
-  async wait<T>(work: () => T | Promise<T>, options?: WaitOptions): Promise<T> {
-    const message = options?.message === undefined ? "待機中" : options.message;
+  async wait<T>(work: () => T | Promise<T>, options: WaitOptions): Promise<T> {
+    const message = options?.message;
     const prompt = details("wait", message);
     validateMessage("wait", message);
     if (typeof work !== "function") {
@@ -460,7 +460,7 @@ export class PromptController implements Prompter {
     let closing: Promise<void> | undefined;
     let failure: unknown;
     let succeeded = false;
-    const end: WaitEnd | undefined = options?.end;
+    const end: WaitEnd | undefined = options.end;
     const state = (status: PromptStatus): WaitPromptState => ({
       kind: "wait",
       message,

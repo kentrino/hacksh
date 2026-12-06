@@ -756,7 +756,7 @@ Use `prompt.wait` to display a spinner in the left rail while a callback runs:
 const data = await prompt.wait(() => fetchData(), { message: "Fetching data" });
 ```
 
-The message is optional and defaults to `待機中`. The callback may return a value or a
+Pass a non-empty `message` in the second argument. The callback may return a value or a
 promise; `wait` infers and returns its result, and propagates its thrown error unchanged.
 `wait` sends `active` and `closed` prompt events with `kind: "wait"` to the invocation's printer.
 Interactive waits include animation frames. Non-interactive waits still run the callback but omit

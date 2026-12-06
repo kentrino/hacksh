@@ -142,7 +142,7 @@ export type StubPromptCall =
   | { kind: "confirm"; options: ConfirmOptions }
   | { kind: "select"; options: ChoicePromptOptions }
   | { kind: "autocomplete"; options: ChoicePromptOptions }
-  | { kind: "wait"; options: WaitOptions | undefined };
+  | { kind: "wait"; options: WaitOptions };
 
 export interface StubPrompter extends Prompter {
   readonly calls: readonly StubPromptCall[];
@@ -195,7 +195,7 @@ class QueuePrompter implements StubPrompter {
     return this.#choice("autocomplete", options);
   }
 
-  async wait<T>(work: () => T | Promise<T>, options?: WaitOptions): Promise<T> {
+  async wait<T>(work: () => T | Promise<T>, options: WaitOptions): Promise<T> {
     this.#calls.push({ kind: "wait", options });
     return work();
   }

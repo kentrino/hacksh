@@ -137,19 +137,19 @@ describe("pretty printer", () => {
       const printer = createPrettyPrinter({ color: false, unicode, ...output.writers });
       const prompt: WaitPromptState = {
         kind: "wait",
-        message: "待機中",
+        message: "Loading",
         status: "active",
         frame: 0,
       };
       void printer.print({ type: "prompt", prompt });
-      expect(await terminalLines(output.stdout)).toEqual([`${first}  待機中`]);
+      expect(await terminalLines(output.stdout)).toEqual([`${first}  Loading`]);
       void printer.print({ type: "prompt", prompt: { ...prompt, frame: 1 } });
-      expect(await terminalLines(output.stdout)).toEqual([`${second}  待機中`]);
+      expect(await terminalLines(output.stdout)).toEqual([`${second}  Loading`]);
       output.stdout.push("^C");
       void printer.print({ type: "prompt", prompt: { ...prompt, status: "closed" } });
       void printer.print({ type: "output", kind: "text", text: "after\n" });
       expect(await terminalLines(output.stdout)).toEqual([
-        `${unicode ? "✔" : "+"}  待機中`,
+        `${unicode ? "✔" : "+"}  Loading`,
         "after",
       ]);
     },
@@ -398,7 +398,7 @@ describe("pretty printer", () => {
       const printer = createPrettyPrinter({ color: false, unicode, ...output.writers });
       const prompt: WaitPromptState = {
         kind: "wait",
-        message: "待機中\nReceiving data",
+        message: "データ取得中\nReceiving data",
         status: "active",
       };
       void printer.print({ type: "prompt", prompt });
@@ -418,7 +418,7 @@ describe("pretty printer", () => {
       void printer.print({ type: "prompt", prompt: { ...prompt, status: "closed" } });
       void printer.print({ type: "output", kind: "text", text: " tail\n" });
       expect(output.chunks).toEqual([
-        `${rail}  待機中\n${rail}  Receiving data\n`,
+        `${rail}  データ取得中\n${rail}  Receiving data\n`,
         `${mark}  working\n`,
         "partial",
         " tail\n",
