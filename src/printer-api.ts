@@ -1,4 +1,4 @@
-export { resolveOutputMode } from "./printer.ts";
+export { eventStream, resolveOutputMode } from "./printer.ts";
 export { createPrettyPrinter } from "./pretty.ts";
 export { filterLogPrinter } from "./logger.ts";
 export {

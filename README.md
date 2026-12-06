@@ -1057,6 +1057,19 @@ await runCommand(main, ["--help"], { printer });
 // events[0] is { type: "usage", usage, text, stream: "stdout" }
 ```
 
+Use `eventStream` from `hacksh/printer` to follow the built-in printer's `stdout` and `stderr`
+routing while choosing your own format:
+
+```ts
+import { eventStream, type Printer } from "hacksh/printer";
+
+const printer: Printer = {
+  print(event) {
+    process[eventStream(event)].write(`${event.type}\n`);
+  },
+};
+```
+
 The current events are `usage`, `version`, `error`, `log`, `prompt`, `output`, `exec`, and
 `exec-output`. Usage events include the resolved command's schema-free name, version, description,
 synopsis, arguments, options, and visible child

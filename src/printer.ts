@@ -182,6 +182,11 @@ export interface Printer {
   print(event: PrintEvent): void | Promise<void>;
 }
 
+/**
+ * Returns the stream the built-in printer uses for an event.
+ * Usage events use their declared stream. Errors, logs, exec events, and child output use
+ * `stderr`, even when child output came from the child's `stdout`. Other events use `stdout`.
+ */
 export function eventStream(event: PrintEvent): PrintStream {
   if (
     event.type === "error" ||
