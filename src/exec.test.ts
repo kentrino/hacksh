@@ -15,7 +15,7 @@ const node = process.execPath;
 function createTestExec(env?: ExecContext["env"]): ReturnType<typeof createExec> {
   return createExec({
     env,
-    mode: { format: "pretty", interactive: false },
+    mode: { interactive: false },
     print: () => undefined,
     terminal: new TerminalLock(),
     signal: new AbortController().signal,
@@ -383,9 +383,7 @@ describe("context exec", () => {
         expect(stdout).toBe("from child");
       },
     });
-    await expect(
-      runCommand(command, [], { output: "json", stderr: { write: () => undefined } }),
-    ).resolves.toBe(0);
+    await expect(runCommand(command, [], { stderr: { write: () => undefined } })).resolves.toBe(0);
   });
 
   it("binds each invocation to its own env option", async () => {
@@ -401,12 +399,10 @@ describe("context exec", () => {
     });
     await Promise.all([
       runCommand(command, [], {
-        output: "json",
         env: { INVOCATION: "first" },
         stderr: { write: () => undefined },
       }),
       runCommand(command, [], {
-        output: "json",
         env: { INVOCATION: "second" },
         stderr: { write: () => undefined },
       }),
@@ -421,9 +417,7 @@ describe("context exec", () => {
         return;
       },
     });
-    const error = await rejection(
-      runCommand(command, [], { output: "json", stderr: { write: () => undefined } }),
-    );
+    const error = await rejection(runCommand(command, [], { stderr: { write: () => undefined } }));
     expect(error.result).toMatchObject({ reason: "exit-code", exitCode: 7 });
   });
 
@@ -436,7 +430,6 @@ describe("context exec", () => {
       },
     });
     const pending = runCommand(command, [], {
-      output: "json",
       stderr: { write: () => undefined },
       signal: invocation.signal,
     });
@@ -457,8 +450,8 @@ describe("exec dry-run", () => {
   }) {
     return createExec({
       env: undefined,
-      mode: { format: "pretty", interactive: options?.interactive ?? false },
-      print: (event) => void options?.events?.push(event),
+      mode: { interactive: options?.interactive ?? false },
+      print: (event) => void (event.type === "exec" && options?.events?.push(event)),
       terminal: new TerminalLock(),
       signal: options?.signal ?? new AbortController().signal,
     });

@@ -26,5 +26,5 @@ await runMain(
       }
     },
   }),
-  { output: "pretty", env: { NO_COLOR: "1" } },
+  { env: { NO_COLOR: "1" } },
 );

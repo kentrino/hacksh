@@ -1,4 +1,4 @@
-export { createJsonPrinter, resolveOutputMode } from "./printer.ts";
+export { eventStream, resolveTerminalMode } from "./printer.ts";
 export { createPrettyPrinter } from "./pretty.ts";
 export { filterLogPrinter } from "./logger.ts";
 export {
@@ -7,26 +7,14 @@ export {
   formatLogRecordJsonl,
   formatLogRecordText,
 } from "./log-file.ts";
-export type {
-  FileLogPrinter,
-  FileLogPrinterOptions,
-  LogDestination,
-  LogDestinationBase,
-  LogDirDestination,
-  LogFileDestination,
-  LogFileFormat,
-  LogRunInfo,
-} from "./log-file.ts";
+export type { FileLogPrinter, FileLogPrinterOptions } from "./log-file.ts";
 export type { PrettyPrinterOptions } from "./pretty.ts";
 export type {
   AutocompletePromptState,
   ErrorPrintEvent,
+  ExecOutputPrintEvent,
   ExecPrintEvent,
-  JsonPrinterOptions,
   LogPrintEvent,
-  OutputFormat,
-  OutputMode,
-  OutputPreference,
   OutputPrintEvent,
   OutputWriter,
   Printer,
@@ -38,30 +26,16 @@ export type {
   SelectPromptState,
   PrintEvent,
   PrintStream,
-  ResolveOutputModeOptions,
+  ResolveTerminalModeOptions,
   StreamColors,
   TerminalInput,
+  TerminalMode,
   TerminalOutput,
   TextPromptState,
   UsagePrintEvent,
   VersionPrintEvent,
+  WaitEnd,
   WaitPromptState,
 } from "./printer.ts";
-export type { LogKind, LogLevel, LogProperties, LogRecord } from "./logger.ts";
-export type {
-  HackshErrorKind,
-  HackshErrorSummary,
-  HackshPromptErrorReason,
-  HackshUsageErrorReason,
-  PromptErrorDetails,
-  UsageErrorDetails,
-  ValidationIssueReason,
-  ValidationIssueSummary,
-} from "./errors.ts";
-export type {
-  InputValueType,
-  UsageArgumentSummary,
-  UsageCommandSummary,
-  UsageOptionSummary,
-  UsageSummary,
-} from "./usage.ts";
+export type { LogKind, LogProperties, LogRecord } from "./logger.ts";
+export type { HackshErrorKind, HackshErrorSummary } from "./errors.ts";

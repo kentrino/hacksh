@@ -17,4 +17,4 @@ const command = defineCommand({
     }),
 });
 
-await runMain(command, { output: "pretty" });
+await runMain(command);

@@ -12,7 +12,7 @@ import {
   HackshError,
   HackshValidationError,
 } from ${JSON.stringify(packageSpecifier)};
-import { createPrettyPrinter, createJsonPrinter } from ${JSON.stringify(packageSpecifier + "/printer")};
+import { createPrettyPrinter, resolveTerminalMode } from ${JSON.stringify(packageSpecifier + "/printer")};
 class AppError extends HackshError {}
 async function verifyPhaseTwo(label, phaseCommand) {
   const usage = renderUsage(phaseCommand);
@@ -222,14 +222,6 @@ const command = defineCommand({
         });
       },
     }),
-    "exec-json-inherit": defineCommand({
-      hidden: true,
-      async run({ exec }) {
-        await exec(process.execPath, runtimeScript("console.log(['CHILD','RAN'].join('-'))"), {
-          stdout: "inherit",
-        });
-      },
-    }),
     "exec-interactive": defineCommand({
       hidden: true,
       async run({ exec }) {
@@ -286,17 +278,35 @@ await showUsage(legacyCommand, {
   printer: { async print(event) { if (event.type === "usage") writes.push(event.text); } },
 });
 if (writes.length !== 1 || writes[0] !== usage) throw new Error("usage APIs diverged");
-const main = (argv = process.argv.slice(2)) => runMain(command, { argv, output: "auto" });
+const main = (argv = process.argv.slice(2)) => runMain(command, { argv });
 if (process.argv.slice(2)[0] === "__standalone-help__") {
-  await showUsage(command, { printer: createPrettyPrinter({ color: false }) });
-} else if (process.argv.slice(2)[0] === "__standalone-json-help__") {
-  await showUsage(command, { printer: createJsonPrinter() });
+  const { color } = resolveTerminalMode({ stdoutIsTTY: false, stderrIsTTY: false });
+  await showUsage(command, { printer: createPrettyPrinter({ color }) });
+} else if (process.argv.slice(2)[0] === "__custom-printer__") {
+  const events = [];
+  await runMain(defineCommand({
+    name: "packed-consumer",
+    run({ logger, output }) {
+      logger.info("noted");
+      output.json({ ok: true });
+    },
+  }), {
+    argv: [],
+    env: { CI: "1" },
+    printer: {
+      print(event) {
+        if (event.type === "log") events.push("log:" + event.record.message);
+        else if (event.type === "output" && event.kind === "json") events.push("json:" + JSON.stringify(event.data));
+        else events.push(event.type);
+      },
+    },
+  });
+  console.log(events.join(","));
 } else if (process.argv.slice(2)[0] === "__unexpected-error__") {
   const unexpected = new TypeError("unexpected consumer bug");
   try {
     await runMain(defineCommand({ run() { throw unexpected; } }), {
       argv: [],
-      output: "json",
       onError() { console.error("UNEXPECTED_ON_ERROR"); },
     });
   } catch (error) {
@@ -391,8 +401,10 @@ import {
   HackshExecError,
   parseArgs,
   renderUsage,
+  explainCommand,
   runCommand,
   showUsage,
+  summarizeUsage,
   type AutocompleteOptions,
   type CommandDef,
   type Exec,
@@ -405,16 +417,34 @@ import {
   type ExecSkipped,
   type ExecSuccess,
   type HackshPromptErrorReason,
+  type LogDestination,
+  type LogLevel,
+  type UsageSummary,
+  type ValidationIssue,
 } from "hacksh";
 import {
   createPrettyPrinter,
-  createJsonPrinter,
+  resolveTerminalMode,
   type ExecPrintEvent,
   type PrintEvent,
   type Printer,
+  type ResolveTerminalModeOptions,
+  type TerminalMode,
+  type UsagePrintEvent,
 } from "hacksh/printer";
+// @ts-expect-error OutputOptions is not exported from the main entry point
+import type { OutputOptions } from "hacksh";
+// @ts-expect-error OutputOptions is not exported from the printer entry point
+import type { OutputOptions as PrinterOutputOptions } from "hacksh/printer";
+// @ts-expect-error ValidationIssue belongs to the main entry point
+import type { ValidationIssue as PrinterValidationIssue } from "hacksh/printer";
+// @ts-expect-error HackshErrorSummary belongs to the printer entry point
+import type { HackshErrorSummary as MainErrorSummary } from "hacksh";
 type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
+type ExplainedIssue = Awaited<ReturnType<typeof explainCommand>>["issues"][number];
+const validationContracts: [Equal<ValidationIssue, ExplainedIssue>] = [true];
+void validationContracts;
 const schema = z.object({
   positionals: z.tuple([z.enum(["fast", "safe"]).meta({ title: "MODE" })], z.string()),
   count: z.coerce.number(),
@@ -504,9 +534,13 @@ const parsed: Promise<z.output<typeof schema>> = parseArgs(command, [
   "one",
 ]);
 const rendered: string = renderUsage(command);
-const shown: Promise<void> = showUsage(command, { printer: createJsonPrinter() });
+const summarized: UsageSummary = summarizeUsage(command);
+const sharedUsage: Equal<UsagePrintEvent["usage"], UsageSummary> = true;
+const shown: Promise<void> = showUsage(command, { printer: createPrettyPrinter({ color: false, unicode: true }) });
+const logLevel: LogLevel = "info";
+const log: LogDestination = { file: "consumer.log" };
 const main: (argv?: string[]) => Promise<void> = (argv = []) =>
-  runMain(command, { argv, output: "pretty" });
+  runMain(command, { argv, log, logLevel });
 const miniSchema = mini.object({
   positionals: mini.tuple([mini.enum(["fast", "safe"])], mini.string()),
   enabled: mini._default(mini.boolean(), true).check(mini.meta({ alias: "e" })),
@@ -592,7 +626,7 @@ const promptCommand = defineCommand({
   },
 });
 const promptResult: Promise<number> =
-  runCommand(promptCommand, [], { output: "json" });
+  runCommand(promptCommand, []);
 const execCommand = defineCommand({
   async run({ exec }) {
     const typedExec: Exec = exec;
@@ -657,7 +691,7 @@ const execCommand = defineCommand({
       }
       if (result.reason === "signal") void (result.signal satisfies string);
       if (result.reason === "spawn") void (result.error satisfies Error);
-      if (result.reason === "json-output" || result.reason === "non-interactive" || result.reason === "overlapping") {
+      if (result.reason === "non-interactive" || result.reason === "overlapping") {
         void (result.stdout satisfies string);
       }
     }
@@ -667,13 +701,15 @@ const execCommand = defineCommand({
 const execFailure = (error: unknown): ExecFailure | undefined =>
   error instanceof HackshExecError ? error.result : undefined;
 const promptReason: HackshPromptErrorReason = "non-interactive";
+const terminalOptions: ResolveTerminalModeOptions = {
+  stdinIsTTY: false,
+  stdoutIsTTY: true,
+  stderrIsTTY: false,
+};
+const terminalMode: TerminalMode = resolveTerminalMode(terminalOptions);
 const pretty: Printer = createPrettyPrinter({
-  color: false,
+  color: terminalMode.color,
   unicode: true,
-  stdout: { write: (_text) => undefined },
-  stderr: { write: (_text) => undefined },
-});
-const json: Printer = createJsonPrinter({
   stdout: { write: (_text) => undefined },
   stderr: { write: (_text) => undefined },
 });
@@ -716,6 +752,8 @@ void runCommand(rootArgsLeaf, []);
 void [
   parsed,
   rendered,
+  summarized,
+  sharedUsage,
   shown,
   main,
   miniParsed,
@@ -726,7 +764,6 @@ void [
   execCommand,
   execFailure,
   pretty,
-  json,
   testingResult,
   checkedResult,
   rootArgsRun,

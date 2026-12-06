@@ -24,7 +24,7 @@ This directory is the maintained source for verifying the user-facing behavior o
 ## Proof and skip reporting
 
 - CLI proof is argv, env, exit code, stdout, and stderr from the evidence JSON.
-- JSON-mode proof parses each line and checks `type` and the stream it arrived on.
+- To verify a custom `Printer`, capture its `PrintEvent` values and check their types and fields. Verify stdout and stderr routing separately with the built-in renderer.
 - Interactive proof uses `--pty` and asserts the final collapsed result line plus the command's own output.
 - Report an entry point you could not drive with the attempted command and the reason. Do not report it as verified through a different entry point.
 
@@ -36,7 +36,7 @@ Each feature file has an H1, one paragraph of user-visible behavior, then exactl
 
 - [Arguments and help](./arguments-and-help.md) covers named options, aliases, negation, positional tuples, extra/passthrough args, help, version, and validation errors.
 - [Subcommands](./subcommands.md) covers routing, per-command help, hidden commands, and unknown commands.
-- [Output modes](./output-modes.md) covers pretty versus JSON selection, `HACKSH_OUTPUT`, `CI`, `NO_COLOR`, and stream routing.
+- [Output](./output-modes.md) covers text rendering, `CI`, `NO_COLOR`, and stream routing.
 - [Logging](./logging.md) covers levels, kinds, categories, bound properties, placeholders, and runtime errors.
 - [Prompts](./prompts.md) covers select, confirm, and text in a PTY, validation retry, cancellation, and the non-interactive failure.
 - [Process execution](./process-execution.md) covers `exec` argument passing, results versus `HackshExecError`, environment, termination, the `exec` display event and redaction, terminal use (interactive, inherit, and refusals) in a PTY, and per-call dry-run.

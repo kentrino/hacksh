@@ -61,13 +61,19 @@ describe("wait prompts", () => {
       const pause = vi.spyOn(input, "pause");
       const value = { answer: 42 };
       const work = vi.fn(() => (mode === "sync" ? value : Promise.resolve(value)));
-      const result = prompt.wait(work);
+      const result = prompt.wait(work, { message: "Working" });
       expectTypeOf(result).toEqualTypeOf<Promise<{ answer: number }>>();
       await expect(result).resolves.toBe(value);
       expect(work).toHaveBeenCalledOnce();
       expect(events).toEqual([
-        { type: "prompt", prompt: { kind: "wait", message: "待機中", status: "active", frame: 0 } },
-        { type: "prompt", prompt: { kind: "wait", message: "待機中", status: "closed", frame: 0 } },
+        {
+          type: "prompt",
+          prompt: { kind: "wait", message: "Working", status: "active", frame: 0 },
+        },
+        {
+          type: "prompt",
+          prompt: { kind: "wait", message: "Working", status: "closed", frame: 0 },
+        },
       ]);
       expect(input.setRawMode).not.toHaveBeenCalled();
       expect(resume).not.toHaveBeenCalled();
@@ -90,35 +96,43 @@ describe("wait prompts", () => {
   ] as const)("preserves a callback %s (%s) and permits reuse", async (mode, failure) => {
     const { prompt, events, terminal, signal } = createPrompt();
     await expect(
-      prompt.wait(() => {
-        if (mode === "throw") throw failure;
-        return Promise.reject(failure);
-      }),
+      prompt.wait(
+        () => {
+          if (mode === "throw") throw failure;
+          return Promise.reject(failure);
+        },
+        { message: "Working" },
+      ),
     ).rejects.toBe(failure);
     expect(events.at(-1)).toMatchObject({ prompt: { status: "closed" } });
     expect(terminal.owner).toBeUndefined();
     expect(getEventListeners(signal, "abort")).toHaveLength(0);
     expect(vi.getTimerCount()).toBe(0);
-    await expect(prompt.wait(() => "reused")).resolves.toBe("reused");
+    await expect(prompt.wait(() => "reused", { message: "Working again" })).resolves.toBe("reused");
   });
 
-  it.each(["", null, 42])("rejects an invalid message %s before starting work", async (message) => {
-    const { prompt, events, terminal } = createPrompt();
-    const work = vi.fn();
-    await expect(prompt.wait(work, { message } as unknown as WaitOptions)).rejects.toMatchObject({
-      reason: "invalid-options",
-      prompt: { kind: "wait" },
-    });
-    expect(work).not.toHaveBeenCalled();
-    expect(events).toEqual([]);
-    expect(terminal.owner).toBeUndefined();
-  });
+  it.each([undefined, {}, { message: "" }, { message: null }, { message: 42 }])(
+    "rejects missing or invalid message options %j before starting work",
+    async (options) => {
+      const { prompt, events, terminal } = createPrompt();
+      const work = vi.fn();
+      await expect(prompt.wait(work, options as WaitOptions)).rejects.toMatchObject({
+        reason: "invalid-options",
+        prompt: { kind: "wait" },
+      });
+      expect(work).not.toHaveBeenCalled();
+      expect(events).toEqual([]);
+      expect(terminal.owner).toBeUndefined();
+    },
+  );
 
   it("rejects a nonfunction callback before acquiring the terminal", async () => {
     const { prompt, events, terminal } = createPrompt();
-    await expect(prompt.wait(null as unknown as () => void)).rejects.toMatchObject({
+    await expect(
+      prompt.wait(null as unknown as () => void, { message: "Working" }),
+    ).rejects.toMatchObject({
       reason: "invalid-options",
-      prompt: { kind: "wait", message: "待機中" },
+      prompt: { kind: "wait", message: "Working" },
     });
     expect(events).toEqual([]);
     expect(terminal.owner).toBeUndefined();
@@ -127,9 +141,11 @@ describe("wait prompts", () => {
   it("rejects overlapping waits, input prompts, and terminal execution until work settles", async () => {
     const { prompt, terminal } = createPrompt();
     const work = deferred<string>();
-    const result = prompt.wait(() => work.promise);
+    const result = prompt.wait(() => work.promise, { message: "Working" });
     const second = vi.fn();
-    await expect(prompt.wait(second)).rejects.toMatchObject({ reason: "overlapping" });
+    await expect(prompt.wait(second, { message: "Second wait" })).rejects.toMatchObject({
+      reason: "overlapping",
+    });
     await expect(prompt.text({ message: "Input" })).rejects.toMatchObject({
       reason: "overlapping",
     });
@@ -138,7 +154,7 @@ describe("wait prompts", () => {
     work.resolve("done");
     await expect(result).resolves.toBe("done");
     expect(terminal.acquire("exec")).toBe(true);
-    await expect(prompt.wait(second)).rejects.toMatchObject({
+    await expect(prompt.wait(second, { message: "Second wait" })).rejects.toMatchObject({
       reason: "overlapping",
       message: "A command is using the terminal",
     });
@@ -150,14 +166,16 @@ describe("wait prompts", () => {
   it("rejects nested waits without losing the outer callback failure", async () => {
     const { prompt, terminal, events } = createPrompt();
     const inner = vi.fn();
-    await expect(prompt.wait(() => prompt.wait(inner))).rejects.toMatchObject({
+    await expect(
+      prompt.wait(() => prompt.wait(inner, { message: "Inner wait" }), { message: "Outer wait" }),
+    ).rejects.toMatchObject({
       reason: "overlapping",
-      prompt: { kind: "wait" },
+      prompt: { kind: "wait", message: "Inner wait" },
     });
     expect(inner).not.toHaveBeenCalled();
     expect(events).toHaveLength(2);
     expect(terminal.owner).toBeUndefined();
-    await expect(prompt.wait(() => "reused")).resolves.toBe("reused");
+    await expect(prompt.wait(() => "reused", { message: "Working again" })).resolves.toBe("reused");
   });
 
   it("cannot start a wait while an input prompt owns the terminal", async () => {
@@ -165,25 +183,29 @@ describe("wait prompts", () => {
     const result = prompt.confirm({ message: "Continue?" });
     await turn();
     const work = vi.fn();
-    await expect(prompt.wait(work)).rejects.toMatchObject({ reason: "overlapping" });
+    await expect(prompt.wait(work, { message: "Working" })).rejects.toMatchObject({
+      reason: "overlapping",
+    });
     expect(work).not.toHaveBeenCalled();
     expect(terminal.owner).toBe("prompt");
     input.write("y");
     await expect(result).resolves.toBe(true);
-    await expect(prompt.wait(() => "reused")).resolves.toBe("reused");
+    await expect(prompt.wait(() => "reused", { message: "Working again" })).resolves.toBe("reused");
   });
 
   it("executes noninteractive work with static lifecycle events and no timer", async () => {
     const { prompt, events, input, terminal } = createPrompt({ interactive: false });
     const work = deferred<object>();
     const value = {};
-    const result = prompt.wait(() => work.promise);
+    const result = prompt.wait(() => work.promise, { message: "Working" });
     await turn();
     expect(events).toEqual([
-      { type: "prompt", prompt: { kind: "wait", message: "待機中", status: "active" } },
+      { type: "prompt", prompt: { kind: "wait", message: "Working", status: "active" } },
     ]);
     expect(terminal.owner).toBe("prompt");
-    await expect(prompt.wait(() => undefined)).rejects.toMatchObject({ reason: "overlapping" });
+    await expect(prompt.wait(() => undefined, { message: "Second wait" })).rejects.toMatchObject({
+      reason: "overlapping",
+    });
     await vi.advanceTimersByTimeAsync(1_000);
     expect(events).toHaveLength(1);
     expect(vi.getTimerCount()).toBe(0);
@@ -191,13 +213,56 @@ describe("wait prompts", () => {
     await expect(result).resolves.toBe(value);
     expect(events.at(-1)).toEqual({
       type: "prompt",
-      prompt: { kind: "wait", message: "待機中", status: "closed" },
+      prompt: { kind: "wait", message: "Working", status: "closed" },
     });
     expect(input.setRawMode).not.toHaveBeenCalled();
     expect(terminal.owner).toBeUndefined();
   });
 
-  it("executes JSON-mode work without animation even when streams are terminals", async () => {
+  it("marks the closed state failed when the work throws, whatever end was asked for", async () => {
+    for (const end of [undefined, "vanish"] as const) {
+      const { prompt, events } = createPrompt();
+      await expect(
+        prompt.wait(
+          () => {
+            throw new Error("boom");
+          },
+          { message: "Working", end },
+        ),
+      ).rejects.toThrow("boom");
+      const closed = events.at(-1);
+      expect(closed).toMatchObject({ prompt: { status: "closed", failed: true } });
+      expect(
+        closed?.type === "prompt" && "end" in closed.prompt ? closed.prompt.end : undefined,
+      ).toBe(end);
+    }
+  });
+
+  it("marks the closed state failed when the invocation aborts during the wait", async () => {
+    const controller = new AbortController();
+    const { prompt, events } = createPrompt({ signal: controller.signal });
+    const work = deferred<string>();
+    const result = prompt.wait(() => work.promise, { message: "Working" });
+    const settled = result.catch((error: unknown) => error);
+    await turn();
+    controller.abort(new Error("stop"));
+    await turn();
+    work.resolve("late");
+    await expect(settled).resolves.toMatchObject({ reason: "aborted" });
+    expect(events.at(-1)).toMatchObject({ prompt: { status: "closed", failed: true } });
+  });
+
+  it("leaves a successful wait's closed state without end or failed by default", async () => {
+    const { prompt, events } = createPrompt();
+    await prompt.wait(() => "ok", { message: "Working" });
+    const closed = events.at(-1);
+    expect(closed).toEqual({
+      type: "prompt",
+      prompt: { kind: "wait", message: "Working", status: "closed", frame: 0 },
+    });
+  });
+
+  it("does not animate wait under CI even when streams are terminals", async () => {
     const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode: vi.fn() });
     const output: string[] = [];
     const work = deferred<object>();
@@ -207,7 +272,7 @@ describe("wait prompts", () => {
       defineCommand({
         name: "wait-cli",
         async run({ prompt }) {
-          returned = await prompt.wait(() => work.promise);
+          returned = await prompt.wait(() => work.promise, { message: "Working" });
         },
       }),
       [],
@@ -215,20 +280,17 @@ describe("wait prompts", () => {
         stdin: input,
         stdout: { isTTY: true, write: (text) => void output.push(text) },
         stderr: { isTTY: true, write: (text) => void output.push(text) },
-        env: { WAIT_CLI_OUTPUT: "json" },
+        env: { CI: "1" },
       },
     );
     await turn();
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(output).toHaveLength(1);
+    expect(output).toEqual(["│  Working\n"]);
     expect(vi.getTimerCount()).toBe(0);
     work.resolve(value);
     await result;
     expect(returned).toBe(value);
-    expect(output.map((line) => JSON.parse(line))).toEqual([
-      { type: "prompt", prompt: { kind: "wait", message: "待機中", status: "active" } },
-      { type: "prompt", prompt: { kind: "wait", message: "待機中", status: "closed" } },
-    ]);
+    expect(output.join("")).not.toContain('{"type":');
     expect(input.setRawMode).not.toHaveBeenCalled();
   });
 
@@ -247,7 +309,7 @@ describe("wait prompts", () => {
       },
     });
     const work = deferred<string>();
-    const result = prompt.wait(() => work.promise);
+    const result = prompt.wait(() => work.promise, { message: "Working" });
     await turn();
     await vi.advanceTimersByTimeAsync(80);
     expect(events).toHaveLength(2);
@@ -270,14 +332,14 @@ describe("wait prompts", () => {
   it("continues animating while work is pending and stops after completion", async () => {
     const { prompt, events } = createPrompt();
     const work = deferred<string>();
-    const result = prompt.wait(() => work.promise);
+    const result = prompt.wait(() => work.promise, { message: "Working" });
     await turn();
     await vi.advanceTimersByTimeAsync(240);
     expect(events.map((event) => event.type === "prompt" && event.prompt)).toEqual([
-      { kind: "wait", message: "待機中", status: "active", frame: 0 },
-      { kind: "wait", message: "待機中", status: "active", frame: 1 },
-      { kind: "wait", message: "待機中", status: "active", frame: 2 },
-      { kind: "wait", message: "待機中", status: "active", frame: 3 },
+      { kind: "wait", message: "Working", status: "active", frame: 0 },
+      { kind: "wait", message: "Working", status: "active", frame: 1 },
+      { kind: "wait", message: "Working", status: "active", frame: 2 },
+      { kind: "wait", message: "Working", status: "active", frame: 3 },
     ]);
     work.resolve("done");
     await result;
@@ -298,7 +360,10 @@ describe("wait prompts", () => {
       },
     });
     const work = vi.fn();
-    await expect(prompt.wait(work)).rejects.toMatchObject({ reason: "printer-error", cause });
+    await expect(prompt.wait(work, { message: "Working" })).rejects.toMatchObject({
+      reason: "printer-error",
+      cause,
+    });
     expect(work).not.toHaveBeenCalled();
     expect(events.map((event) => event.type === "prompt" && event.prompt.status)).toEqual([
       "active",
@@ -307,7 +372,7 @@ describe("wait prompts", () => {
     expect(terminal.owner).toBeUndefined();
     expect(getEventListeners(signal, "abort")).toHaveLength(0);
     expect(vi.getTimerCount()).toBe(0);
-    await expect(prompt.wait(() => "reused")).resolves.toBe("reused");
+    await expect(prompt.wait(() => "reused", { message: "Working again" })).resolves.toBe("reused");
   });
 
   it.each(["resolve", "reject"] as const)(
@@ -323,7 +388,7 @@ describe("wait prompts", () => {
         },
       });
       const work = deferred<string>();
-      const result = prompt.wait(() => work.promise);
+      const result = prompt.wait(() => work.promise, { message: "Working" });
       let settled = false;
       void result.then(
         () => {
@@ -345,7 +410,9 @@ describe("wait prompts", () => {
       expect(vi.getTimerCount()).toBe(0);
       expect(settled).toBe(false);
       expect(terminal.owner).toBe("prompt");
-      await expect(prompt.wait(() => undefined)).rejects.toMatchObject({ reason: "overlapping" });
+      await expect(prompt.wait(() => undefined, { message: "Second wait" })).rejects.toMatchObject({
+        reason: "overlapping",
+      });
       if (outcome === "resolve") {
         work.resolve("done");
         await expect(result).rejects.toMatchObject({ reason: "printer-error", cause });
@@ -355,7 +422,9 @@ describe("wait prompts", () => {
       }
       expect(terminal.owner).toBeUndefined();
       expect(getEventListeners(signal, "abort")).toHaveLength(0);
-      await expect(prompt.wait(() => "reused")).resolves.toBe("reused");
+      await expect(prompt.wait(() => "reused", { message: "Working again" })).resolves.toBe(
+        "reused",
+      );
     },
   );
 
@@ -369,10 +438,13 @@ describe("wait prompts", () => {
           if (event.type === "prompt" && event.prompt.status === "closed") throw cause;
         },
       });
-      const result = prompt.wait(() => {
-        if (outcome === "reject") throw callbackFailure;
-        return "done";
-      });
+      const result = prompt.wait(
+        () => {
+          if (outcome === "reject") throw callbackFailure;
+          return "done";
+        },
+        { message: "Working" },
+      );
       if (outcome === "reject") await expect(result).rejects.toBe(callbackFailure);
       else await expect(result).rejects.toMatchObject({ reason: "printer-error", cause });
       expect(events).toHaveLength(2);
@@ -390,7 +462,10 @@ describe("wait prompts", () => {
     controller.abort(cause);
     const { prompt, events, terminal, signal, input } = createPrompt({ signal: controller.signal });
     const work = vi.fn();
-    await expect(prompt.wait(work)).rejects.toMatchObject({ reason: "aborted", cause });
+    await expect(prompt.wait(work, { message: "Working" })).rejects.toMatchObject({
+      reason: "aborted",
+      cause,
+    });
     expect(work).not.toHaveBeenCalled();
     expect(events).toEqual([]);
     expect(input.setRawMode).not.toHaveBeenCalled();
@@ -415,7 +490,7 @@ describe("wait prompts", () => {
       });
       const work = deferred<string>();
       const started = vi.fn(() => work.promise);
-      const result = prompt.wait(started);
+      const result = prompt.wait(started, { message: "Working" });
       let settled = false;
       void result.then(
         () => {
@@ -464,7 +539,7 @@ describe("wait prompts", () => {
       },
     });
     const work = vi.fn();
-    const result = prompt.wait(work);
+    const result = prompt.wait(work, { message: "Working" });
     await turn();
     expect(events).toHaveLength(1);
     expect(terminal.owner).toBe("prompt");

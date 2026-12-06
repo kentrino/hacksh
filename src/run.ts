@@ -35,8 +35,7 @@ import {
 } from "./parser.ts";
 import {
   createPrintQueue,
-  resolveOutputMode,
-  type OutputFormat,
+  resolveTerminalMode,
   type Printer,
   type PrintQueue,
   type TerminalInput,
@@ -55,8 +54,6 @@ import type {
   ValueExplanation,
 } from "./provenance.ts";
 import { showUsage } from "./usage.ts";
-
-export type { OutputOptions } from "./output.ts";
 
 interface CommandSegment {
   command: AnyCommandDef;
@@ -310,7 +307,7 @@ async function executeCommand<Data>(
   const stdin = createStdin(output.input, output.terminal, signal);
   const execContext: ExecContext = {
     env,
-    mode: { format: output.format, interactive: output.interactive },
+    mode: { interactive: output.interactive },
     print: (event) => printer.print(event),
     terminal: output.terminal,
     blocksInheritedStdin: () => stdin.blocksInheritedStdin,
@@ -506,7 +503,6 @@ async function invocationConfig(
 }
 
 interface PreparedOutput extends PrintQueue {
-  format: OutputFormat;
   interactive: boolean;
   input: TerminalInput;
   terminal: TerminalLock;
@@ -520,13 +516,11 @@ function prepareOutput(
 ): PreparedOutput {
   const envPrefix = commandEnvPrefix(root.name);
   const input = options.stdin ?? process.stdin;
-  const mode = resolveOutputMode({
-    output: options.output,
+  const mode = resolveTerminalMode({
     env,
-    envPrefix,
-    inputIsTTY: input.isTTY,
-    outputIsTTY: (options.stdout ?? process.stdout).isTTY,
-    errorOutputIsTTY: (options.stderr ?? process.stderr).isTTY,
+    stdinIsTTY: input.isTTY,
+    stdoutIsTTY: (options.stdout ?? process.stdout).isTTY,
+    stderrIsTTY: (options.stderr ?? process.stderr).isTTY,
   });
   const logLevel = resolveLogLevel(options.logLevel, env, envPrefix);
   const logDestinations = resolveLogDestinations(options.log, env, envPrefix);
@@ -567,7 +561,6 @@ function prepareOutput(
       if (hasDrainError) throw drainError;
       if (hasCloseError) throw closeError;
     },
-    format: mode.format,
     interactive: mode.interactive,
     input,
     terminal: new TerminalLock(),

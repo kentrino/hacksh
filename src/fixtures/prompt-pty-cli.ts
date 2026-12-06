@@ -48,5 +48,5 @@ await runMain(
       );
     },
   }),
-  { argv: process.argv.slice(3), output: "pretty", env: { NO_COLOR: "1" } },
+  { argv: process.argv.slice(3), env: { NO_COLOR: "1" } },
 );

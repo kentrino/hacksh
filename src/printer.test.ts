@@ -1,9 +1,9 @@
+import { styleText } from "node:util";
 import xterm from "@xterm/headless";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import {
-  createJsonPrinter,
   createPrettyPrinter,
-  resolveOutputMode,
+  resolveTerminalMode,
   type AutocompletePromptState,
   type PrintEvent,
   type WaitPromptState,
@@ -76,93 +76,33 @@ function sharedTerminal() {
 const noColor = { stdout: false, stderr: false };
 const allColor = { stdout: true, stderr: true };
 
-describe("output mode", () => {
+describe("terminal mode", () => {
   it.each([
-    ["auto outside CI on terminals", {}, "auto", [true, true, true], ["pretty", true, allColor]],
-    ["auto in CI", { CI: "1" }, "auto", [true, true, true], ["json", false, noColor]],
+    ["outside CI on terminals", {}, [true, true, true], [true, allColor]],
+    ["in CI", { CI: "1" }, [true, true, true], [false, noColor]],
+    ["with non-empty false CI", { CI: "false" }, [true, true, true], [false, noColor]],
     [
-      "auto with non-empty false CI",
-      { CI: "false" },
-      "auto",
-      [true, true, true],
-      ["json", false, noColor],
-    ],
-    [
-      "auto with stdout through a pipe",
+      "with stdout through a pipe",
       {},
-      "auto",
       [true, false, true],
-      ["pretty", false, { stdout: false, stderr: true }],
+      [false, { stdout: false, stderr: true }],
     ],
+    ["with stderr redirected", {}, [true, true, false], [true, { stdout: true, stderr: false }]],
+    ["with empty NO_COLOR", { NO_COLOR: "" }, [true, true, true], [true, allColor]],
+    ["with non-empty NO_COLOR", { NO_COLOR: "1" }, [true, true, true], [true, noColor]],
+    ["when input is not a TTY", {}, [false, true, true], [false, allColor]],
     [
-      "auto with stderr redirected",
-      {},
-      "auto",
-      [true, true, false],
-      ["pretty", true, { stdout: true, stderr: false }],
-    ],
-    ["explicit JSON", {}, "json", [true, true, true], ["json", false, noColor]],
-    [
-      "explicit pretty in CI",
+      "in CI with a TTY stderr and a pipe on stdout",
       { CI: "1" },
-      "pretty",
-      [true, true, true],
-      ["pretty", false, allColor],
+      [true, false, true],
+      [false, noColor],
     ],
-    ["empty NO_COLOR", { NO_COLOR: "" }, "pretty", [true, true, true], ["pretty", true, allColor]],
-    [
-      "non-empty NO_COLOR",
-      { NO_COLOR: "1" },
-      "pretty",
-      [true, true, true],
-      ["pretty", true, noColor],
-    ],
-    ["input is not a TTY", {}, "pretty", [false, true, true], ["pretty", false, allColor]],
-  ] as const)("resolves %s", (_name, env, output, ttys, expected) => {
-    const [inputIsTTY, outputIsTTY, errorOutputIsTTY] = ttys;
-    expect(resolveOutputMode({ env, output, inputIsTTY, outputIsTTY, errorOutputIsTTY })).toEqual({
-      format: expected[0],
-      interactive: expected[1],
-      color: expected[2],
+  ] as const)("resolves %s", (_name, env, ttys, expected) => {
+    const [stdinIsTTY, stdoutIsTTY, stderrIsTTY] = ttys;
+    expect(resolveTerminalMode({ env, stdinIsTTY, stdoutIsTTY, stderrIsTTY })).toEqual({
+      interactive: expected[0],
+      color: expected[1],
     });
-  });
-
-  it("gives <PREFIX>_OUTPUT precedence over the configured preference", () => {
-    expect(
-      resolveOutputMode({
-        output: "pretty",
-        envPrefix: "MY_CLI",
-        env: { CI: "1", MY_CLI_OUTPUT: "json" },
-        inputIsTTY: true,
-        outputIsTTY: true,
-        errorOutputIsTTY: true,
-      }),
-    ).toEqual({ format: "json", interactive: false, color: noColor });
-  });
-
-  it("ignores output env overrides when envPrefix is omitted", () => {
-    expect(
-      resolveOutputMode({
-        output: "pretty",
-        env: { HACKSH_OUTPUT: "json", MY_CLI_OUTPUT: "json" },
-        inputIsTTY: true,
-        outputIsTTY: true,
-        errorOutputIsTTY: true,
-      }),
-    ).toEqual({ format: "pretty", interactive: true, color: allColor });
-  });
-
-  it("rejects explicit invalid configuration", () => {
-    expect(() => resolveOutputMode({ output: "yaml" as "json", env: {} })).toThrowError(
-      "Invalid output value yaml; expected auto, pretty, or json",
-    );
-    expect(() =>
-      resolveOutputMode({ envPrefix: "MY_CLI", env: { MY_CLI_OUTPUT: "" } }),
-    ).toThrowError("Invalid MY_CLI_OUTPUT value ; expected auto, pretty, or json");
-    expect(() => resolveOutputMode({ envPrefix: "my-cli", env: {} })).toThrowError(TypeError);
-    expect(() => resolveOutputMode({ envPrefix: "", env: {} })).toThrowError(TypeError);
-    expect(() => resolveOutputMode({ envPrefix: "123", env: {} })).toThrowError(TypeError);
-    expect(() => resolveOutputMode({ envPrefix: "MY__CLI", env: {} })).toThrowError(TypeError);
   });
 
   it("treats environment access denied by a host runtime as unavailable", () => {
@@ -176,14 +116,13 @@ describe("output mode", () => {
     );
 
     expect(
-      resolveOutputMode({
+      resolveTerminalMode({
         env,
-        output: "pretty",
-        inputIsTTY: true,
-        outputIsTTY: true,
-        errorOutputIsTTY: true,
+        stdinIsTTY: true,
+        stdoutIsTTY: true,
+        stderrIsTTY: true,
       }),
-    ).toEqual({ format: "pretty", interactive: true, color: allColor });
+    ).toEqual({ interactive: true, color: allColor });
   });
 });
 
@@ -198,18 +137,21 @@ describe("pretty printer", () => {
       const printer = createPrettyPrinter({ color: false, unicode, ...output.writers });
       const prompt: WaitPromptState = {
         kind: "wait",
-        message: "待機中",
+        message: "Loading",
         status: "active",
         frame: 0,
       };
       void printer.print({ type: "prompt", prompt });
-      expect(await terminalLines(output.stdout)).toEqual([`${first}  待機中`]);
+      expect(await terminalLines(output.stdout)).toEqual([`${first}  Loading`]);
       void printer.print({ type: "prompt", prompt: { ...prompt, frame: 1 } });
-      expect(await terminalLines(output.stdout)).toEqual([`${second}  待機中`]);
+      expect(await terminalLines(output.stdout)).toEqual([`${second}  Loading`]);
       output.stdout.push("^C");
       void printer.print({ type: "prompt", prompt: { ...prompt, status: "closed" } });
       void printer.print({ type: "output", kind: "text", text: "after\n" });
-      expect(await terminalLines(output.stdout)).toEqual([rail, "after"]);
+      expect(await terminalLines(output.stdout)).toEqual([
+        `${unicode ? "✔" : "+"}  Loading`,
+        "after",
+      ]);
     },
   );
 
@@ -248,7 +190,7 @@ describe("pretty printer", () => {
       "{",
       '  "ready": true',
       "}",
-      "│",
+      "✔  Loading",
     ]);
   });
 
@@ -275,10 +217,156 @@ describe("pretty printer", () => {
       void printer.print({ type: "prompt", prompt });
       void printer.print({ type: "prompt", prompt: { ...prompt, message: "ok", frame: 1 } });
       expect(await terminalLines(output.stdout, columns)).toEqual(["⠙  ok"]);
-      void printer.print({ type: "prompt", prompt: { ...prompt, status: "closed" } });
-      expect(await terminalLines(output.stdout, columns)).toEqual(["│"]);
+      void printer.print({
+        type: "prompt",
+        prompt: { ...prompt, status: "closed", end: "vanish" },
+      });
+      expect(await terminalLines(output.stdout, columns)).toEqual([]);
     },
   );
+
+  it.each([
+    [true, "│"],
+    [false, "|"],
+  ])("renders child output gray inside the bar on stderr with unicode=%s", async (unicode, bar) => {
+    const output = memoryWriters();
+    const printer = createPrettyPrinter({ color: false, unicode, ...output.writers });
+    void printer.print({ type: "exec-output", stream: "stdout", text: "one" });
+    void printer.print({ type: "exec-output", stream: "stderr", text: "" });
+    void printer.print({ type: "exec-output", stream: "stderr", text: "two" });
+    expect(output.stdout).toEqual([]);
+    expect(await terminalLines(output.stderr)).toEqual([`${bar}  one`, bar, `${bar}  two`]);
+  });
+
+  it("colors the bar and the text of child output gray", () => {
+    const output = memoryWriters();
+    const printer = createPrettyPrinter({ color: true, unicode: true, ...output.writers });
+    void printer.print({ type: "exec-output", stream: "stdout", text: "hi" });
+    expect(output.stderr.join("")).toBe(
+      `${styleText("gray", "│", { validateStream: false })}  ${styleText("gray", "hi", { validateStream: false })}\n`,
+    );
+  });
+
+  it("draws child output above an animating wait without debris", async () => {
+    const output = sharedTerminal();
+    const printer = createPrettyPrinter({ color: false, unicode: true, ...output.writers });
+    const prompt: WaitPromptState = {
+      kind: "wait",
+      message: "Working",
+      status: "active",
+      frame: 0,
+    };
+    void printer.print({ type: "prompt", prompt });
+    void printer.print({ type: "exec-output", stream: "stdout", text: "line 1" });
+    void printer.print({ type: "prompt", prompt: { ...prompt, frame: 1 } });
+    void printer.print({ type: "exec-output", stream: "stderr", text: "line 2" });
+    expect(await terminalLines(output.chunks)).toEqual(["│  line 1", "│  line 2", "⠙  Working"]);
+    void printer.print({ type: "prompt", prompt: { ...prompt, status: "closed" } });
+    expect(await terminalLines(output.chunks)).toEqual(["│  line 1", "│  line 2", "✔  Working"]);
+  });
+
+  it("settles an animated wait into one completion line by default", async () => {
+    const output = sharedTerminal();
+    const printer = createPrettyPrinter({ color: false, unicode: true, ...output.writers });
+    const prompt: WaitPromptState = {
+      kind: "wait",
+      message: "Loading",
+      status: "active",
+      frame: 0,
+    };
+    void printer.print({ type: "prompt", prompt });
+    void printer.print({ type: "prompt", prompt: { ...prompt, status: "closed" } });
+    void printer.print({ type: "output", kind: "text", text: "after\n" });
+    expect(await terminalLines(output.chunks)).toEqual(["✔  Loading", "after"]);
+  });
+
+  it("uses the ascii success mark for a completion line", async () => {
+    const output = sharedTerminal();
+    const printer = createPrettyPrinter({ color: false, unicode: false, ...output.writers });
+    const prompt: WaitPromptState = {
+      kind: "wait",
+      message: "Loading",
+      status: "active",
+      frame: 0,
+    };
+    void printer.print({ type: "prompt", prompt });
+    void printer.print({ type: "prompt", prompt: { ...prompt, status: "closed", end: "done" } });
+    expect(await terminalLines(output.chunks)).toEqual(["+  Loading"]);
+  });
+
+  it.each([
+    [true, "✖"],
+    [false, "X"],
+  ])("settles a failed wait into a failure line with unicode=%s", async (unicode, mark) => {
+    const output = sharedTerminal();
+    const printer = createPrettyPrinter({ color: false, unicode, ...output.writers });
+    const prompt: WaitPromptState = {
+      kind: "wait",
+      message: "Uploading",
+      status: "active",
+      frame: 0,
+    };
+    void printer.print({ type: "prompt", prompt });
+    void printer.print({ type: "prompt", prompt: { ...prompt, status: "closed", failed: true } });
+    void printer.print({ type: "output", kind: "text", text: "after\n" });
+    expect(await terminalLines(output.chunks)).toEqual([`${mark}  Uploading`, "after"]);
+  });
+
+  it("keeps the bar on continuation lines of a failure line", async () => {
+    const output = sharedTerminal();
+    const printer = createPrettyPrinter({ color: false, unicode: true, ...output.writers });
+    const prompt: WaitPromptState = {
+      kind: "wait",
+      message: "Uploading\nreport.pdf",
+      status: "active",
+      frame: 0,
+    };
+    void printer.print({ type: "prompt", prompt });
+    void printer.print({ type: "prompt", prompt: { ...prompt, status: "closed", failed: true } });
+    expect(await terminalLines(output.chunks)).toEqual(["✖  Uploading", "│  report.pdf"]);
+  });
+
+  it("erases a failed wait that asked to vanish", async () => {
+    const output = sharedTerminal();
+    const printer = createPrettyPrinter({ color: false, unicode: true, ...output.writers });
+    const prompt: WaitPromptState = { kind: "wait", message: "Typing", status: "active", frame: 0 };
+    void printer.print({ type: "output", kind: "text", text: "before\n" });
+    void printer.print({ type: "prompt", prompt });
+    void printer.print({
+      type: "prompt",
+      prompt: { ...prompt, status: "closed", end: "vanish", failed: true },
+    });
+    expect(await terminalLines(output.chunks)).toEqual(["before"]);
+  });
+
+  it("shows the failure line once, above the error that follows it", async () => {
+    const output = sharedTerminal();
+    const printer = createPrettyPrinter({ color: false, unicode: true, ...output.writers });
+    const prompt: WaitPromptState = {
+      kind: "wait",
+      message: "Uploading",
+      status: "active",
+      frame: 0,
+    };
+    void printer.print({ type: "prompt", prompt });
+    void printer.print({ type: "prompt", prompt: { ...prompt, status: "closed", failed: true } });
+    void printer.print({
+      type: "error",
+      error: { kind: "error", name: "Error", message: "failed" },
+    });
+    expect(await terminalLines(output.chunks)).toEqual(["✖  Uploading", "■  failed"]);
+  });
+
+  it("leaves nothing behind when an animated wait vanishes", async () => {
+    const output = sharedTerminal();
+    const printer = createPrettyPrinter({ color: false, unicode: true, ...output.writers });
+    const prompt: WaitPromptState = { kind: "wait", message: "Typing", status: "active", frame: 0 };
+    void printer.print({ type: "output", kind: "text", text: "before\n" });
+    void printer.print({ type: "prompt", prompt });
+    void printer.print({ type: "prompt", prompt: { ...prompt, status: "closed", end: "vanish" } });
+    void printer.print({ type: "output", kind: "text", text: "after\n" });
+    expect(await terminalLines(output.chunks)).toEqual(["before", "after"]);
+  });
 
   it("restores the rail once when an error removes an animated wait", async () => {
     const output = sharedTerminal();
@@ -310,7 +398,7 @@ describe("pretty printer", () => {
       const printer = createPrettyPrinter({ color: false, unicode, ...output.writers });
       const prompt: WaitPromptState = {
         kind: "wait",
-        message: "待機中\nReceiving data",
+        message: "データ取得中\nReceiving data",
         status: "active",
       };
       void printer.print({ type: "prompt", prompt });
@@ -330,7 +418,7 @@ describe("pretty printer", () => {
       void printer.print({ type: "prompt", prompt: { ...prompt, status: "closed" } });
       void printer.print({ type: "output", kind: "text", text: " tail\n" });
       expect(output.chunks).toEqual([
-        `${rail}  待機中\n${rail}  Receiving data\n`,
+        `${rail}  データ取得中\n${rail}  Receiving data\n`,
         `${mark}  working\n`,
         "partial",
         " tail\n",
@@ -866,229 +954,6 @@ describe("pretty printer", () => {
   });
 });
 
-describe("JSON printer", () => {
-  it("writes one parseable, undecorated line per semantic event to its documented stream", () => {
-    const stdout: string[] = [];
-    const stderr: string[] = [];
-    const printer = createJsonPrinter({
-      stdout: { write: (value) => void stdout.push(value) },
-      stderr: { write: (value) => void stderr.push(value) },
-    });
-    const events: PrintEvent[] = [
-      {
-        type: "usage",
-        usage: {
-          name: "tool",
-          synopsis: "tool [OPTIONS]",
-          arguments: [],
-          options: [],
-          rootOptions: [],
-          commands: [],
-        },
-        text: "\u001b[31mUSAGE\u001b[0m tool",
-        stream: "stdout",
-      },
-      { type: "version", version: "1.2.3" },
-      {
-        type: "log",
-        record: {
-          level: "info",
-          kind: "success",
-          category: ["tool"],
-          message: "done",
-          rawMessage: "done",
-          properties: { count: 2 },
-          timestamp: 1,
-        },
-      },
-      {
-        type: "log",
-        record: {
-          level: "warning",
-          kind: "message",
-          category: ["tool"],
-          message: "careful",
-          rawMessage: "careful",
-          properties: {},
-          timestamp: 2,
-        },
-      },
-      { type: "error", error: { kind: "error", name: "Error", message: "failed" } },
-      {
-        type: "usage",
-        usage: {
-          name: "tool",
-          synopsis: "tool [OPTIONS]",
-          arguments: [],
-          options: [],
-          rootOptions: [],
-          commands: [],
-        },
-        text: "USAGE tool",
-        stream: "stderr",
-      },
-      { type: "output", kind: "text", text: "line\n" },
-      { type: "output", kind: "json", data: { count: 2n } },
-    ];
-
-    for (const event of events) void printer.print(event);
-
-    expect(stdout).toHaveLength(4);
-    expect(stderr).toHaveLength(4);
-    for (const line of [...stdout, ...stderr]) {
-      expect(line.endsWith("\n")).toBe(true);
-      expect(line.trim().split("\n")).toHaveLength(1);
-      expect(line).not.toContain("\u001b");
-      expect(() => JSON.parse(line)).not.toThrow();
-    }
-    expect(JSON.parse(stdout[0]!)).toMatchObject({ type: "usage", text: "USAGE tool" });
-    expect(JSON.parse(stdout[2]!)).toEqual({ type: "output", kind: "text", text: "line\n" });
-    expect(JSON.parse(stdout[3]!)).toEqual({ type: "output", kind: "json", data: { count: "2" } });
-    expect(JSON.parse(stderr[0]!)).toMatchObject({
-      type: "log",
-      record: { level: "info", kind: "success", properties: { count: 2 } },
-    });
-  });
-
-  it("normalizes cycles, BigInt, Error causes, unsupported values, and hostile properties", () => {
-    const lines: string[] = [];
-    const printer = createJsonPrinter({
-      stderr: { write: (value) => void lines.push(value) },
-    });
-    const cycle: Record<string, unknown> = { big: 12n, missing: undefined };
-    cycle.self = cycle;
-    Object.defineProperty(cycle, "hostile", {
-      enumerable: true,
-      get() {
-        throw new Error("no access");
-      },
-    });
-    const cause = new Error("root");
-    const failure = new Error("outer", { cause });
-    (cause as Error & { cause?: unknown }).cause = failure;
-
-    void printer.print({
-      type: "log",
-      record: {
-        level: "info",
-        kind: "message",
-        category: [],
-        message: "values",
-        rawMessage: "values",
-        properties: { cycle, failure, fn: vi.fn(), symbol: Symbol("value") },
-        timestamp: Number.NaN,
-      },
-    });
-
-    const parsed = JSON.parse(lines[0]!);
-    expect(parsed.record).toMatchObject({
-      timestamp: null,
-      properties: {
-        cycle: {
-          big: "12",
-          missing: "[undefined]",
-          self: "[Circular]",
-          hostile: "[Unserializable]",
-        },
-        failure: { name: "Error", message: "outer", cause: { message: "root" } },
-        fn: "[function:Mock]",
-        symbol: "[symbol:value]",
-      },
-    });
-    expect(parsed.record.properties.failure.cause.cause).toBe("[Circular]");
-  });
-
-  it("normalizes URL, Buffer, typed arrays, toJSON, ANSI keys, and properties independently", () => {
-    const lines: string[] = [];
-    const printer = createJsonPrinter({ stderr: { write: (value) => void lines.push(value) } });
-    const failure = Object.assign(new Error("partial"), { safe: "kept" });
-    Object.defineProperty(failure, "hostile", {
-      enumerable: true,
-      get() {
-        throw new Error("no access");
-      },
-    });
-    const throwingToJSON = {
-      safe: "still here",
-      toJSON() {
-        throw new Error("no JSON");
-      },
-    };
-
-    void printer.print({
-      type: "log",
-      record: {
-        level: "info",
-        kind: "message",
-        category: [],
-        message: "values",
-        rawMessage: "values",
-        properties: {
-          url: new URL("https://example.com/path?q=1"),
-          buffer: Buffer.from([1, 2, 255]),
-          typed: new Uint16Array([3, 65_535]),
-          custom: { toJSON: () => ({ answer: 42, error: new Error("from toJSON") }) },
-          throwingToJSON,
-          "\u001b[31mcolored\u001b[0m": "\u001b[32mgreen\u001b[0m",
-          failure,
-        },
-        timestamp: 1,
-      },
-    });
-
-    const properties = JSON.parse(lines[0]!).record.properties;
-    expect(properties).toMatchObject({
-      url: "https://example.com/path?q=1",
-      buffer: { type: "Buffer", data: [1, 2, 255] },
-      typed: [3, 65_535],
-      custom: {
-        answer: 42,
-        error: { kind: "error", name: "Error", message: "from toJSON" },
-      },
-      throwingToJSON: { safe: "still here", toJSON: "[function:toJSON]" },
-      colored: "green",
-      failure: {
-        kind: "error",
-        name: "Error",
-        message: "partial",
-        properties: { safe: "kept", hostile: "[Unserializable]" },
-      },
-    });
-    expect(Object.keys(properties)).not.toContain("\u001b[31mcolored\u001b[0m");
-  });
-
-  it("keeps a parseable event line when an exotic value resists inspection", () => {
-    const lines: string[] = [];
-    const printer = createJsonPrinter({ stderr: { write: (value) => void lines.push(value) } });
-    const hostile = new Proxy(
-      {},
-      {
-        getPrototypeOf() {
-          throw new Error("no prototype");
-        },
-      },
-    );
-
-    void printer.print({
-      type: "log",
-      record: {
-        level: "info",
-        kind: "message",
-        category: [],
-        message: "hostile",
-        rawMessage: "hostile",
-        properties: { hostile },
-        timestamp: 1,
-      },
-    });
-
-    expect(JSON.parse(lines[0]!)).toMatchObject({
-      type: "log",
-      record: { properties: { hostile: "[Unserializable]" } },
-    });
-  });
-});
-
 describe("exec events", () => {
   const event: PrintEvent = {
     type: "exec",
@@ -1132,23 +997,5 @@ describe("exec events", () => {
     const ascii = memoryWriters();
     void createPrettyPrinter({ color: false, unicode: false, ...ascii.writers }).print(skip);
     expect(ascii.stderr).toEqual(['#  git commit -m "hello world"\n|    cwd: /repo\n']);
-
-    const json = memoryWriters();
-    void createJsonPrinter(json.writers).print(skip);
-    expect(JSON.parse(json.stderr[0]!)).toEqual(skip);
-    expect(JSON.parse(json.stderr[0]!).phase).not.toBe("start");
-  });
-
-  it("writes one JSON event line to stderr", () => {
-    const stdout: string[] = [];
-    const stderr: string[] = [];
-    void createJsonPrinter({
-      stdout: { write: (value) => void stdout.push(value) },
-      stderr: { write: (value) => void stderr.push(value) },
-    }).print(event);
-
-    expect(stdout).toEqual([]);
-    expect(stderr).toHaveLength(1);
-    expect(JSON.parse(stderr[0]!)).toEqual(event);
   });
 });

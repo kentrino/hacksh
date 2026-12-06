@@ -1,8 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn, type ChildProcess } from "node:child_process";
 import type { Readable } from "node:stream";
+import { StringDecoder } from "node:string_decoder";
 import { HackshExecError } from "./errors.ts";
-import type { ExecPrintEvent, OutputFormat } from "./printer.ts";
+import type { ExecOutputPrintEvent, ExecPrintEvent } from "./printer.ts";
 import { TerminalLock } from "./terminal.ts";
 
 type Environment = Readonly<Record<string, string | undefined>>;
@@ -17,8 +18,12 @@ export interface ExecOptions {
   maxBuffer?: number;
   forceKillAfterDelay?: number;
   stdin?: "pipe" | "inherit";
-  stdout?: "pipe" | "inherit";
-  stderr?: "pipe" | "inherit";
+  /**
+   * "pipe" captures only; "inherit" hands the stream to the child; "print" captures and also
+   * shows each line, gray inside the bar, as it arrives.
+   */
+  stdout?: "pipe" | "inherit" | "print";
+  stderr?: "pipe" | "inherit" | "print";
   interactive?: boolean;
   display?: boolean;
   redact?: readonly string[];
@@ -49,7 +54,7 @@ export type ExecFailure = {
   | { reason: "signal"; signal: string }
   | { reason: "spawn"; error: Error }
   | { reason: "timeout" | "aborted" | "output-limit" }
-  | { reason: "json-output" | "non-interactive" | "overlapping" }
+  | { reason: "non-interactive" | "overlapping" }
 );
 
 export type ExecFailureReason = ExecFailure["reason"];
@@ -105,8 +110,8 @@ export type Exec = <const O extends ExecOptions = {}>(
 
 export interface ExecContext {
   env: Environment | undefined;
-  mode: { format: OutputFormat; interactive: boolean };
-  print(event: ExecPrintEvent): void | Promise<void>;
+  mode: { readonly interactive: boolean };
+  print(event: ExecPrintEvent | ExecOutputPrintEvent): void | Promise<void>;
   terminal: TerminalLock;
   /** True while this invocation's stdin read is in progress or stopped before EOF. */
   blocksInheritedStdin?: () => boolean;
@@ -132,9 +137,9 @@ const OPTION_KEYS: ReadonlySet<string> = new Set([
 ] satisfies (keyof ExecOptions)[]);
 
 type TerminationCause = "timeout" | "aborted" | "output-limit";
-type StreamMode = "pipe" | "inherit";
+type StreamMode = "pipe" | "inherit" | "print";
 type ExecStdio = ExecPrintEvent["stdio"];
-type RefusalReason = "aborted" | "json-output" | "non-interactive" | "overlapping";
+type RefusalReason = "aborted" | "non-interactive" | "overlapping";
 
 interface SpawnError extends NodeJS.ErrnoException {
   spawnargs?: readonly string[];
@@ -167,7 +172,6 @@ interface Outcome {
 
 const MAX_DELAY = 2_147_483_647;
 const REFUSAL_MESSAGE = {
-  "json-output": "Command cannot use the terminal in JSON output mode",
   "non-interactive": "Command requires an interactive terminal",
   overlapping: "Command cannot use the terminal while it is in use",
 } as const;
@@ -312,9 +316,13 @@ function parsePlan(file: unknown, args: unknown, options: unknown, context: Exec
   const stdin =
     raw.stdin === undefined ? "pipe" : readEnum(raw.stdin, "stdin", ["pipe", "inherit"]);
   const stdout =
-    raw.stdout === undefined ? "pipe" : readEnum(raw.stdout, "stdout", ["pipe", "inherit"]);
+    raw.stdout === undefined
+      ? "pipe"
+      : readEnum(raw.stdout, "stdout", ["pipe", "inherit", "print"]);
   const stderr =
-    raw.stderr === undefined ? "pipe" : readEnum(raw.stderr, "stderr", ["pipe", "inherit"]);
+    raw.stderr === undefined
+      ? "pipe"
+      : readEnum(raw.stderr, "stderr", ["pipe", "inherit", "print"]);
   if (input !== undefined && stdin === "inherit") {
     throw new TypeError("Exec option `input` cannot be combined with stdin inherit");
   }
@@ -356,7 +364,85 @@ function stripFinalNewline(text: string): string {
   return text;
 }
 
-function collect(stream: Readable, limit: number, onLimit: () => void): () => string {
+const ESCAPE_SEQUENCE =
+  // eslint-disable-next-line no-control-regex
+  /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)?|\u001b[P^_X][^\u001b]*(?:\u001b\\)?|\u001b[ -/]*[0-~]?/g;
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARACTERS = /[\u0000-\u0008\u000a-\u001f\u007f-\u009f]/g;
+
+/** Makes one child line safe to draw: no escape sequences, no control characters. */
+function displayLine(raw: string, secrets: readonly string[]): string {
+  // A bare CR rewrites the line in a terminal, so only the text after the last one is shown.
+  const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+  const visible = line.slice(line.lastIndexOf("\r") + 1);
+  // Strip first, redact last: removing escapes can join the halves of a secret.
+  const clean = visible
+    .replace(ESCAPE_SEQUENCE, "")
+    .replace(/\t/g, "    ")
+    .replace(CONTROL_CHARACTERS, "");
+  return redactValue(clean, secrets);
+}
+
+interface OutputPump {
+  /** Feeds bytes in arrival order. */
+  push(stream: "stdout" | "stderr", chunk: Buffer): void;
+  /** Emits partial tails, then resolves once every line was delivered. Idempotent. */
+  finish(): Promise<void>;
+}
+
+function createOutputPump(plan: ExecPlan, context: ExecContext): OutputPump | undefined {
+  if (plan.stdout !== "print" && plan.stderr !== "print") return undefined;
+  const state = {
+    stdout: { decoder: new StringDecoder("utf8"), tail: "" },
+    stderr: { decoder: new StringDecoder("utf8"), tail: "" },
+  };
+  let chain: Promise<void> = Promise.resolve();
+  let failure: { error: unknown } | undefined;
+  let closed = false;
+  const emit = (stream: "stdout" | "stderr", raw: string) => {
+    // Lines go out one at a time, in arrival order, across both streams.
+    chain = chain.then(async () => {
+      if (failure) return;
+      try {
+        await context.print({ type: "exec-output", stream, text: displayLine(raw, plan.redact) });
+      } catch (error) {
+        failure = { error };
+      }
+    });
+  };
+  const feed = (stream: "stdout" | "stderr", text: string) => {
+    const buffered = state[stream];
+    const parts = (buffered.tail + text).split("\n");
+    buffered.tail = parts.pop() ?? "";
+    for (const part of parts) emit(stream, part);
+  };
+  return {
+    push(stream, chunk) {
+      if (closed || plan[stream] !== "print") return;
+      feed(stream, state[stream].decoder.write(chunk));
+    },
+    async finish() {
+      if (!closed) {
+        closed = true;
+        for (const stream of ["stdout", "stderr"] as const) {
+          const buffered = state[stream];
+          buffered.tail += buffered.decoder.end();
+          if (buffered.tail !== "") emit(stream, buffered.tail);
+          buffered.tail = "";
+        }
+      }
+      await chain;
+      if (failure) throw failure.error;
+    },
+  };
+}
+
+function collect(
+  stream: Readable,
+  limit: number,
+  onLimit: () => void,
+  onChunk?: (chunk: Buffer) => void,
+): () => string {
   const chunks: Buffer[] = [];
   let length = 0;
   let exceeded = false;
@@ -366,9 +452,11 @@ function collect(stream: Readable, limit: number, onLimit: () => void): () => st
     if (chunk.length <= remaining) {
       chunks.push(chunk);
       length += chunk.length;
+      onChunk?.(chunk);
       return;
     }
     chunks.push(chunk.subarray(0, remaining));
+    onChunk?.(chunk.subarray(0, remaining));
     length = limit;
     exceeded = true;
     onLimit();
@@ -433,8 +521,8 @@ function startChild(plan: ExecPlan): ChildProcess | Error {
       windowsHide: true,
       stdio: [
         stdio.stdin === "inherit" ? "inherit" : stdio.stdin === "input" ? "pipe" : "ignore",
-        stdio.stdout,
-        stdio.stderr,
+        stdio.stdout === "print" ? "pipe" : stdio.stdout,
+        stdio.stderr === "print" ? "pipe" : stdio.stderr,
       ],
     });
   } catch (error) {
@@ -443,7 +531,7 @@ function startChild(plan: ExecPlan): ChildProcess | Error {
   }
 }
 
-function runPlan(plan: ExecPlan): Promise<ExecResult> {
+function runPlan(plan: ExecPlan, context: ExecContext): Promise<ExecResult> {
   const outcome: Outcome = { cause: undefined, spawnError: undefined, exit: undefined };
   if (plan.signal.aborted) {
     outcome.cause = "aborted";
@@ -455,7 +543,8 @@ function runPlan(plan: ExecPlan): Promise<ExecResult> {
     return Promise.resolve(toResult(plan.reported, outcome, "", ""));
   }
 
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
+    const pump = createOutputPump(plan, context);
     const stdout = child.stdout;
     const stderr = child.stderr;
     let settled = false;
@@ -467,7 +556,10 @@ function runPlan(plan: ExecPlan): Promise<ExecResult> {
       clearTimeout(timeoutTimer);
       clearTimeout(killTimer);
       plan.signal.removeEventListener("abort", onAbort);
-      resolve(toResult(plan.reported, outcome, readStdout(), readStderr()));
+      const result = toResult(plan.reported, outcome, readStdout(), readStderr());
+      // Resolve only after every line was delivered, so later output cannot appear above them.
+      if (pump) pump.finish().then(() => resolve(result), reject);
+      else resolve(result);
     };
     const release = () => {
       stdout?.destroy();
@@ -487,10 +579,20 @@ function runPlan(plan: ExecPlan): Promise<ExecResult> {
     const onAbort = () => terminate("aborted");
 
     const readStdout = stdout
-      ? collect(stdout, plan.maxBuffer, () => terminate("output-limit"))
+      ? collect(
+          stdout,
+          plan.maxBuffer,
+          () => terminate("output-limit"),
+          pump && ((chunk) => pump.push("stdout", chunk)),
+        )
       : () => "";
     const readStderr = stderr
-      ? collect(stderr, plan.maxBuffer, () => terminate("output-limit"))
+      ? collect(
+          stderr,
+          plan.maxBuffer,
+          () => terminate("output-limit"),
+          pump && ((chunk) => pump.push("stderr", chunk)),
+        )
       : () => "";
     const timeoutTimer =
       plan.timeout === undefined ? undefined : setTimeout(() => terminate("timeout"), plan.timeout);
@@ -541,7 +643,6 @@ function failureMessage(plan: ExecPlan, result: ExecFailure): string {
       return `Command was aborted: ${display}`;
     case "output-limit":
       return `Command output exceeded ${plan.maxBuffer} bytes: ${display}`;
-    case "json-output":
     case "non-interactive":
     case "overlapping":
       return `${REFUSAL_MESSAGE[result.reason]}: ${display}`;
@@ -571,14 +672,7 @@ function complete(plan: ExecPlan, result: ExecResult): ExecResult {
   return result;
 }
 
-function blockedReason(
-  plan: ExecPlan,
-  context: ExecContext,
-  stdio: ExecStdio,
-): "json-output" | "non-interactive" | undefined {
-  const inherited =
-    stdio.stdin === "inherit" || stdio.stdout === "inherit" || stdio.stderr === "inherit";
-  if (context.mode.format === "json" && inherited) return "json-output";
+function blockedReason(plan: ExecPlan, context: ExecContext): "non-interactive" | undefined {
   if (plan.interactive && !context.mode.interactive) return "non-interactive";
   return undefined;
 }
@@ -598,7 +692,7 @@ async function execute(
   }
 
   const stdio = commandStdio(plan);
-  const blocked = blockedReason(plan, context, stdio);
+  const blocked = blockedReason(plan, context);
   if (blocked) return complete(plan, emptyFailure(plan, blocked));
 
   if (stdio.stdin === "inherit" && context.blocksInheritedStdin?.()) {
@@ -635,5 +729,5 @@ export function createExecWithRunner(
 }
 
 export function createExec(context: ExecContext): Exec {
-  return createExecWithRunner(context, runPlan);
+  return createExecWithRunner(context, (plan) => runPlan(plan, context));
 }

@@ -276,7 +276,7 @@ describe("stubbed prompt and exec", () => {
         },
       }),
       [],
-      { exec, output: "json" },
+      { exec },
     );
 
     expect(result.exitCode).toBe(0);
@@ -293,10 +293,10 @@ describe("stubbed prompt and exec", () => {
     ).toEqual(["start", "skip", "start"]);
   });
 
-  it("turns a rejected command into HackshExecError and refuses terminal use in JSON output", async () => {
+  it("turns a rejected command into HackshExecError and runs an inherited stream", async () => {
     let ran = false;
     const exec = createStubExec((call) => {
-      ran = call.file === "tool";
+      ran = true;
       return { stdout: "no\n", stderr: "bad\n", exitCode: call.file === "tool" ? 3 : 0 };
     });
     const rejected = await runTestCommand(
@@ -322,13 +322,10 @@ describe("stubbed prompt and exec", () => {
         },
       }),
       [],
-      { exec, output: "json" },
+      { exec },
     );
-    expect(blocked.exitCode).toBe(1);
-    expect(blocked.error).toMatchObject({
-      result: { reason: "json-output", stdout: "", stderr: "" },
-    });
-    expect(ran).toBe(false);
+    expect(blocked.exitCode).toBe(0);
+    expect(ran).toBe(true);
   });
 });
 

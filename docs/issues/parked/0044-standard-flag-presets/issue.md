@@ -13,7 +13,7 @@ hacksh は予約フラグを増やさない方針をとっており、`--verbose
 # Rules
 
 - どの標準フラグもデフォルトでは予約せず、明示的に合成したコマンド／CLI だけで有効になる。
-- 既存の `<CLI_NAME>_OUTPUT` や `<CLI_NAME>_LOG_LEVEL` の優先順位ルールと矛盾しないようにする。
+- 既存の `<CLI_NAME>_LOG_LEVEL`、`<CLI_NAME>_LOG_FILE`、`<CLI_NAME>_LOG_DIR` の優先順位ルールと矛盾しないようにする。出力形式の `<CLI_NAME>_OUTPUT` は無い。
 
 # Open Decisions
 

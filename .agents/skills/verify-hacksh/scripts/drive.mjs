@@ -46,7 +46,7 @@ for (const name of [options.run, options.label]) {
 }
 
 const environment = { ...process.env, NODE_NO_WARNINGS: "1" };
-for (const key of ["CI", "NO_COLOR", "HACKSH_OUTPUT", ...options.unset]) delete environment[key];
+for (const key of ["CI", "NO_COLOR", ...options.unset]) delete environment[key];
 Object.assign(environment, options.env);
 
 const consumerPath = resolve(consumer);

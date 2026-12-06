@@ -10,8 +10,10 @@ import {
   parseArgs,
   runCommand,
   type ConfigValueOrigin,
+  type HackshPromptErrorReason,
   type HackshUsageErrorOptions,
   type HackshUsageErrorReason,
+  type PromptErrorDetails,
   type UsageErrorDetails,
   type ValidationIssue,
   type ValidationIssueReason,
@@ -19,13 +21,7 @@ import {
   type ValueSource,
 } from "./index.ts";
 import { createPrettyPrinter } from "./pretty.ts";
-import type {
-  HackshPromptErrorReason,
-  HackshUsageErrorReason as PrinterUsageReason,
-  PromptErrorDetails,
-  UsageErrorDetails as PrinterUsageDetails,
-  ValidationIssueReason as PrinterValidationReason,
-} from "./printer-api.ts";
+import type { HackshErrorSummary } from "./printer-api.ts";
 
 const printer = { print: () => undefined };
 
@@ -40,12 +36,20 @@ async function rejection(invocation: Promise<unknown>): Promise<ValidationError>
 }
 
 describe("structured error exports", () => {
-  it("exports the usage and validation contracts from the command and printer entries", () => {
-    expectTypeOf<HackshUsageErrorReason>().toEqualTypeOf<PrinterUsageReason>();
-    expectTypeOf<UsageErrorDetails>().toEqualTypeOf<PrinterUsageDetails>();
-    expectTypeOf<ValidationIssueReason>().toEqualTypeOf<PrinterValidationReason>();
+  it("shares root error details with printer summaries", () => {
+    expectTypeOf<HackshErrorSummary["usage"]>().toEqualTypeOf<UsageErrorDetails | undefined>();
+    expectTypeOf<HackshUsageError["usage"]>().toEqualTypeOf<UsageErrorDetails | undefined>();
+    expectTypeOf<HackshUsageError["reason"]>().toEqualTypeOf<
+      HackshUsageErrorReason | (string & {}) | undefined
+    >();
+    expectTypeOf<HackshPromptError["reason"]>().toEqualTypeOf<HackshPromptErrorReason>();
+    expectTypeOf<HackshErrorSummary["prompt"]>().toEqualTypeOf<PromptErrorDetails | undefined>();
     expectTypeOf<ValidationIssue["config"]>().toEqualTypeOf<ConfigValueOrigin | undefined>();
     expectTypeOf<ValidationIssueSummary["config"]>().toEqualTypeOf<ValidationIssue["config"]>();
+    expectTypeOf<ValidationIssueSummary["reason"]>().toEqualTypeOf<ValidationIssueReason>();
+    expectTypeOf<HackshErrorSummary["issues"]>().toEqualTypeOf<
+      readonly ValidationIssueSummary[] | undefined
+    >();
     expectTypeOf<ConfigValueOrigin>().toEqualTypeOf<
       Omit<Extract<ValueSource, { kind: "config" }>, "kind">
     >();

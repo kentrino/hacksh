@@ -11,6 +11,7 @@ import type {
   SelectPromptState,
   TerminalInput,
   TextPromptState,
+  WaitEnd,
   WaitPromptState,
 } from "./printer.ts";
 import { TerminalLock, type TerminalOwner } from "./terminal.ts";
@@ -49,7 +50,13 @@ export interface TextOptions {
 }
 
 export interface WaitOptions {
-  message?: string;
+  message: string;
+  /**
+   * How the wait ends on an animated terminal.
+   * "done" (default) settles the message into one line: a completion line, or a failure line
+   * when the work threw or the wait was aborted. "vanish" erases the line in every case.
+   */
+  end?: WaitEnd;
 }
 
 export interface Prompter {
@@ -61,7 +68,7 @@ export interface Prompter {
   ): Promise<TItem["value"]>;
   confirm(options: ConfirmOptions): Promise<boolean>;
   text(options: TextOptions): Promise<string>;
-  wait<T>(work: () => T | Promise<T>, options?: WaitOptions): Promise<T>;
+  wait<T>(work: () => T | Promise<T>, options: WaitOptions): Promise<T>;
 }
 
 interface Key {
@@ -432,8 +439,8 @@ export class PromptController implements Prompter {
     }
   }
 
-  async wait<T>(work: () => T | Promise<T>, options?: WaitOptions): Promise<T> {
-    const message = options?.message === undefined ? "待機中" : options.message;
+  async wait<T>(work: () => T | Promise<T>, options: WaitOptions): Promise<T> {
+    const message = options?.message;
     const prompt = details("wait", message);
     validateMessage("wait", message);
     if (typeof work !== "function") {
@@ -452,10 +459,14 @@ export class PromptController implements Prompter {
     let rendering = Promise.resolve();
     let closing: Promise<void> | undefined;
     let failure: unknown;
+    let succeeded = false;
+    const end: WaitEnd | undefined = options.end;
     const state = (status: PromptStatus): WaitPromptState => ({
       kind: "wait",
       message,
       status,
+      ...(status === "closed" && end !== undefined ? { end } : {}),
+      ...(status === "closed" && !succeeded ? { failed: true } : {}),
       ...(this.#interactive ? { frame } : {}),
     });
     const recordFailure = (error: unknown): void => {
@@ -495,7 +506,9 @@ export class PromptController implements Prompter {
       await rendering;
       if (failure !== undefined) throw failure;
       if (this.#interactive) timer = setTimeout(tick, 80);
-      outcome = { ok: true, value: await work() };
+      const value = await work();
+      succeeded = failure === undefined;
+      outcome = { ok: true, value };
     } catch (error) {
       outcome = { ok: false, error };
     } finally {

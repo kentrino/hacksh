@@ -12,8 +12,7 @@ import {
   type UsageArgumentSummary,
   type UsageOptionSummary,
 } from "./index.ts";
-import type { InputValueType as PrinterInputValueType } from "./printer-api.ts";
-import type { PrintEvent } from "./printer.ts";
+import type { PrintEvent, UsagePrintEvent } from "./printer-api.ts";
 import { resolveCommandRoute } from "./run.ts";
 
 type ShapeCase = {
@@ -48,7 +47,7 @@ describe("describeCommandTree", () => {
     expectTypeOf(describeCommandTree).returns.toEqualTypeOf<CommandTreeNode>();
     expectTypeOf<UsageOptionSummary["opaque"]>().toEqualTypeOf<boolean>();
     expectTypeOf<UsageArgumentSummary["valueType"]>().toEqualTypeOf<InputValueType | undefined>();
-    expectTypeOf<PrinterInputValueType>().toEqualTypeOf<InputValueType>();
+    expectTypeOf<UsagePrintEvent["usage"]>().toEqualTypeOf<ReturnType<typeof summarizeUsage>>();
   });
 
   it("includes hidden commands, resolved inheritance, and invocation paths", () => {

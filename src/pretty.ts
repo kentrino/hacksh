@@ -7,6 +7,7 @@ import {
   type AutocompletePromptState,
   type ConfirmPromptState,
   type OutputPrintEvent,
+  type ExecOutputPrintEvent,
   type OutputWriter,
   type Printer,
   type PrintEvent,
@@ -15,10 +16,13 @@ import {
   type StreamColors,
   type TerminalOutput,
   type TextPromptState,
+  type WaitPromptState,
 } from "./printer.ts";
 import { normalizeJson } from "./serialization.ts";
 
 type DecoratedEvent = Exclude<PrintEvent, OutputPrintEvent>;
+/** Events drawn with a mark and the generic line layout; child output has its own renderer. */
+type MarkedEvent = Exclude<DecoratedEvent, ExecOutputPrintEvent>;
 
 type PrettyMark =
   | LogLevel
@@ -171,7 +175,7 @@ function outputText(event: OutputPrintEvent): string {
   return `${JSON.stringify(normalizeJson(event.data), null, 2)}\n`;
 }
 
-function eventMark(event: DecoratedEvent): PrettyMark {
+function eventMark(event: MarkedEvent): PrettyMark {
   if (event.type === "usage") return "usage";
   if (event.type === "version") return "version";
   if (event.type === "error") return "errorEvent";
@@ -183,7 +187,7 @@ function eventMark(event: DecoratedEvent): PrettyMark {
   return event.record.kind === "message" ? event.record.level : event.record.kind;
 }
 
-function eventLines(event: DecoratedEvent): string[] {
+function eventLines(event: MarkedEvent): string[] {
   switch (event.type) {
     case "usage":
       return event.text.split("\n");
@@ -433,6 +437,10 @@ export function createPrettyPrinter(options: PrettyPrinterOptions): Printer {
       if (event.prompt.kind === "select") return renderSelect(event.prompt, color);
       if (event.prompt.kind === "text") return renderText(event.prompt, color);
     }
+    if (event.type === "exec-output") {
+      const bar = colorize(color, "gray", symbols.bar);
+      return `${bar}${event.text ? `  ${colorize(color, "gray", event.text)}` : ""}`;
+    }
     const mark = eventMark(event);
     const lines = eventLines(event);
     const firstPrefix =
@@ -443,6 +451,14 @@ export function createPrettyPrinter(options: PrettyPrinterOptions): Printer {
     return lines
       .map((line, index) => `${index === 0 ? firstPrefix : barPrefix}${line ? `  ${line}` : ""}`)
       .join("\n");
+  }
+
+  function settledWait(prompt: WaitPromptState): string {
+    const mark = prompt.failed ? "fatal" : "success";
+    const style = prompt.failed ? "red" : markStyles.success;
+    const bar = colorize(colors.stdout, "gray", symbols.bar);
+    const text = prompt.message.split("\n").join(`\n${bar}  `);
+    return `${colorize(colors.stdout, style, symbols.marks[mark])}  ${text}\n`;
   }
 
   function eraseActivePrompt(): string {
@@ -463,10 +479,12 @@ export function createPrettyPrinter(options: PrettyPrinterOptions): Printer {
     return `${rendered}\n${up > 0 ? `\u001b[${up}A` : ""}\u001b[${cursor.column + 1}G\u001b[?25${cursor.visible ? "h" : "l"}`;
   }
 
-  function finishActivePrompt(): string {
+  function finishActivePrompt(railOnFinish = true): string {
     const restore = activePrompt?.cursor ? "\u001b[?25h" : "";
     const rail =
-      activePrompt?.kind === "wait" ? `${colorize(colors.stdout, "gray", symbols.bar)}\n` : "";
+      activePrompt?.kind === "wait" && railOnFinish
+        ? `${colorize(colors.stdout, "gray", symbols.bar)}\n`
+        : "";
     activePrompt = undefined;
     return `${restore}${rail}`;
   }
@@ -499,8 +517,13 @@ export function createPrettyPrinter(options: PrettyPrinterOptions): Printer {
       if (event.type === "prompt") {
         const erase = eraseActivePrompt();
         if (event.prompt.status === "closed") {
-          const restore = finishActivePrompt();
-          if (erase || restore) stdout.write(`${erase}${restore}`);
+          const wasWait = activePrompt?.kind === "wait";
+          const restore = finishActivePrompt(false);
+          const settled =
+            wasWait && erase && event.prompt.kind === "wait" && event.prompt.end !== "vanish"
+              ? settledWait(event.prompt)
+              : "";
+          if (erase || restore || settled) stdout.write(`${erase}${restore}${settled}`);
           return;
         }
         if (event.prompt.status === "submitted") {

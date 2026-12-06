@@ -28,7 +28,7 @@ import {
   type LogDirDestination,
   type LogFileDestination,
   type LogFileFormat,
-  type LogLevel as MainLogLevel,
+  type LogLevel,
   type LogRunInfo,
   type Output,
   type RunCommandOptions,
@@ -37,29 +37,29 @@ import {
   type CommandContext,
   type LoadedConfig,
   type ShowUsageOptions,
+  type UsageOptionSummary,
 } from "./index.ts";
 import type { AutocompleteOptions, Prompter, SelectOption, SelectOptions } from "./index.ts";
 import type { EmptyArgs } from "./schema.ts";
 import {
   createPrettyPrinter,
+  resolveTerminalMode,
   type AutocompletePromptState,
   type ExecPrintEvent,
   type Printer,
   type HackshErrorKind,
   type LogKind,
-  type LogLevel,
   type LogPrintEvent,
   type LogProperties,
   type LogRecord,
-  type OutputMode,
-  type OutputPreference,
   type PrettyPrinterOptions,
   type PrintEvent,
   type PromptPrintEvent,
   type PromptState,
+  type ResolveTerminalModeOptions,
   type TerminalInput,
+  type TerminalMode,
   type TerminalOutput,
-  type UsageOptionSummary,
 } from "./printer-api.ts";
 
 describe("argument metadata types", () => {
@@ -440,17 +440,21 @@ describe("public logger API", () => {
         >().toEqualTypeOf<never>();
         expectTypeOf(prompt.confirm({ message: "Continue?" })).toEqualTypeOf<Promise<boolean>>();
         expectTypeOf(prompt.text({ message: "Name" })).toEqualTypeOf<Promise<string>>();
-        expectTypeOf(prompt.wait(async () => ({ count: 3 }))).toEqualTypeOf<
-          Promise<{ count: number }>
-        >();
-        expectTypeOf(prompt.wait(() => "ready" as const)).toEqualTypeOf<Promise<"ready">>();
+        expectTypeOf(
+          prompt.wait(async () => ({ count: 3 }), { message: "Counting" }),
+        ).toEqualTypeOf<Promise<{ count: number }>>();
+        const work = () => "ready" as const;
+        expectTypeOf(prompt.wait(work, { message: "Loading" })).toEqualTypeOf<Promise<"ready">>();
+        // @ts-expect-error wait requires an options argument
+        void prompt.wait(work);
+        // @ts-expect-error wait options require a message
+        void prompt.wait(work, {});
       },
     });
 
     expectTypeOf<LogLevel>().toEqualTypeOf<
       "trace" | "debug" | "info" | "warning" | "error" | "fatal"
     >();
-    expectTypeOf<MainLogLevel>().toEqualTypeOf<LogLevel>();
     expectTypeOf<LogFileFormat>().toEqualTypeOf<"jsonl" | "text">();
     expectTypeOf<RunCommandOptions["logLevel"]>().toEqualTypeOf<LogLevel | undefined>();
     expectTypeOf<RunMainOptions["logLevel"]>().toEqualTypeOf<LogLevel | undefined>();
@@ -724,11 +728,7 @@ describe("public exec API", () => {
           // @ts-expect-error hacksh-initiated terminations carry no exit details
           void result.exitCode;
         }
-        if (
-          result.reason === "json-output" ||
-          result.reason === "non-interactive" ||
-          result.reason === "overlapping"
-        ) {
+        if (result.reason === "non-interactive" || result.reason === "overlapping") {
           expectTypeOf(result.stdout).toEqualTypeOf<string>();
           // @ts-expect-error terminal refusals carry no exit details
           void result.exitCode;
@@ -743,7 +743,6 @@ describe("public exec API", () => {
       | "timeout"
       | "aborted"
       | "output-limit"
-      | "json-output"
       | "non-interactive"
       | "overlapping"
     >();
@@ -817,15 +816,31 @@ describe("public usage API", () => {
     }
   });
 
-  it("exposes stable output selection contracts", () => {
-    expectTypeOf<RunCommandOptions["output"]>().toEqualTypeOf<OutputPreference | undefined>();
-    expectTypeOf<RunMainOptions["output"]>().toEqualTypeOf<OutputPreference | undefined>();
-    expectTypeOf<OutputMode>().toEqualTypeOf<{
-      format: "pretty" | "json";
-      interactive: boolean;
-      color: { stdout: boolean; stderr: boolean };
+  it("exposes terminal mode separately from printer and run options", () => {
+    expectTypeOf<TerminalMode>().toEqualTypeOf<{
+      readonly interactive: boolean;
+      readonly color: { stdout: boolean; stderr: boolean };
     }>();
-    expectTypeOf<RunCommandOptions["unicode"]>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<ResolveTerminalModeOptions>().toEqualTypeOf<{
+      readonly env?: Readonly<Record<string, string | undefined>>;
+      readonly stdinIsTTY?: boolean;
+      readonly stdoutIsTTY?: boolean;
+      readonly stderrIsTTY?: boolean;
+    }>();
+    expectTypeOf(resolveTerminalMode).toEqualTypeOf<
+      (options?: ResolveTerminalModeOptions) => TerminalMode
+    >();
+    type RunOutputFields = {
+      env?: Readonly<Record<string, string | undefined>>;
+      log?: LogDestination | readonly LogDestination[];
+      logLevel?: LogLevel;
+      stdin?: TerminalInput;
+      stdout?: TerminalOutput;
+      stderr?: TerminalOutput;
+      unicode?: boolean;
+    };
+    expectTypeOf<Pick<RunCommandOptions, keyof RunOutputFields>>().toEqualTypeOf<RunOutputFields>();
+    expectTypeOf<Pick<RunMainOptions, keyof RunOutputFields>>().toEqualTypeOf<RunOutputFields>();
     expectTypeOf<PrettyPrinterOptions>().toEqualTypeOf<{
       color: boolean | { stdout: boolean; stderr: boolean };
       unicode: boolean;

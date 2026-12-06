@@ -79,7 +79,6 @@ async function run(
   options: Parameters<typeof runCommand>[2] = {},
 ): Promise<unknown> {
   return runCommand(command, [], {
-    output: "pretty",
     env: {},
     stdin: pipedInput(),
     stdout: { isTTY: false, write: () => undefined },
@@ -99,7 +98,7 @@ describe("exec display", () => {
     });
     const exec = createExec({
       env: undefined,
-      mode: { format: "pretty", interactive: false },
+      mode: { interactive: false },
       terminal: new TerminalLock(),
       signal: new AbortController().signal,
       print: async (event) => {
@@ -130,11 +129,9 @@ describe("exec display", () => {
     expect(existsSync(marker)).toBe(true);
   });
 
-  it("reports the start event through a capturing printer and a JSON printer", async () => {
+  it("reports the start event through a capturing printer", async () => {
     const directory = await temporaryDirectory();
     const events: PrintEvent[] = [];
-    const stdout: string[] = [];
-    const stderr: string[] = [];
     const args = script("process.stdout.write('child-marker')");
     const command = defineCommand({
       async run({ exec }) {
@@ -153,29 +150,6 @@ describe("exec display", () => {
         interactive: false,
       },
     ]);
-
-    const jsonCommand = defineCommand({
-      async run({ exec }) {
-        const captured = await exec(node, args);
-        expect(captured.stdout).toBe("child-marker");
-      },
-    });
-    await expect(
-      run(jsonCommand, {
-        output: "json",
-        stdout: { write: (text: string) => void stdout.push(text) },
-        stderr: { write: (text: string) => void stderr.push(text) },
-      }),
-    ).resolves.toBe(0);
-    expect(stdout).toEqual([]);
-    expect(stderr).toHaveLength(1);
-    expect(JSON.parse(stderr[0]!)).toEqual({
-      type: "exec",
-      phase: "start",
-      command: { file: node, args },
-      stdio: { stdin: "ignore", stdout: "pipe", stderr: "pipe" },
-      interactive: false,
-    });
   });
 
   it("emits nothing when display is false", async () => {
@@ -341,54 +315,24 @@ describe("exec terminal use", () => {
     await run(command);
   });
 
-  it("refuses inherited streams in JSON mode without spawning", async () => {
+  it("inherits a stream under CI and still starts the child", async () => {
     const directory = await temporaryDirectory();
     const marker = join(directory, "spawned");
-    const stderr: string[] = [];
     const command = defineCommand({
       async run({ exec }) {
         const result = await exec(node, markerScript(marker), {
           stdout: "inherit",
-          interactive: true,
           reject: false,
         });
-        expect(result).toMatchObject({
-          status: "failed",
-          reason: "json-output",
-          stdout: "",
-          stderr: "",
-        });
+        expect(result).toMatchObject({ status: "succeeded", stdout: "", stderr: "", exitCode: 0 });
       },
     });
 
-    await expect(
-      run(command, {
-        output: "json",
-        stdout: { write: () => undefined },
-        stderr: { write: (text: string) => void stderr.push(text) },
-      }),
-    ).resolves.toBe(0);
-    expect(stderr).toEqual([]);
-    await expectUnspawned(marker);
-
-    const thrown = await rejection(
-      run(
-        defineCommand({
-          async run({ exec }) {
-            await exec(node, markerScript(marker), { stdin: "inherit" });
-            return;
-          },
-        }),
-        { output: "json" },
-      ),
-    );
-    expect(thrown.message.startsWith("Command cannot use the terminal in JSON output mode: ")).toBe(
-      true,
-    );
-    expect(thrown.result).toMatchObject({ reason: "json-output", stdout: "", stderr: "" });
+    await expect(run(command, { env: { CI: "1" } })).resolves.toBe(0);
+    expect(existsSync(marker)).toBe(true);
   });
 
-  it("refuses an already aborted signal before a JSON terminal refusal", async () => {
+  it("refuses an already aborted signal before starting the child", async () => {
     const directory = await temporaryDirectory();
     const marker = join(directory, "spawned");
     const events: PrintEvent[] = [];
@@ -409,7 +353,7 @@ describe("exec terminal use", () => {
       },
     });
 
-    await expect(run(command, { output: "json", printer: recordPrinter(events) })).resolves.toBe(0);
+    await expect(run(command, { printer: recordPrinter(events) })).resolves.toBe(0);
     expect(events).toEqual([]);
     await expectUnspawned(marker);
   });
@@ -593,10 +537,10 @@ describe("exec dry-run display", () => {
     await expectUnspawned(marker);
   });
 
-  it("emits phase skip in JSON mode for a terminal dry-run", async () => {
+  it("emits a typed skip event for a terminal dry-run", async () => {
     const directory = await temporaryDirectory();
     const marker = join(directory, "spawned");
-    const stderr: string[] = [];
+    const events: PrintEvent[] = [];
     const args = markerScript(marker);
     const command = defineCommand({
       async run({ exec }) {
@@ -615,19 +559,16 @@ describe("exec dry-run display", () => {
       },
     });
 
-    await run(command, {
-      output: "json",
-      stdout: { write: () => undefined },
-      stderr: { write: (text: string) => void stderr.push(text) },
-    });
-    expect(stderr).toHaveLength(1);
-    expect(JSON.parse(stderr[0]!)).toEqual({
-      type: "exec",
-      phase: "skip",
-      command: { file: node, args, cwd: directory },
-      stdio: { stdin: "inherit", stdout: "inherit", stderr: "inherit" },
-      interactive: true,
-    });
+    await run(command, { env: { CI: "1" }, printer: recordPrinter(events) });
+    expect(events).toEqual([
+      {
+        type: "exec",
+        phase: "skip",
+        command: { file: node, args, cwd: directory },
+        stdio: { stdin: "inherit", stdout: "inherit", stderr: "inherit" },
+        interactive: true,
+      },
+    ]);
     await expectUnspawned(marker);
   });
 
@@ -638,7 +579,7 @@ describe("exec dry-run display", () => {
     expect(terminal.acquire("prompt")).toBe(true);
     const bound = createExec({
       env: undefined,
-      mode: { format: "pretty", interactive: true },
+      mode: { interactive: true },
       print: () => undefined,
       terminal,
       signal: new AbortController().signal,

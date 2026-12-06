@@ -90,15 +90,16 @@ describe("real process behavior", () => {
     expect(result.stderr).toContain("USAGE exit-fixture [OPTIONS]");
   });
 
-  it("leaves invalid output configuration to the runtime without executing or JSON reporting", () => {
-    const result = spawnSync(process.execPath, ["src/fixtures/exit-cli.ts", "--count", "3"], {
+  it("prints uncolored help under CI without an NDJSON envelope", () => {
+    const result = spawnSync(process.execPath, ["src/fixtures/exit-cli.ts", "--help"], {
       encoding: "utf8",
-      env: { ...process.env, EXIT_FIXTURE_OUTPUT: "JSON" },
+      env: { ...process.env, CI: "1" },
     });
-    expect(result.status).toBe(1);
-    expect(result.stdout).toBe("");
-    expect(result.stderr).toMatch(/^TypeError:/m);
-    expect(result.stderr).not.toContain('{"type":"error"');
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("USAGE exit-fixture");
+    expect(result.stdout).not.toContain("\u001b[");
+    expect(result.stdout).not.toContain('{"type":');
+    expect(result.stderr).toBe("");
   });
 
   async function signalFixture(args: string[], signals: NodeJS.Signals[]): Promise<number | null> {

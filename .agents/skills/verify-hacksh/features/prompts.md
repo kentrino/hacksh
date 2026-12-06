@@ -1,6 +1,6 @@
 # Prompts
 
-`prompt.select`, `prompt.confirm`, and `prompt.text` on the command context ask the user for input when the mode is interactive (pretty, no `CI`, TTY stdin and stdout). The logger only emits logs; prompts use the same print queue, terminal lock, and abort signal as the rest of the invocation. Active prompts redraw in place and collapse to one `✔` result line. Text re-prompts while `validate` returns a message. Ctrl-C or Escape cancels and `runMain` exits 130. In any non-interactive mode a prompt fails immediately with `reason: non-interactive` and exit 1.
+`prompt.select`, `prompt.confirm`, and `prompt.text` on the command context require TTY stdin and stdout and an unset or empty `CI`. Prompts share the invocation's print queue, terminal lock, and abort signal. The built-in renderer redraws active prompts in place and collapses a completed prompt to one `✔` result line. Text re-prompts while `validate` returns a message. Ctrl-C or Escape cancels and `runMain` exits 130. In a non-interactive invocation, an input prompt fails without waiting for input with `reason: non-interactive` and exit 1.
 
 ## Sub-features
 
@@ -10,14 +10,14 @@
 - `prompt-confirm` accepts `y`, `n`, or Enter (initial value, else No).
 - `prompt-text` shows the placeholder, edits input, and retries on a validation message.
 - `prompt-cancel` cancels on Ctrl-C or Escape with `Prompt cancelled` and exit 130.
-- `prompt-noninteractive` fails without waiting when stdin is not a TTY, in JSON mode, or with `CI`.
+- `prompt-noninteractive` fails without waiting when stdin or stdout is not a TTY or when `CI` is non-empty.
 - `prompt-redraw` wraps and erases correctly at narrow widths.
 
 ## How to get to it (user POV)
 
 - Run `demo ask` in a terminal and answer the three prompts.
 - Press Ctrl-C at any prompt.
-- Run `demo ask` with stdin redirected, in CI, or with `HACKSH_OUTPUT=json`.
+- Run `demo ask` with stdin redirected or with `CI=1`.
 
 ## Driving it with drive.mjs
 

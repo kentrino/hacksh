@@ -21,9 +21,7 @@ describe("invocation output selection", () => {
     });
 
     await expect(
-      runCommand(command, ["--output", "file", "--json", "--log-format", "compact"], {
-        output: "pretty",
-      }),
+      runCommand(command, ["--output", "file", "--json", "--log-format", "compact"]),
     ).resolves.toBe(0);
     expect(run).toHaveBeenCalledOnce();
   });
@@ -63,7 +61,6 @@ describe("invocation output selection", () => {
 
     await expect(
       runCommand(command, [], {
-        output: "json",
         env: {},
         stdout: {
           write: () => {
@@ -75,20 +72,7 @@ describe("invocation output selection", () => {
     expect(after).toHaveBeenCalledOnce();
   });
 
-  it("rejects invalid output settings before routing or execution", async () => {
-    const run = vi.fn(() => undefined);
-    const command = defineCommand({ name: "my-cli", run });
-
-    await expect(runCommand(command, [], { output: "yaml" as "json", env: {} })).rejects.toThrow(
-      "Invalid output value yaml",
-    );
-    await expect(runCommand(command, [], { env: { MY_CLI_OUTPUT: "xml" } })).rejects.toThrow(
-      "Invalid MY_CLI_OUTPUT value xml",
-    );
-    expect(run).not.toHaveBeenCalled();
-  });
-
-  it("ignores HACKSH_OUTPUT and runtime env vars for unnamed commands", async () => {
+  it("writes text logs under CI for named and unnamed commands", async () => {
     const namedLines: string[] = [];
     await expect(
       runCommand(
@@ -100,7 +84,7 @@ describe("invocation output selection", () => {
         }),
         [],
         {
-          env: { HACKSH_OUTPUT: "json" },
+          env: { CI: "1", MY_CLI_OUTPUT: "json" },
           stdout: { isTTY: false, write: () => undefined },
           stderr: { isTTY: false, write: (text) => void namedLines.push(text) },
         },
@@ -119,7 +103,7 @@ describe("invocation output selection", () => {
         }),
         [],
         {
-          env: { HACKSH_OUTPUT: "json", MY_CLI_OUTPUT: "json" },
+          env: { CI: "1" },
           stdout: { isTTY: false, write: () => undefined },
           stderr: { isTTY: false, write: (text) => void unnamedLines.push(text) },
         },
@@ -147,7 +131,7 @@ describe("invocation output selection", () => {
     await expect(runCommand(invalidSubName, ["foo"])).rejects.toThrow(TypeError);
   });
 
-  it("runs identical command code with pretty and JSON output", async () => {
+  it("runs the same command through a custom printer and CI text output", async () => {
     const results: string[] = [];
     const run = vi.fn(({ logger }) => {
       logger.info("same {mode}", { mode: "code" });
@@ -157,7 +141,6 @@ describe("invocation output selection", () => {
     const events: PrintEvent[] = [];
     await expect(
       runCommand(command, [], {
-        output: "pretty",
         printer: { print: (event) => void events.push(event) },
       }),
     ).resolves.toBe(0);
@@ -165,23 +148,21 @@ describe("invocation output selection", () => {
     const lines: string[] = [];
     await expect(
       runCommand(command, [], {
-        output: "json",
-        env: {},
+        env: { CI: "1" },
         stdout: { isTTY: false, write: () => undefined },
-        stderr: { write: (value) => void lines.push(value) },
+        stderr: { isTTY: true, write: (value) => void lines.push(value) },
       }),
     ).resolves.toBe(0);
 
     expect(run).toHaveBeenCalledTimes(2);
     expect(results).toEqual(["ran", "ran"]);
     expect(events[0]).toMatchObject({ type: "log", record: { message: "same code" } });
-    expect(JSON.parse(lines[0]!)).toMatchObject({
-      type: "log",
-      record: { message: "same code" },
-    });
+    expect(lines.join("")).toContain("same code");
+    expect(lines.join("")).not.toContain('{"type":');
+    expect(lines.join("")).not.toContain("\u001b[");
   });
 
-  it("applies resolved color and Unicode configuration only to pretty output", async () => {
+  it("applies color, Unicode, and CI to text output", async () => {
     const command = defineCommand({
       run({ logger }) {
         logger.success("done");
@@ -190,151 +171,100 @@ describe("invocation output selection", () => {
     });
     const colored: string[] = [];
     const ascii: string[] = [];
-    const json: string[] = [];
+    const ci: string[] = [];
 
     const stdout = { isTTY: true, write: () => undefined };
     await runCommand(command, [], {
-      output: "pretty",
       env: {},
       stdout,
       stderr: { isTTY: true, write: (text) => void colored.push(text) },
     });
     await runCommand(command, [], {
-      output: "pretty",
       unicode: false,
       env: { NO_COLOR: "1" },
       stdout,
       stderr: { isTTY: true, write: (text) => void ascii.push(text) },
     });
     await runCommand(command, [], {
-      output: "json",
       unicode: false,
-      env: {},
+      env: { CI: "1" },
       stdout,
-      stderr: { isTTY: true, write: (text) => void json.push(text) },
+      stderr: { isTTY: true, write: (text) => void ci.push(text) },
     });
 
     expect(colored[0]).toContain("\u001b[");
     expect(colored[0]).toContain("✔");
     expect(ascii).toEqual(["+  done\n"]);
-    expect(JSON.parse(json[0]!)).toMatchObject({
-      type: "log",
-      record: { kind: "success", message: "done" },
-    });
-    expect(json[0]).not.toContain("\u001b[");
+    expect(ci).toEqual(["+  done\n"]);
+    expect(ci[0]).not.toContain("\u001b[");
   });
 
-  it.each([
-    { output: "YAML" as "json", env: {}, message: "Invalid output value YAML" },
-    { env: { MY_CLI_OUTPUT: "JSON" }, message: "Invalid MY_CLI_OUTPUT value JSON" },
-  ])(
-    "rejects invalid output without fallback reporting: $message",
-    async ({ message, ...options }) => {
-      const stdout: string[] = [];
-      const stderr: string[] = [];
-      const run = vi.fn();
-      const onError = vi.fn();
-      const exit = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
-        throw new Error(`exit:${code}`);
-      }) as never);
+  it("renders help and validation errors as uncolored text under CI", async () => {
+    const help: string[] = [];
+    await expect(
+      runCommand(defineCommand({ name: "tool", description: "Example" }), ["--help"], {
+        env: { CI: "1" },
+        stdout: { isTTY: true, write: (text) => void help.push(text) },
+        stderr: { isTTY: true, write: () => undefined },
+      }),
+    ).resolves.toBe(0);
+    const helpText = help.join("");
+    expect(helpText).toContain("USAGE tool");
+    expect(helpText).not.toContain("\u001b[");
+    expect(helpText).not.toContain('{"type":');
 
-      await expect(
-        runMain(defineCommand({ name: "my-cli", run }), {
-          argv: [],
-          ...options,
-          onError,
-          stdout: { isTTY: true, write: (value) => void stdout.push(value) },
-          stderr: { write: (value) => void stderr.push(value) },
-        }),
-      ).rejects.toMatchObject({ name: "TypeError", message: expect.stringContaining(message) });
-
-      expect(run).not.toHaveBeenCalled();
-      expect(onError).not.toHaveBeenCalled();
-      expect(exit).not.toHaveBeenCalled();
-      expect(stdout).toEqual([]);
-      expect(stderr).toEqual([]);
-    },
-  );
-
-  it.each([
-    { output: "yaml" as "json", env: {}, message: "Invalid output value yaml" },
-    { env: { MY_CLI_OUTPUT: "JSON" }, message: "Invalid MY_CLI_OUTPUT value JSON" },
-  ])(
-    "does not hand invalid configuration to a printer or onError: $message",
-    async ({ message, ...options }) => {
-      const run = vi.fn();
-      const print = vi.fn();
-      const onError = vi.fn(async () => {
-        throw new Error("must not report");
-      });
-      const exit = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
-        throw new Error(`exit:${code}`);
-      }) as never);
-
-      await expect(
-        runMain(defineCommand({ name: "my-cli", run }), {
-          argv: [],
-          ...options,
-          printer: { print },
-          onError,
-        }),
-      ).rejects.toMatchObject({ name: "TypeError", message: expect.stringContaining(message) });
-
-      expect(run).not.toHaveBeenCalled();
-      expect(print).not.toHaveBeenCalled();
-      expect(onError).not.toHaveBeenCalled();
-      expect(exit).not.toHaveBeenCalled();
-    },
-  );
-
-  it("uses the resolved JSON mode for routing and validation errors before run", async () => {
     const stdout: string[] = [];
     const stderr: string[] = [];
     vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
       throw new Error(`exit:${code}`);
     }) as never);
     const run = vi.fn(() => undefined);
-    const command = defineCommand({
-      name: "tool",
-      args: z.object({ count: z.coerce.number() }),
-      run,
-    });
-
     await expect(
-      runMain(command, {
-        argv: ["--count", "invalid"],
-        output: "pretty",
-        env: { TOOL_OUTPUT: "json" },
-        stdin: {
-          isTTY: true,
-          on: () => undefined,
-          removeListener: () => undefined,
-          resume: () => undefined,
-          pause: () => undefined,
+      runMain(
+        defineCommand({
+          name: "tool",
+          args: z.object({ count: z.coerce.number() }),
+          run,
+        }),
+        {
+          argv: ["--count", "invalid"],
+          env: { CI: "1" },
+          stdout: { isTTY: false, write: (value) => void stdout.push(value) },
+          stderr: { isTTY: false, write: (value) => void stderr.push(value) },
         },
-        stdout: {
-          isTTY: false,
-          write: (value) => void stdout.push(value),
-        },
-        stderr: {
-          write: (value) => void stderr.push(value),
-        },
-      }),
+      ),
     ).rejects.toThrow("exit:1");
 
+    const errorText = stderr.join("");
     expect(run).not.toHaveBeenCalled();
     expect(stdout).toEqual([]);
-    expect(stderr).toHaveLength(2);
-    expect(stderr.map((line) => JSON.parse(line).type)).toEqual(["error", "usage"]);
-    expect(JSON.parse(stderr[0]!)).toMatchObject({
-      error: {
-        name: "HackshValidationError",
-        issues: [{ arg: "--count", code: "invalid_type" }],
-      },
-    });
+    expect(errorText).toContain("--count");
+    expect(errorText).toContain("USAGE tool");
+    expect(errorText).not.toContain("\u001b[");
+    expect(errorText).not.toContain('{"type":');
   });
 
-  it("resolves output mode only once per invocation", async () => {
+  it("writes raw JSON from output.json under CI and a non-TTY stdout", async () => {
+    const stdout: string[] = [];
+    await expect(
+      runCommand(
+        defineCommand({
+          run({ output }) {
+            output.json({ ready: true, count: 2n });
+          },
+        }),
+        [],
+        {
+          env: { CI: "1" },
+          stdout: { isTTY: false, write: (text) => void stdout.push(text) },
+          stderr: { isTTY: false, write: () => undefined },
+        },
+      ),
+    ).resolves.toBe(0);
+    expect(stdout.join("")).toBe('{\n  "ready": true,\n  "count": "2"\n}\n');
+  });
+
+  it("resolves terminal mode only once per invocation", async () => {
     const reads = new Map<PropertyKey, number>();
     const env = new Proxy<Record<string, string | undefined>>(
       {},
@@ -361,7 +291,6 @@ describe("invocation output selection", () => {
 
     expect(reads).toEqual(
       new Map<PropertyKey, number>([
-        ["MY_CLI_OUTPUT", 1],
         ["MY_CLI_LOG_LEVEL", 1],
         ["MY_CLI_LOG_FILE", 1],
         ["MY_CLI_LOG_DIR", 1],
@@ -380,7 +309,7 @@ describe("invocation output selection", () => {
       bytes.push(String(chunk));
       return true;
     }) as typeof process.stdout.write);
-    const printer = selectOutputPrinter({ output: "pretty", env: { NO_COLOR: "1" } });
+    const printer = selectOutputPrinter({ env: { NO_COLOR: "1" } });
 
     void printer.print({
       type: "prompt",
@@ -409,7 +338,7 @@ describe("invocation output selection", () => {
       bytes.push(String(chunk));
       return true;
     }) as typeof process.stdout.write);
-    const printer = selectOutputPrinter({ output: "pretty", env: { NO_COLOR: "1" } });
+    const printer = selectOutputPrinter({ env: { NO_COLOR: "1" } });
     const active: PrintEvent = {
       type: "prompt",
       prompt: { kind: "confirm", message: "Continue?", status: "active", value: false },

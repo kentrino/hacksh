@@ -1,6 +1,6 @@
 ---
 name: verify-hacksh
-description: Prove hacksh behavior the way a library user sees it, by writing a small consumer CLI against the working-tree source and running it as a real process (argv, env, exit code, stdout, stderr, and a PTY for interactive prompts). Use when verifying a change to parsing, help, subcommands, output modes, logging, prompts, or errors in hacksh, or when reproducing a reported CLI behavior.
+description: Prove hacksh behavior the way a library user sees it, by writing a small consumer CLI against the working-tree source and running it as a real process (argv, env, exit code, stdout, stderr, and a PTY for interactive prompts). Use when verifying a change to parsing, help, subcommands, terminal modes, logging, prompts, or errors in hacksh, or when reproducing a reported CLI behavior.
 ---
 
 # Verify hacksh
@@ -52,7 +52,7 @@ node .agents/skills/verify-hacksh/scripts/drive.mjs --run $RUN --label <label> \
   -- verify-hacksh.local/scratch/$RUN/cli.ts [consumer args...]
 ```
 
-- The child env drops `CI`, `NO_COLOR`, and `HACKSH_OUTPUT` from your shell so the output mode is deterministic; set them explicitly with `--env`. `--unset` removes more.
+- The child env drops `CI` and `NO_COLOR` from your shell so color and interaction are deterministic; set them explicitly with `--env`. `--unset` removes more.
 - Without `--pty`, stdin is not a TTY and stdout/stderr are separate pipes. This is the non-interactive path: prompts fail with `reason: non-interactive`, pretty output has no color.
 - `--expect-code N` makes the helper exit 1 if the consumer's exit code differs; a timeout exits 124.
 - Prints the exit code, the evidence path, stdout, and stderr.
@@ -78,8 +78,8 @@ In a PTY both streams share the terminal, so all output lands in the evidence's 
 Each drive writes `verify-hacksh.local/evidence/<run>/<label>.json` (args, env overrides, PTY steps, Node version, exit code, signal, timing, stdout, stderr) and a `.txt` transcript. A proof for a change:
 
 - Runs the change through a real consumer process and `runMain`, not by calling `parseArgs` or a printer directly, unless the change is to that programmatic API itself.
-- Shows the action (argv, env, PTY steps) and the resulting state: exit code and both streams. For JSON mode, parse the lines and check `type`, `stream`, and fields, not substrings.
-- Covers each entry point the feature map lists for the behavior (for example both pretty and JSON, or both `--flag` and its alias), and the failure path when the change touches validation.
+- Shows the action (argv, env, PTY steps) and the resulting state: exit code and both streams. For text output, check the rendered lines. For a custom `printer`, check the `PrintEvent` values.
+- Covers each entry point the feature map lists for the behavior, such as both `--flag` and its alias. If the change touches validation, cover the failure path too.
 - Includes a before/after pair when fixing a bug: drive on the base revision (`git stash` or a worktree) and on the change with the same label suffixed `-before` / `-after`.
 
 When the change affects the published package rather than source behavior (exports, `dist`, packaging, Node 22.18 or Deno compatibility), also run `pnpm test:packed`; this skill drives source only.

@@ -1,49 +1,25 @@
-import { runtimeEnvNames } from "./runtime-env.ts";
 import type { HackshErrorSummary } from "./errors.ts";
 import type { ExecCommand } from "./exec.ts";
 import type { LogRecord } from "./logger.ts";
-import { normalizeJson } from "./serialization.ts";
 import type { UsageSummary } from "./usage.ts";
 
 export type PrintStream = "stdout" | "stderr";
-export type OutputPreference = "auto" | "pretty" | "json";
-export type OutputFormat = Exclude<OutputPreference, "auto">;
 
 export interface StreamColors {
   stdout: boolean;
   stderr: boolean;
 }
 
-export interface OutputMode {
-  format: OutputFormat;
-  interactive: boolean;
-  color: StreamColors;
+export interface TerminalMode {
+  readonly interactive: boolean;
+  readonly color: StreamColors;
 }
 
-export interface ResolveOutputModeOptions {
-  output?: OutputPreference;
-  env?: Readonly<Record<string, string | undefined>>;
-  /** Uppercase environment variable prefix (e.g. "MY_CLI" to read MY_CLI_OUTPUT). */
-  envPrefix?: string;
-  inputIsTTY?: boolean;
-  outputIsTTY?: boolean;
-  errorOutputIsTTY?: boolean;
-}
-
-function fallbackValue(value: unknown): string {
-  try {
-    return String(value);
-  } catch {
-    return "[Unserializable]";
-  }
-}
-
-function validatePreference(value: unknown, source: string): OutputPreference | undefined {
-  if (value === undefined) return undefined;
-  if (value === "auto" || value === "pretty" || value === "json") return value;
-  throw new TypeError(
-    `Invalid ${source} value ${fallbackValue(value)}; expected auto, pretty, or json`,
-  );
+export interface ResolveTerminalModeOptions {
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly stdinIsTTY?: boolean;
+  readonly stdoutIsTTY?: boolean;
+  readonly stderrIsTTY?: boolean;
 }
 
 function readEnvironment(
@@ -57,27 +33,22 @@ function readEnvironment(
   }
 }
 
-/** Resolve output behavior once, before command routing or argument parsing. */
-export function resolveOutputMode(options: ResolveOutputModeOptions = {}): OutputMode {
+function isTruthyEnv(value: string | undefined): boolean {
+  return value !== undefined && value !== "";
+}
+
+/** Resolve terminal interactivity and color before command routing or argument parsing. */
+export function resolveTerminalMode(options: ResolveTerminalModeOptions = {}): TerminalMode {
   const env = options.env ?? process.env;
-  const configured = validatePreference(options.output, "output");
-  const envVarName =
-    options.envPrefix === undefined ? undefined : runtimeEnvNames(options.envPrefix).output;
-  const overridden =
-    envVarName === undefined
-      ? undefined
-      : validatePreference(readEnvironment(env, envVarName), envVarName);
-  const requested = overridden ?? configured ?? "auto";
-  const ci = Boolean(readEnvironment(env, "CI"));
-  const format = requested === "auto" ? (ci ? "json" : "pretty") : requested;
-  const inputIsTTY = options.inputIsTTY ?? process.stdin.isTTY === true;
-  const outputIsTTY = options.outputIsTTY ?? process.stdout.isTTY === true;
-  const errorOutputIsTTY = options.errorOutputIsTTY ?? process.stderr.isTTY === true;
-  const colorable = format === "pretty" && !readEnvironment(env, "NO_COLOR");
+  const ci = isTruthyEnv(readEnvironment(env, "CI"));
+  const noColor = isTruthyEnv(readEnvironment(env, "NO_COLOR"));
+  const stdinIsTTY = options.stdinIsTTY ?? process.stdin.isTTY === true;
+  const stdoutIsTTY = options.stdoutIsTTY ?? process.stdout.isTTY === true;
+  const stderrIsTTY = options.stderrIsTTY ?? process.stderr.isTTY === true;
+  const colorable = !ci && !noColor;
   return {
-    format,
-    interactive: format === "pretty" && !ci && inputIsTTY && outputIsTTY,
-    color: { stdout: colorable && outputIsTTY, stderr: colorable && errorOutputIsTTY },
+    interactive: !ci && stdinIsTTY && stdoutIsTTY,
+    color: { stdout: colorable && stdoutIsTTY, stderr: colorable && stderrIsTTY },
   };
 }
 
@@ -145,10 +116,16 @@ export interface AutocompletePromptState extends PromptStateBase {
   value?: string;
 }
 
+export type WaitEnd = "done" | "vanish";
+
 /** Waiting for callback completion; frame is present only for animated output. */
 export interface WaitPromptState extends PromptStateBase {
   kind: "wait";
   frame?: number;
+  /** What the caller asked for at the end: a settled line ("done", default) or none ("vanish"). */
+  end?: WaitEnd;
+  /** Only on the closed state: true when the work threw or the wait was aborted. */
+  failed?: true;
 }
 
 export type PromptState =
@@ -174,10 +151,19 @@ export interface ExecPrintEvent {
   command: Omit<ExecCommand, "cwd"> & { cwd?: string };
   stdio: {
     stdin: "ignore" | "input" | "inherit";
-    stdout: "pipe" | "inherit";
-    stderr: "pipe" | "inherit";
+    stdout: "pipe" | "inherit" | "print";
+    stderr: "pipe" | "inherit" | "print";
   };
   interactive: boolean;
+}
+
+/** One line of a child's output, emitted by `exec` for a stream set to `"print"`. */
+export interface ExecOutputPrintEvent {
+  type: "exec-output";
+  /** Which stream of the child the line came from. */
+  stream: "stdout" | "stderr";
+  /** One line without its line terminator, redacted and stripped of control characters. */
+  text: string;
 }
 
 /** A semantic, command- and schema-free output value emitted by hacksh. */
@@ -188,15 +174,27 @@ export type PrintEvent =
   | LogPrintEvent
   | PromptPrintEvent
   | OutputPrintEvent
-  | ExecPrintEvent;
+  | ExecPrintEvent
+  | ExecOutputPrintEvent;
 
 /** Receives every output event produced by one command invocation. */
 export interface Printer {
   print(event: PrintEvent): void | Promise<void>;
 }
 
+/**
+ * Returns the stream the built-in printer uses for an event.
+ * Usage events use their declared stream. Errors, logs, exec events, and child output use
+ * `stderr`, even when child output came from the child's `stdout`. Other events use `stdout`.
+ */
 export function eventStream(event: PrintEvent): PrintStream {
-  if (event.type === "error" || event.type === "exec" || event.type === "log") return "stderr";
+  if (
+    event.type === "error" ||
+    event.type === "exec" ||
+    event.type === "exec-output" ||
+    event.type === "log"
+  )
+    return "stderr";
   if (event.type === "usage") return event.stream;
   return "stdout";
 }
@@ -221,32 +219,6 @@ export interface TerminalInput {
 export interface TerminalOutput extends OutputWriter {
   readonly isTTY?: boolean;
   readonly columns?: number;
-}
-
-export interface JsonPrinterOptions {
-  stdout?: OutputWriter;
-  stderr?: OutputWriter;
-}
-
-/** Create a one-semantic-event-per-line JSON printer. */
-export function createJsonPrinter(options: JsonPrinterOptions = {}): Printer {
-  const stdout = options.stdout ?? process.stdout;
-  const stderr = options.stderr ?? process.stderr;
-  return {
-    print(event) {
-      let serialized: string;
-      try {
-        serialized = JSON.stringify(normalizeJson(event));
-      } catch {
-        serialized = JSON.stringify({
-          type: event.type,
-          serializationError: "Event data could not be serialized",
-        });
-      }
-      const line = `${serialized}\n`;
-      (eventStream(event) === "stdout" ? stdout : stderr).write(line);
-    },
-  };
 }
 
 export interface PrintQueue {

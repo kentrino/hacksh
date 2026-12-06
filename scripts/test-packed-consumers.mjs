@@ -54,7 +54,7 @@ async function verifyTestingConsumer(label, command, args, options) {
 
 function runtimeEnvironment(base, overrides = {}) {
   const environment = { ...base };
-  for (const key of ["CI", "NO_COLOR", "PACKED_CONSUMER_OUTPUT"]) delete environment[key];
+  for (const key of ["CI", "NO_COLOR"]) delete environment[key];
   for (const [key, value] of Object.entries(overrides)) {
     if (value === undefined) delete environment[key];
     else environment[key] = value;
@@ -185,26 +185,17 @@ async function verifyConsumer(label, execute) {
     `${label}: unknown-command usage exposed hidden commands: ${unknown.stderr}`,
   );
 
+  const ansi = `${String.fromCharCode(27)}[`;
   for (const environmentName of ["NO_COLOR", "CI"]) {
     const plainHelp = await execute(["--help"], { [environmentName]: "0" });
     assert(plainHelp.code === 0, `${label}: ${environmentName} help exited ${plainHelp.code}`);
-    if (environmentName === "CI") {
-      const event = JSON.parse(plainHelp.stdout);
-      assert(event.type === "usage", `${label}: non-empty CI did not select JSON`);
-    } else {
-      assert(
-        !plainHelp.stdout.includes(`${String.fromCharCode(27)}[`),
-        `${label}: non-empty NO_COLOR help used ANSI`,
-      );
-    }
+    assert(
+      plainHelp.stdout.includes("USAGE packed-consumer") &&
+        !plainHelp.stdout.includes(ansi) &&
+        !plainHelp.stdout.includes('{"type":'),
+      `${label}: ${environmentName}=0 help was not clean text: ${plainHelp.stdout}`,
+    );
   }
-
-  const parseLines = (text) =>
-    text
-      .trim()
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line));
 
   for (const commandName of ["terminal-zod", "terminal-mini"]) {
     const args = [
@@ -217,7 +208,7 @@ async function verifyConsumer(label, execute) {
       "--log-format",
       "application",
     ];
-    const pretty = await execute(args, { PACKED_CONSUMER_OUTPUT: "pretty", NO_COLOR: "0" });
+    const pretty = await execute(args, { NO_COLOR: "0" });
     assert(pretty.code === 0, `${label}: ${commandName} pretty run exited ${pretty.code}`);
     assert(pretty.stdout === "", `${label}: pretty logs reached stdout: ${pretty.stdout}`);
     for (const message of [
@@ -233,74 +224,61 @@ async function verifyConsumer(label, execute) {
       assert(pretty.stderr.includes(message), `${label}: pretty stderr omitted ${message}`);
     }
     assert(
-      !pretty.stdout.includes(`${String.fromCharCode(27)}[`) &&
-        !pretty.stderr.includes(`${String.fromCharCode(27)}[`),
+      !pretty.stdout.includes(ansi) && !pretty.stderr.includes(ansi),
       `${label}: non-empty NO_COLOR did not disable color on both streams`,
     );
 
-    const json = await execute(args, { PACKED_CONSUMER_OUTPUT: "json" });
-    assert(json.code === 0, `${label}: ${commandName} JSON run exited ${json.code}`);
-    assert(json.stdout === "", `${label}: JSON logs reached stdout: ${json.stdout}`);
-    const logs = parseLines(json.stderr);
-    assert(logs.length === 8, `${label}: expected all eight log records, got ${logs.length}`);
+    const ci = await execute(args, { CI: "1" });
+    assert(ci.code === 0, `${label}: ${commandName} CI run exited ${ci.code}`);
+    assert(ci.stdout === "", `${label}: CI logs reached stdout: ${ci.stdout}`);
+    for (const message of [
+      "trace",
+      "debug",
+      "info",
+      "step",
+      "success",
+      "warning",
+      "error",
+      "fatal",
+    ]) {
+      assert(ci.stderr.includes(message), `${label}: CI stderr omitted ${message}`);
+    }
     assert(
-      logs.every((event) => event.type === "log"),
-      `${label}: JSON run emitted non-log data`,
-    );
-    assert(
-      logs.map((event) => `${event.record.level}:${event.record.kind}`).join(",") ===
-        "trace:message,debug:message,info:message,info:step,info:success,warning:message,error:message,fatal:message",
-      `${label}: JSON levels/kinds were incomplete: ${JSON.stringify(logs)}`,
-    );
-    assert(
-      logs.every(
-        (event) =>
-          event.record.category.join("/") === `packed-consumer/${commandName}` &&
-          event.record.properties.target === "production",
-      ),
-      `${label}: JSON logger metadata was not preserved`,
+      !ci.stderr.includes(ansi) && !ci.stderr.includes('{"type":'),
+      `${label}: CI output was colored or NDJSON: ${ci.stderr}`,
     );
 
-    const help = await execute([commandName, "--help"], { PACKED_CONSUMER_OUTPUT: "json" });
-    const helpEvents = parseLines(help.stdout);
+    const help = await execute([commandName, "--help"], { CI: "1" });
     assert(
       help.code === 0 &&
         help.stderr === "" &&
-        helpEvents.length === 1 &&
-        helpEvents[0].type === "usage" &&
-        helpEvents[0].usage.name === commandName,
-      `${label}: ${commandName} structured help failed: ${help.stdout}${help.stderr}`,
+        help.stdout.includes(`USAGE ${commandName}`) &&
+        !help.stdout.includes(ansi) &&
+        !help.stdout.includes('{"type":'),
+      `${label}: ${commandName} CI help failed: ${help.stdout}${help.stderr}`,
     );
 
-    const validation = await execute([commandName], { PACKED_CONSUMER_OUTPUT: "json" });
-    const validationEvents = parseLines(validation.stderr);
+    const validation = await execute([commandName], { CI: "1" });
     assert(
       validation.code === 1 &&
         validation.stdout === "" &&
-        validationEvents.map((event) => event.type).join(",") === "error,usage" &&
-        validationEvents[0].error.kind === "validation" &&
-        validationEvents[0].error.issues.some((issue) => issue.arg === "--target"),
-      `${label}: ${commandName} structured validation failed: ${validation.stderr}`,
+        validation.stderr.includes("--target") &&
+        validation.stderr.includes("USAGE") &&
+        !validation.stderr.includes('{"type":'),
+      `${label}: ${commandName} CI validation failed: ${validation.stderr}`,
     );
 
-    const runtime = await execute([commandName, "--target", "explode"], {
-      PACKED_CONSUMER_OUTPUT: "json",
-    });
-    const runtimeEvents = parseLines(runtime.stderr);
+    const runtime = await execute([commandName, "--target", "explode"], { CI: "1" });
     assert(
       runtime.code === 1 &&
-        runtimeEvents.length === 1 &&
-        runtimeEvents[0].type === "error" &&
-        runtimeEvents[0].error.name === "AppError" &&
-        runtimeEvents[0].error.message === "runtime exploded" &&
-        runtimeEvents[0].error.cause.name === "Error" &&
-        runtimeEvents[0].error.cause.message === "runtime cause" &&
-        runtimeEvents[0].error.properties.code === "E_RUNTIME",
-      `${label}: ${commandName} structured runtime error failed: ${runtime.stderr}`,
+        runtime.stderr.includes("runtime exploded") &&
+        runtime.stderr.includes("E_RUNTIME") &&
+        !runtime.stderr.includes('{"type":'),
+      `${label}: ${commandName} CI runtime error failed: ${runtime.stderr}`,
     );
   }
 
-  const unexpected = await execute(["__unexpected-error__"], { PACKED_CONSUMER_OUTPUT: "json" });
+  const unexpected = await execute(["__unexpected-error__"], { CI: "1" });
   assert(
     unexpected.code === 1 &&
       unexpected.stdout === "" &&
@@ -312,54 +290,42 @@ async function verifyConsumer(label, execute) {
     `${label}: unexpected TypeError did not propagate unchanged: ${unexpected.stdout}${unexpected.stderr}`,
   );
 
-  const structuredVersion = await execute(["--version"], { PACKED_CONSUMER_OUTPUT: "json" });
+  const ciVersion = await execute(["--version"], { CI: "1" });
   assert(
-    structuredVersion.code === 0 &&
-      JSON.parse(structuredVersion.stdout).type === "version" &&
-      JSON.parse(structuredVersion.stdout).version === "1.2.3",
-    `${label}: structured version failed`,
+    ciVersion.code === 0 &&
+      ciVersion.stdout.includes("1.2.3") &&
+      !ciVersion.stdout.includes(ansi) &&
+      !ciVersion.stdout.includes('{"type":'),
+    `${label}: CI version was not clean text: ${ciVersion.stdout}`,
   );
 
-  const structuredUnknown = await execute(["missing"], { PACKED_CONSUMER_OUTPUT: "json" });
-  const unknownEvents = parseLines(structuredUnknown.stderr);
+  const ciUnknown = await execute(["missing"], { CI: "1" });
   assert(
-    structuredUnknown.code === 1 &&
-      unknownEvents.map((event) => event.type).join(",") === "error,usage" &&
-      unknownEvents[0].error.kind === "usage" &&
-      unknownEvents[0].error.message.includes("Unknown command `missing`"),
-    `${label}: structured unknown-command error failed`,
+    ciUnknown.code === 1 &&
+      ciUnknown.stderr.includes("Unknown command `missing`") &&
+      !ciUnknown.stderr.includes('{"type":'),
+    `${label}: CI unknown-command error was not text: ${ciUnknown.stderr}`,
   );
 
-  const prompt = await execute(
-    ["prompt"],
-    { PACKED_CONSUMER_OUTPUT: "json" },
-    { timeoutMs: 2_000 },
-  );
-  const promptEvents = parseLines(prompt.stderr);
+  const prompt = await execute(["prompt"], { CI: "1" }, { timeoutMs: 2_000 });
   assert(!prompt.timedOut, `${label}: noninteractive prompt waited past its deadline`);
   assert(
     prompt.code === 1 &&
-      promptEvents.length === 1 &&
-      promptEvents[0].type === "error" &&
-      promptEvents[0].error.kind === "prompt" &&
-      promptEvents[0].error.properties === undefined &&
-      promptEvents[0].error.reason === "non-interactive" &&
-      promptEvents[0].error.prompt.kind === "select" &&
-      promptEvents[0].error.prompt.message === "Environment" &&
-      promptEvents[0].error.prompt.choices.join(",") === "staging,production",
+      prompt.stderr.includes("non-interactive") &&
+      prompt.stderr.includes("Environment") &&
+      prompt.stderr.includes("staging") &&
+      prompt.stderr.includes("production") &&
+      !prompt.stderr.includes('{"type":'),
     `${label}: noninteractive prompt was not identified: ${prompt.stderr}`,
   );
 
-  const invalidMode = await execute(["terminal-zod", "--target", "production"], {
-    PACKED_CONSUMER_OUTPUT: "JSON",
-  });
+  const customPrinter = await execute(["__custom-printer__"], { CI: "1" });
   assert(
-    invalidMode.code === 1 &&
-      invalidMode.stdout === "" &&
-      invalidMode.stderr.includes("TypeError: Invalid PACKED_CONSUMER_OUTPUT value JSON") &&
-      !invalidMode.stderr.includes("info production") &&
-      !invalidMode.stderr.split("\n").some((line) => line.startsWith('{"type":')),
-    `${label}: invalid output setting did not reject before execution: ${invalidMode.stdout}${invalidMode.stderr}`,
+    customPrinter.code === 0 &&
+      customPrinter.stdout.includes("log:noted") &&
+      customPrinter.stdout.includes('json:{"ok":true}') &&
+      !customPrinter.stdout.includes('{"type":'),
+    `${label}: custom printer did not receive typed events: ${customPrinter.stdout}${customPrinter.stderr}`,
   );
 
   const executed = await execute(["exec"], {}, { spawnsChildren: true });
@@ -375,56 +341,32 @@ async function verifyConsumer(label, execute) {
     `${label}: context exec did not capture output or report the exit code: ${executed.stdout}${executed.stderr}`,
   );
 
-  const execFailure = await execute(
-    ["exec-fail"],
-    { PACKED_CONSUMER_OUTPUT: "json" },
-    { spawnsChildren: true },
-  );
-  const execFailureEvents = parseLines(execFailure.stderr);
+  const execFailure = await execute(["exec-fail"], { CI: "1" }, { spawnsChildren: true });
   assert(
     execFailure.code === 1 &&
-      execFailureEvents.length === 2 &&
-      execFailureEvents[0].type === "exec" &&
-      execFailureEvents[0].phase === "start" &&
-      execFailureEvents[1].type === "error" &&
-      execFailureEvents[1].error.kind === "error" &&
-      execFailureEvents[1].error.name === "HackshExecError" &&
-      execFailureEvents[1].error.message.includes("exit code 3") &&
-      execFailureEvents[1].error.properties === undefined,
-    `${label}: rejected exec was not reported as a JSON error: ${execFailure.stdout}${execFailure.stderr}`,
+      execFailure.stderr.includes("$") &&
+      execFailure.stderr.includes("exit code 3") &&
+      !execFailure.stderr.includes('{"type":'),
+    `${label}: rejected exec was not reported as text: ${execFailure.stdout}${execFailure.stderr}`,
   );
 
-  const execShow = await execute(
-    ["exec-show"],
-    { PACKED_CONSUMER_OUTPUT: "json" },
-    { spawnsChildren: true },
-  );
-  const execShowEvents = parseLines(execShow.stderr);
+  const execShow = await execute(["exec-show"], { CI: "1" }, { spawnsChildren: true });
   assert(
     execShow.code === 0 &&
       execShow.stdout === "" &&
-      execShowEvents.length === 1 &&
-      execShowEvents[0].type === "exec" &&
-      execShowEvents[0].phase === "start" &&
-      Array.isArray(execShowEvents[0].command.args),
-    `${label}: JSON exec did not emit a start event without child output: ${execShow.stdout}${execShow.stderr}`,
+      execShow.stderr.includes("$") &&
+      !execShow.stderr.split("\n").some((line) => line.trim() === "captured-marker") &&
+      !execShow.stderr.includes('{"type":'),
+    `${label}: exec display did not emit a start line without child output: ${execShow.stdout}${execShow.stderr}`,
   );
 
-  const execQuiet = await execute(
-    ["exec-quiet"],
-    { PACKED_CONSUMER_OUTPUT: "json" },
-    { spawnsChildren: true },
-  );
+  const execQuiet = await execute(["exec-quiet"], { CI: "1" }, { spawnsChildren: true });
   assert(
     execQuiet.code === 0 && execQuiet.stdout === "" && execQuiet.stderr === "",
     `${label}: display:false still emitted output: ${execQuiet.stdout}${execQuiet.stderr}`,
   );
 
-  const execRedact = await execute(
-    ["exec-redact"],
-    { PACKED_CONSUMER_OUTPUT: "json" },
-    { spawnsChildren: true },
-  );
+  const execRedact = await execute(["exec-redact"], { CI: "1" }, { spawnsChildren: true });
   assert(
     execRedact.code === 0 &&
       execRedact.stderr.includes("***") &&
@@ -435,30 +377,17 @@ async function verifyConsumer(label, execute) {
 
   const execInherit = await execute(
     ["exec-inherit"],
-    { PACKED_CONSUMER_OUTPUT: "pretty", NO_COLOR: "1" },
+    { CI: "1", NO_COLOR: "1" },
     { spawnsChildren: true },
   );
   assert(
     execInherit.code === 0 && execInherit.stdout.includes("INHERITED-OUT"),
-    `${label}: inherited stdout did not reach the consumer: ${execInherit.stdout}${execInherit.stderr}`,
-  );
-
-  const execJsonInherit = await execute(
-    ["exec-json-inherit"],
-    { PACKED_CONSUMER_OUTPUT: "json" },
-    { spawnsChildren: true },
-  );
-  assert(
-    execJsonInherit.code === 1 &&
-      execJsonInherit.stderr.includes("JSON output mode") &&
-      !execJsonInherit.stdout.includes("CHILD-RAN") &&
-      !execJsonInherit.stderr.includes("CHILD-RAN"),
-    `${label}: JSON inherit was not refused before the child ran: ${execJsonInherit.stdout}${execJsonInherit.stderr}`,
+    `${label}: inherited stdout did not reach the consumer under CI: ${execInherit.stdout}${execInherit.stderr}`,
   );
 
   const execInteractive = await execute(
     ["exec-interactive"],
-    { PACKED_CONSUMER_OUTPUT: "json" },
+    { CI: "1" },
     { spawnsChildren: true },
   );
   assert(
@@ -471,10 +400,9 @@ async function verifyConsumer(label, execute) {
 
   const execDryRun = await execute(
     ["exec-dry-run"],
-    { PACKED_CONSUMER_OUTPUT: "json" },
+    { CI: "1", NO_COLOR: "1" },
     { spawnsChildren: true },
   );
-  const dryEvents = parseLines(execDryRun.stderr);
   const dryBody = JSON.parse(execDryRun.stdout);
   assert(
     execDryRun.code === 0 &&
@@ -487,43 +415,19 @@ async function verifyConsumer(label, execute) {
       dryBody.skipped.stderr === undefined &&
       dryBody.skipped.exitCode === undefined &&
       dryBody.changed === false &&
-      dryEvents.length === 2 &&
-      dryEvents[0].type === "exec" &&
-      dryEvents[0].phase === "start" &&
-      dryEvents[1].type === "exec" &&
-      dryEvents[1].phase === "skip" &&
-      dryEvents[1].interactive === true &&
-      dryEvents[1].stdio.stdin === "inherit" &&
-      dryEvents[1].stdio.stdout === "inherit" &&
-      dryEvents[1].stdio.stderr === "inherit" &&
-      JSON.stringify(dryEvents[1].command) === JSON.stringify(dryBody.skipped.command),
+      execDryRun.stderr.includes("$  ") &&
+      execDryRun.stderr.includes("#  ") &&
+      !execDryRun.stderr.includes("interactive terminal") &&
+      !execDryRun.stderr.includes('{"type":'),
     `${label}: dry-run did not skip only the later call: ${execDryRun.stdout}${execDryRun.stderr}`,
-  );
-
-  const execDryPretty = await execute(
-    ["exec-dry-run"],
-    { PACKED_CONSUMER_OUTPUT: "pretty", NO_COLOR: "1" },
-    { spawnsChildren: true },
-  );
-  assert(
-    execDryPretty.code === 0 &&
-      execDryPretty.stderr.includes("$  ") &&
-      execDryPretty.stderr.includes("#  ") &&
-      !execDryPretty.stderr.includes("interactive terminal"),
-    `${label}: non-interactive pretty output did not show the plan: ${execDryPretty.stdout}${execDryPretty.stderr}`,
   );
 
   const standalonePretty = await execute(["__standalone-help__"]);
   assert(
     standalonePretty.code === 0 &&
       standalonePretty.stdout.includes("USAGE packed-consumer") &&
-      !standalonePretty.stdout.includes(`${String.fromCharCode(27)}[`),
+      !standalonePretty.stdout.includes(ansi),
     `${label}: standalone help did not use the explicit pretty printer`,
-  );
-  const standaloneJson = await execute(["__standalone-json-help__"]);
-  assert(
-    standaloneJson.code === 0 && JSON.parse(standaloneJson.stdout).type === "usage",
-    `${label}: standalone help did not use the explicit JSON printer`,
   );
 }
 
@@ -682,9 +586,7 @@ try {
         "run",
         "--allow-run",
         // Deno's node:child_process reads the whole environment for every spawn.
-        executionOptions.spawnsChildren
-          ? "--allow-env"
-          : "--allow-env=CI,NO_COLOR,PACKED_CONSUMER_OUTPUT",
+        executionOptions.spawnsChildren ? "--allow-env" : "--allow-env=CI,NO_COLOR",
         "--node-modules-dir=auto",
         "consumer.mjs",
         ...args,
