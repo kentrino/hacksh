@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.29.0](https://github.com/kentrino/hacksh/compare/v0.28.0...v0.29.0) (2026-12-06)
+
+
+### ⚠ BREAKING CHANGES
+
+* **run,errors,usage:** runMain, runCommand, runTestCommand, and explainCommand require a root command name at runtime and a NamedCommandDef at compile time. A missing name throws TypeError ("The root command must define a name"), including for --help, --version, and unknown subcommands. A defineCommand result without name, or a value annotated as CommandDef or AnyCommandDef, is a type error at those entry points. CommandContext.paths is always AppPaths. Migration: add name: "my-cli" to the root defineCommand. parseArgs, summarizeUsage, renderUsage, showUsage, and describeCommandTree still accept an unnamed command, and subcommands need no name. Usage and validation errors exit 2. A cancelled prompt exits 130. Other HackshError values exit 1. A successful runMain, including --help and --version, sets process.exitCode to 0. An invalid <NAME>_LOG_LEVEL throws HackshUsageError with reason "invalid-environment" (exit 2, and reporting omits usage). warn is accepted as warning, and an empty value is treated as unset. ValidationIssue requires reason, carries optional zod instead of a separate summary type, and positional is 1-based. ValidationIssueSummary and HackshIssue are removed. summarizeUsage, renderUsage, and showUsage take the root command and an optional commandPath instead of a hidden root WeakMap. CommandContext.usage() is renderUsage(). UsageErrorDetails is UsageErrorRoute. HackshUsageError.usage and HackshErrorSummary.usage are route. HackshConfigError, HackshStdinError, HackshPromptError, HackshExecError, HackshUsageError, and HackshValidationError construct as (message, options). HackshUsageError.command is optional. HackshErrorSummary for kind "stdin" reports issues as StdinIssueSummary[] (message, optional JSON-safe path, optional code) instead of ValidationIssue[]. Narrow on summary.kind when reading summary.issues.
+
+### Features
+
+* **run,errors,usage:** require root command name, unify exit codes and LOG_LEVEL, and unify error/validation/usage APIs ([#88](https://github.com/kentrino/hacksh/issues/88)) ([ef4ea23](https://github.com/kentrino/hacksh/commit/ef4ea23d3b0d278af59fb44305f565eba5e13ef2))
+
 ## [0.28.0](https://github.com/kentrino/hacksh/compare/v0.27.0...v0.28.0) (2026-12-06)
 
 
