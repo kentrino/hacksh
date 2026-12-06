@@ -237,12 +237,9 @@ export interface TestCommandResult {
 
 type OptionsArg<O> = {} extends O ? [options?: O] : [options: O];
 
-/** Text to write to a test command's standard input. */
-export type TestStdin = string;
-
 type TestInvocationOptions<Data> = Omit<RunCommandOptions<Data>, "stdin"> & {
   /** Text or a supplied input stream. Omit for immediate EOF. */
-  stdin?: TerminalInput | TestStdin;
+  stdin?: TerminalInput | string;
 };
 
 function chunkedInput(chunks: readonly Uint8Array[], isTTY: boolean): TerminalInput {
@@ -287,12 +284,12 @@ function chunkedInput(chunks: readonly Uint8Array[], isTTY: boolean): TerminalIn
 }
 
 /** Create a test input stream that emits the supplied text followed by EOF. */
-export function createStubStdin(source?: TestStdin, options?: { isTTY?: boolean }): TerminalInput {
+export function createStubStdin(source?: string, options?: { isTTY?: boolean }): TerminalInput {
   const bytes = new TextEncoder().encode(source);
   return chunkedInput(bytes.byteLength === 0 ? [] : [bytes], options?.isTTY === true);
 }
 
-function inputStream(stdin?: TerminalInput | TestStdin): TerminalInput {
+function inputStream(stdin?: TerminalInput | string): TerminalInput {
   return stdin === undefined || typeof stdin === "string" ? createStubStdin(stdin) : stdin;
 }
 

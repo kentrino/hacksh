@@ -14,7 +14,7 @@ import {
 import type { EmptyArgs } from "./schema.ts";
 import { createPrettyPrinter } from "./pretty.ts";
 import type { TerminalInput } from "./printer.ts";
-import { createStubExec, createStubStdin, runTestCommand, type TestStdin } from "./testing.ts";
+import { createStubExec, createStubStdin, runTestCommand } from "./testing.ts";
 
 const quiet = { isTTY: false, write: () => undefined };
 const ttyOut = { isTTY: true, write: () => undefined };
@@ -495,7 +495,6 @@ describe("context stdin", () => {
   });
 
   it("accepts stub stdin from runTestCommand and createStubStdin", async () => {
-    expectTypeOf<TestStdin>().toEqualTypeOf<string>();
     await runTestCommand(
       defineCommand({
         async run({ stdin }) {
