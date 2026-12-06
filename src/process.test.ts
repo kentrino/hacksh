@@ -24,14 +24,17 @@ describe("real process behavior", () => {
     expect(result.stderr).toBe("");
   });
 
-  it("allows pending work to finish naturally after returning zero", () => {
+  it.each([
+    ["--exit-code", "3\ncompleted\n"],
+    ["--throw-exit-code", "completed\n"],
+  ])("allows pending work to finish naturally for %s 0", (option, stdout) => {
     const result = spawnSync(
       process.execPath,
-      ["src/fixtures/exit-cli.ts", "--count", "3", "--exit-code", "0", "--deferred-output"],
+      ["src/fixtures/exit-cli.ts", "--count", "3", option, "0", "--deferred-output"],
       { encoding: "utf8" },
     );
     expect(result.status).toBe(0);
-    expect(result.stdout).toBe("3\ncompleted\n");
+    expect(result.stdout).toBe(stdout);
     expect(result.stderr).toBe("");
   });
 
@@ -79,11 +82,11 @@ describe("real process behavior", () => {
     expect(result.stderr).toBe("");
   });
 
-  it("exits one and prints validation details plus usage", () => {
+  it("exits two and prints validation details plus usage", () => {
     const result = spawnSync(process.execPath, ["src/fixtures/exit-cli.ts", "--count", "bad"], {
       encoding: "utf8",
     });
-    expect(result.status).toBe(1);
+    expect(result.status).toBe(2);
     expect(result.stdout).toBe("");
     expect(result.stderr).toContain("Invalid arguments:");
     expect(result.stderr).toContain("--count:");

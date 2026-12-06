@@ -132,6 +132,7 @@ describe("environment-backed options", () => {
 
   it("reads only explicit names when the root has no name", async () => {
     const root = defineCommand({
+      name: "command",
       subCommands: {
         sub: defineCommand({
           args: z.object({
@@ -251,7 +252,7 @@ describe("environment-backed options", () => {
     );
   });
 
-  it("allows avoiding runtime variable collisions via env: false, explicit env, or unnamed root", async () => {
+  it("allows avoiding runtime variable collisions via env: false, explicit env, or an unnamed root in parseArgs", async () => {
     const capture = vi.fn();
     const root = defineCommand({
       name: "my-cli",
@@ -275,7 +276,9 @@ describe("environment-backed options", () => {
       }),
       run: () => undefined,
     });
-    await expect(runCommand(unnamed, ["--output", "a"], { env: {} })).resolves.toBe(0);
+    await expect(parseArgs(unnamed, ["--output", "a"], { env: {} })).resolves.toEqual({
+      output: "a",
+    });
   });
 
   it("keeps concurrent invocations and process.env separate", async () => {

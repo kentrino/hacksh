@@ -10,8 +10,6 @@ import {
   runCommand,
   type CommandContext,
   type Exec,
-  type StdinIssue,
-  type ValidationIssueSummary,
 } from "./index.ts";
 import type { EmptyArgs } from "./schema.ts";
 import { createPrettyPrinter } from "./pretty.ts";
@@ -49,7 +47,7 @@ async function invoke(
   run: (context: CommandContext<EmptyArgs>) => Promise<number | void>,
   options?: { signal?: AbortSignal; stdout?: { isTTY: boolean; write: () => undefined } },
 ): Promise<void> {
-  await runCommand(defineCommand({ run }), [], {
+  await runCommand(defineCommand({ name: "command", run }), [], {
     stdin,
     stdout: options?.stdout ?? quiet,
     stderr: options?.stdout ?? quiet,
@@ -123,7 +121,7 @@ describe("context stdin", () => {
       expect(summary).toMatchObject({
         kind: "stdin",
         reason: "invalid-value",
-        issues: [{ reason: "invalid-value", arg: "count", path: ["count"], code: "invalid_type" }],
+        issues: [{ path: ["count"], code: "invalid_type" }],
       });
       expect(summary.properties).toBeUndefined();
       expect(JSON.stringify(summary)).not.toContain("secret-token");
@@ -138,20 +136,6 @@ describe("context stdin", () => {
       expect((error as HackshStdinError).line).toBeUndefined();
       await expect(inherited(exec)).resolves.toMatchObject({ status: "succeeded" });
     });
-  });
-
-  it("summarizes stdin issues without a path as stdin failures", () => {
-    expectTypeOf<StdinIssue>().toEqualTypeOf<
-      Pick<ValidationIssueSummary, "message" | "path" | "code">
-    >();
-    const error = new HackshStdinError("invalid-value", "Invalid value on standard input", {
-      issues: [{ message: "Missing path" }, { message: "Empty path", path: [], code: "custom" }],
-    });
-
-    expect(summarizeError(error).issues).toEqual([
-      { reason: "invalid-value", arg: "stdin", message: "Missing path" },
-      { reason: "invalid-value", arg: "stdin", message: "Empty path", code: "custom" },
-    ]);
   });
 
   it("splits lines on LF and CRLF, including chunk and UTF-8 boundaries", async () => {
@@ -391,6 +375,7 @@ describe("context stdin", () => {
     const exec = createStubExec(() => ({ exitCode: 0 }));
     await runCommand(
       defineCommand({
+        name: "command",
         async run({ stdin, prompt, exec: runExec }) {
           const iterator = stdin.readLines({ allowTTY: true })[Symbol.asyncIterator]();
           const pending = iterator.next();
@@ -454,6 +439,7 @@ describe("context stdin", () => {
     const input = new TtyInput();
     await runCommand(
       defineCommand({
+        name: "command",
         async run({ stdin, prompt }) {
           const answer = prompt.text({ message: "Name" });
           await turn();
@@ -472,14 +458,17 @@ describe("context stdin", () => {
     );
   });
 
-  it("reports stdin failures without usage", async () => {
+  it("reports stdin validation failures with a readable path and without usage", async () => {
+    const schema = z.object({ items: z.array(z.number({ error: "Expected a number" })) });
     const result = await runTestCommand(
       defineCommand({
+        name: "command",
         async run({ stdin }) {
-          await stdin.readJson();
+          await collect(stdin.readJsonLines(schema));
         },
       }),
       [],
+      { stdin: '{"items":[1]}\n{"items":["bad"]}\n' },
     );
     expect(result.exitCode).toBe(1);
     expect(result.error).toBeInstanceOf(HackshStdinError);
@@ -487,7 +476,13 @@ describe("context stdin", () => {
     expect(result.events.map((event) => event.type)).toEqual(["error"]);
     expect(result.events[0]).toMatchObject({
       type: "error",
-      error: { kind: "stdin", reason: "empty", name: "HackshStdinError" },
+      error: {
+        kind: "stdin",
+        reason: "invalid-value",
+        name: "HackshStdinError",
+        line: 2,
+        issues: [{ message: "Expected a number", path: ["items", 0], code: "invalid_type" }],
+      },
     });
 
     const stderr: string[] = [];
@@ -497,22 +492,19 @@ describe("context stdin", () => {
       stdout: { write: () => undefined },
       stderr: { write: (value) => void stderr.push(String(value)) },
     });
-    void pretty.print({
-      type: "error",
-      error: summarizeError(
-        new HackshStdinError("invalid-json", "Invalid JSON on line 2", { line: 2 }),
-      ),
-    });
+    for (const event of result.events) await pretty.print(event);
     const text = stderr.join("");
-    expect(text).toContain("Invalid JSON on line 2");
-    expect(text).toContain("reason: invalid-json");
+    expect(text).toContain("Invalid value on line 2");
+    expect(text).toContain("reason: invalid-value");
     expect(text).toContain("line: 2");
+    expect(text).toContain("items.0: Expected a number");
     expect(text).not.toContain("Usage");
   });
 
   it("accepts stub stdin from runTestCommand and createStubStdin", async () => {
     await runTestCommand(
       defineCommand({
+        name: "command",
         async run({ stdin }) {
           await expect(stdin.readText()).resolves.toBe("");
           expect(stdin.isTTY).toBe(false);
@@ -523,6 +515,7 @@ describe("context stdin", () => {
 
     await runTestCommand(
       defineCommand({
+        name: "command",
         async run({ stdin }) {
           await expect(stdin.readText()).resolves.toBe("plain");
         },
@@ -533,6 +526,7 @@ describe("context stdin", () => {
 
     await runTestCommand(
       defineCommand({
+        name: "command",
         async run({ stdin }) {
           await expect(stdin.readJson(z.object({ ok: z.boolean() }))).resolves.toEqual({
             ok: true,
@@ -545,6 +539,7 @@ describe("context stdin", () => {
 
     await runTestCommand(
       defineCommand({
+        name: "command",
         async run({ stdin }) {
           await expect(collect(stdin.readLines())).resolves.toEqual(["a", "b"]);
         },
@@ -555,6 +550,7 @@ describe("context stdin", () => {
 
     await runTestCommand(
       defineCommand({
+        name: "command",
         async run({ stdin }) {
           await expect(collect(stdin.readJsonLines())).resolves.toEqual([{ n: 1 }, { n: 2 }]);
         },
@@ -565,6 +561,7 @@ describe("context stdin", () => {
 
     await runTestCommand(
       defineCommand({
+        name: "command",
         async run({ stdin }) {
           expect(stdin.isTTY).toBe(true);
           await expect(stdin.readText()).rejects.toMatchObject({ reason: "tty" });
@@ -577,6 +574,7 @@ describe("context stdin", () => {
 
     await runTestCommand(
       defineCommand({
+        name: "command",
         async run({ stdin }) {
           await expect(stdin.readText()).resolves.toBe("kept");
         },

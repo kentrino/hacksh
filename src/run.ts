@@ -2,19 +2,21 @@ import type { ArgsSchema, EmptyArgs } from "./schema.ts";
 import {
   assertRootCommandTree,
   assertValidCommandName,
+  findSubcommand,
   type AnyCommandDef,
   type CommandDef,
+  type NamedCommandDef,
   type ResolvedRootNamedArgs,
 } from "./command.ts";
 import { assertUniqueConfigKeys, loadConfig, type LoadedConfig } from "./config.ts";
 import { resolveAppPaths } from "./paths.ts";
+import { assertUniqueEnvNames, commandEnvPath, commandEnvPrefix } from "./environment.ts";
 import {
-  assertUniqueEnvNames,
-  commandEnvPath,
-  commandEnvPrefix,
-  descendCommand,
-} from "./environment.ts";
-import { HackshError, HackshUsageError, type HackshIssue } from "./errors.ts";
+  attachUsageCommand,
+  HackshError,
+  HackshUsageError,
+  type ValidationIssue,
+} from "./errors.ts";
 import { commandErrorExitCode, reportCommandError } from "./command-error.ts";
 import { createOutput } from "./command-output.ts";
 import { createExec, runWithExecContext, type Exec, type ExecContext } from "./exec.ts";
@@ -50,13 +52,17 @@ import type {
   ResolvedCandidate,
   ResolvedField,
   ShadowedValue,
-  ValidationIssue,
   ValueExplanation,
 } from "./provenance.ts";
-import { showUsage } from "./usage.ts";
+import { renderUsage, showUsage } from "./usage.ts";
 
-interface CommandSegment {
+interface RoutedCommand {
   command: AnyCommandDef;
+  name: string | undefined;
+  allowUnknownArgs: boolean;
+}
+
+interface CommandSegment extends RoutedCommand {
   rawArgs: string[];
   tokenized: TokenizedCommandArgs;
 }
@@ -78,8 +84,7 @@ interface RouteWalk {
   readonly commandPath: string[];
 }
 
-interface RouteTerminal {
-  readonly command: AnyCommandDef;
+interface RouteTerminal extends RoutedCommand {
   readonly commandPath: readonly string[];
   readonly candidates: readonly string[];
   readonly segment?: CommandSegment;
@@ -106,11 +111,12 @@ function parsedTokens(command: AnyCommandDef, owned: readonly string[]): Tokeniz
 }
 
 function walkCommand(
-  command: AnyCommandDef,
+  current: RoutedCommand,
   rawArgs: readonly string[],
   ancestors: readonly AnyCommandDef[],
   state: RouteWalk,
 ): { terminal: RouteTerminal; lifted: string[][] } {
+  const { command } = current;
   const tokenized = tokenizeCommandArgs(command, rawArgs, ancestors);
   const positional = command.subCommands
     ? tokenized.tokens.find((token) => token.kind === "positional")
@@ -119,25 +125,25 @@ function walkCommand(
   if (positional === undefined) {
     const parsed = parsedTokens(command, ownedArgv(rawArgs, tokenized, undefined));
     const segment = {
-      command,
+      ...current,
       rawArgs: [...rawArgs],
       tokenized: { ...parsed, passthrough: tokenized.passthrough },
     };
     state.segments.push(segment);
     return {
-      terminal: { command, commandPath: [...state.commandPath], candidates, segment },
+      terminal: { ...current, commandPath: [...state.commandPath], candidates, segment },
       lifted: liftedArgv(rawArgs, tokenized, ancestors.length),
     };
   }
 
   const key = rawArgs[positional.index]!;
   const prefix = tokensBefore(tokenized, positional.index);
-  const child = command.subCommands?.[key];
-  if (!child) {
+  const child = findSubcommand(command, key);
+  if (child === undefined) {
     const rawPrefix = rawArgs.slice(0, positional.index);
     return {
       terminal: {
-        command,
+        ...current,
         commandPath: [...state.commandPath],
         candidates,
         unknownToken: key,
@@ -153,14 +159,18 @@ function walkCommand(
   if (child.name !== undefined) assertValidCommandName(child.name, "Command name");
   const prefixOwned = ownedArgv(rawArgs, prefix, undefined);
   const segment: CommandSegment = {
-    command,
+    ...current,
     rawArgs: [...prefixOwned],
     tokenized: parsedTokens(command, prefixOwned),
   };
   state.parents.push(segment);
   state.segments.push(segment);
   state.commandPath.push(key);
-  const descended = descendCommand(command, key, child, commandEnvPath(command));
+  const descended = {
+    command: child,
+    name: child.name ?? key,
+    allowUnknownArgs: child.allowUnknownArgs ?? current.allowUnknownArgs,
+  };
   // Only the root command's options stay visible below it.
   const inherited = ancestors.length === 0 ? [command] : ancestors;
   const childResult = walkCommand(descended, rawArgs.slice(positional.index + 1), inherited, state);
@@ -182,14 +192,17 @@ function walkCommand(
 export function resolveCommandRoute(root: AnyCommandDef, rawArgs: readonly string[]): CommandRoute {
   const parents: CommandSegment[] = [];
   const segments: CommandSegment[] = [];
-  const { terminal } = walkCommand(root, [...rawArgs], [], {
-    parents,
-    segments,
-    commandPath: [],
-  });
+  const { terminal } = walkCommand(
+    { command: root, name: root.name, allowUnknownArgs: root.allowUnknownArgs ?? false },
+    rawArgs,
+    [],
+    { parents, segments, commandPath: [] },
+  );
   if (terminal.unknownToken !== undefined) {
     return {
       command: terminal.command,
+      name: terminal.name,
+      allowUnknownArgs: terminal.allowUnknownArgs,
       commandPath: terminal.commandPath,
       parents,
       segments,
@@ -217,9 +230,11 @@ function visibleCommandKeys(command: AnyCommandDef): readonly string[] {
 }
 
 function resolveCommand(root: AnyCommandDef, rawArgs: string[]): CommandRoute {
+  assertRootCommandTree(root);
   const route = resolveCommandRoute(root, rawArgs);
   if (route.unknownToken !== undefined) {
-    throw new HackshUsageError(`Unknown command \`${route.unknownToken}\``, route.command, {
+    throw new HackshUsageError(`Unknown command \`${route.unknownToken}\``, {
+      command: route.command,
       reason: "unknown-command",
       commandPath: route.commandPath,
       token: route.unknownToken,
@@ -227,9 +242,11 @@ function resolveCommand(root: AnyCommandDef, rawArgs: string[]): CommandRoute {
     });
   }
   assertUniqueEnvNames(
-    route.segments.map(({ command }) => ({ command, path: commandEnvPath(command) })),
+    route.segments.map(({ command }, index) => ({
+      command,
+      path: commandEnvPath(root.name, route.commandPath.slice(0, index)),
+    })),
   );
-  assertRootCommandTree(root);
   return route;
 }
 
@@ -259,7 +276,7 @@ async function executeCommand<Data>(
     return 0;
   }
   if (resolved.segments.some(({ tokenized }) => tokenized.help)) {
-    await showUsage(resolved.command, { printer });
+    await showUsage(root, { commandPath: resolved.commandPath, printer });
     return 0;
   }
 
@@ -273,9 +290,10 @@ async function executeCommand<Data>(
       segment.rawArgs,
       segment.tokenized,
       argEnv,
-      commandEnvPath(segment.command),
+      commandEnvPath(root.name, path),
       path,
       loadedConfig,
+      segment.allowUnknownArgs,
     );
   const rootSegment = resolved.parents[0];
   let rootArgs: Record<string, unknown>;
@@ -293,16 +311,16 @@ async function executeCommand<Data>(
     parsed = await parseSegment(resolved, resolved.commandPath);
   }
   if (!resolved.command.run) {
-    throw new HackshUsageError("No command specified", resolved.command, {
+    throw new HackshUsageError("No command specified", {
+      command: resolved.command,
       reason: "missing-command",
       commandPath: resolved.commandPath,
       candidates: visibleCommandKeys(resolved.command),
     });
   }
   signal.throwIfAborted();
-  const category = resolved.segments.flatMap(({ command }) =>
-    command.name === undefined ? [] : [command.name],
-  );
+  const commandPath = [...resolved.commandPath];
+  const category = resolved.segments.flatMap(({ name }) => (name === undefined ? [] : [name]));
   output.setCategory(category);
   const stdin = createStdin(output.input, output.terminal, signal);
   const execContext: ExecContext = {
@@ -314,9 +332,16 @@ async function executeCommand<Data>(
     signal,
   };
   let resolvedPaths: ReturnType<typeof resolveAppPaths> | undefined;
-  let pathsResolved = false;
   const context = {
     command: resolved.command,
+    commandPath,
+    renderUsage: () => renderUsage(root, { commandPath }),
+    showUsage: (options?: { printer?: Printer; stream?: "stdout" | "stderr" }) =>
+      showUsage(root, {
+        commandPath,
+        printer: options?.printer ?? printer,
+        ...(options?.stream === undefined ? {} : { stream: options.stream }),
+      }),
     args: parsed.args,
     rootArgs,
     input: {
@@ -340,21 +365,24 @@ async function executeCommand<Data>(
     signal,
     data,
     get paths() {
-      if (pathsResolved) return resolvedPaths;
-      resolvedPaths =
-        root.name === undefined
-          ? undefined
-          : resolveAppPaths({
-              name: root.name,
-              env: argEnv,
-              homeDir: location.homeDir,
-              platform: location.platform,
-            });
-      pathsResolved = true;
+      resolvedPaths ??= resolveAppPaths({
+        name: root.name!,
+        env: argEnv,
+        homeDir: location.homeDir,
+        platform: location.platform,
+      });
       return resolvedPaths;
     },
   };
-  const result = await runWithExecContext(execContext, () => resolved.command.run?.(context));
+  let result: number | void;
+  try {
+    result = await runWithExecContext(execContext, () => resolved.command.run?.(context));
+  } catch (error) {
+    if (error instanceof HackshUsageError) {
+      attachUsageCommand(error, resolved.command, resolved.commandPath);
+    }
+    throw error;
+  }
   if (result === undefined) return 0;
   if (typeof result !== "number" || !Number.isInteger(result) || result < 0 || result > 255) {
     throw new TypeError("Exit code must be an integer from 0 to 255");
@@ -399,19 +427,6 @@ export interface ExplainCommandOptions extends ConfigRunOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
-function publicIssue(issue: HackshIssue): ValidationIssue {
-  return {
-    arg: issue.arg,
-    message: issue.message,
-    ...(issue.reason === undefined ? {} : { reason: issue.reason }),
-    ...(issue.option === undefined ? {} : { option: issue.option }),
-    ...(issue.positional === undefined ? {} : { positional: issue.positional }),
-    ...(issue.env === undefined ? {} : { env: issue.env }),
-    ...(issue.config === undefined ? {} : { config: issue.config }),
-    ...(issue.index === undefined ? {} : { index: issue.index }),
-  };
-}
-
 function publishShadow(secret: boolean, item: ResolvedCandidate): ShadowedValue {
   if (!item.hasValue) return { source: item.source };
   if (secret) return { source: item.source, redacted: true };
@@ -438,7 +453,7 @@ function publishField(field: ResolvedField): ValueExplanation {
  * Config loads with the same rules as `runCommand`. Validation returns `ok: false`.
  */
 export async function explainCommand(
-  root: AnyCommandDef,
+  root: NamedCommandDef<ArgsSchema, Record<string, any>, any, any>,
   argv: readonly string[],
   options?: ExplainCommandOptions,
 ): Promise<CommandExplanation> {
@@ -448,18 +463,20 @@ export async function explainCommand(
   const segments: CommandExplanation["segments"][number][] = [];
   const issues: ValidationIssue[] = [];
   for (const [index, segment] of resolved.segments.entries()) {
+    const commandPath = resolved.commandPath.slice(0, index);
     const settled = await settleCommandArgs(
       segment.command,
       segment.tokenized,
       env,
-      commandEnvPath(segment.command),
+      commandEnvPath(root.name, commandPath),
       loadedConfig,
+      segment.allowUnknownArgs,
     );
     segments.push({
-      commandPath: resolved.commandPath.slice(0, index),
+      commandPath,
       values: settled.fields.map(publishField),
     });
-    issues.push(...settled.issues.map(publicIssue));
+    issues.push(...settled.issues);
   }
   const { commandPath } = resolved;
   const [firstIssue, ...remainingIssues] = issues;
@@ -490,11 +507,8 @@ async function invocationConfig(
       throw new TypeError("Config option `cwd` must be a string");
     }
   }
-  if (root.name === undefined) {
-    throw new TypeError("Cannot load config without a root command name");
-  }
   return loadConfig({
-    name: root.name,
+    name: root.name!,
     cwd: config === true ? undefined : config.cwd,
     env,
     homeDir: location.homeDir,
@@ -522,7 +536,7 @@ function prepareOutput(
     stdoutIsTTY: (options.stdout ?? process.stdout).isTTY,
     stderrIsTTY: (options.stderr ?? process.stderr).isTTY,
   });
-  const logLevel = resolveLogLevel(options.logLevel, env, envPrefix);
+  const logLevel = resolveLogLevel(root, options.logLevel, env, envPrefix);
   const logDestinations = resolveLogDestinations(options.log, env, envPrefix);
   let runInfo: LogRunInfo = {
     category: [],
@@ -581,7 +595,7 @@ export async function runCommand<
   Children extends Record<string, AnyCommandDef> = Record<string, AnyCommandDef>,
   Data = unknown,
 >(
-  root: CommandDef<S, Children, Data, ResolvedRootNamedArgs<S>>,
+  root: NamedCommandDef<S, Children, Data, ResolvedRootNamedArgs<S>>,
   argv: string[],
   ...[options]: OptionsArg<RunCommandOptions<NoInfer<Data>>>
 ): Promise<number> {
@@ -638,15 +652,16 @@ export async function runMain<
   Children extends Record<string, AnyCommandDef> = Record<string, AnyCommandDef>,
   Data = unknown,
 >(
-  command: CommandDef<S, Children, Data, ResolvedRootNamedArgs<S>>,
+  command: NamedCommandDef<S, Children, Data, ResolvedRootNamedArgs<S>>,
   ...[options]: OptionsArg<RunMainOptions<NoInfer<Data>>>
 ): Promise<void> {
-  const output = prepareOutput(command, options ?? {}, options?.env ?? process.env);
+  let output: PreparedOutput | undefined;
   const signals = listenForExitSignals();
-  let exitCode: number | undefined;
+  let exitCode: number;
   try {
     try {
-      const result = await executeCommand(
+      output = prepareOutput(command, options ?? {}, options?.env ?? process.env);
+      exitCode = await executeCommand(
         command,
         options?.argv ?? process.argv.slice(2),
         output,
@@ -657,26 +672,32 @@ export async function runMain<
         options,
         () => findPackageVersion(process.argv[1]),
       );
-      if (result !== 0) exitCode = result;
     } catch (error) {
       const signalExitCode = signals.exitCode();
       if (signalExitCode !== undefined && error === signals.signal.reason) {
         exitCode = signalExitCode;
       } else {
         if (!(error instanceof HackshError)) throw error;
-        if (options?.onError) await options.onError(error);
-        else await reportCommandError(error, output);
+        if (options?.onError) {
+          await options.onError(error);
+        } else {
+          await reportCommandError(
+            error,
+            output?.printer ?? selectOutputPrinter(options ?? {}, options?.printer),
+            command,
+          );
+        }
         exitCode = commandErrorExitCode(error);
       }
     }
   } finally {
     try {
-      await output.drain();
+      await output?.drain();
     } finally {
       signals.release();
     }
   }
   const code = signals.exitCode() ?? exitCode;
-  if (code !== undefined) process.exit(code);
+  if (code !== 0) process.exit(code);
   else process.exitCode = 0;
 }

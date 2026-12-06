@@ -1,5 +1,5 @@
-import type { AnyCommandDef } from "./command.ts";
-import { commandRootOf, commandEnvPath, descendCommand, optionEnvNames } from "./environment.ts";
+import { resolveCommandPath, type AnyCommandDef } from "./command.ts";
+import { commandEnvPath, optionEnvNames } from "./environment.ts";
 import { summarizeErrors } from "./errors.ts";
 import { aliasList, kebabCase } from "./options.ts";
 import type { Printer, PrintStream } from "./printer.ts";
@@ -112,7 +112,7 @@ export interface UsageSummary {
   options: readonly UsageOptionSummary[];
   /**
    * Named options of the root command.
-   * Empty when `command` is the root or was not reached by subcommand routing.
+   * Empty when `commandPath` is omitted or empty.
    * `describeCommandTree` does not copy this field.
    */
   rootOptions: readonly UsageOptionSummary[];
@@ -151,15 +151,14 @@ interface DescribedCommand {
   description?: string;
   hidden: boolean;
   runnable: boolean;
-  allowUnknownArgs: boolean;
   opaque: boolean;
   arguments: readonly UsageArgumentSummary[];
   options: readonly UsageOptionSummary[];
 }
 
-function heading(command: AnyCommandDef): string | undefined {
-  const identity = command.name
-    ? `${command.name}${command.version ? ` v${command.version}` : ""}`
+function heading(command: AnyCommandDef, name: string | undefined): string | undefined {
+  const identity = name
+    ? `${name}${command.version ? ` v${command.version}` : ""}`
     : command.version
       ? `v${command.version}`
       : undefined;
@@ -179,7 +178,11 @@ function inputFields(
 }
 
 /** Read one command node. `summarizeUsage` and `describeCommandTree` both use this. */
-function describeCommand(command: AnyCommandDef): DescribedCommand {
+function describeCommand(
+  command: AnyCommandDef,
+  envPath: readonly string[] | undefined,
+  name = command.name ?? "command",
+): DescribedCommand {
   const shape = command.args ? schemaShape(command.args) : {};
   const positionals = readPositionals(shape);
   const positionalItems = positionals?.items ?? [];
@@ -214,7 +217,7 @@ function describeCommand(command: AnyCommandDef): DescribedCommand {
     });
   }
 
-  const envNames = optionEnvNames(command, commandEnvPath(command));
+  const envNames = optionEnvNames(command, envPath);
   const options = Object.entries(shape)
     .filter(([key]) => key !== POSITIONALS_KEY)
     .map(([key, schema]): UsageOptionSummary => {
@@ -246,26 +249,34 @@ function describeCommand(command: AnyCommandDef): DescribedCommand {
     });
 
   return {
-    name: command.name ?? "command",
+    name,
     ...(command.version === undefined ? {} : { version: command.version }),
     ...(command.description === undefined ? {} : { description: command.description }),
     hidden: command.hidden === true,
     runnable: typeof command.run === "function",
-    allowUnknownArgs: command.allowUnknownArgs === true,
     opaque: command.args ? schemaCarriesConstraint(command.args) : false,
     arguments: args,
     options,
   };
 }
 
-function describeLevel(command: AnyCommandDef, commandPath: readonly string[]): CommandTreeNode {
+function describeLevel(
+  command: AnyCommandDef,
+  commandPath: readonly string[],
+  rootName: string | undefined,
+  inheritedUnknownArgs = false,
+): CommandTreeNode {
+  const allowUnknownArgs = command.allowUnknownArgs ?? inheritedUnknownArgs;
   const commands = Object.entries(command.subCommands ?? {}).map(([key, child]) =>
-    describeLevel(descendCommand(command, key, child, commandEnvPath(command)), [
-      ...commandPath,
-      key,
-    ]),
+    describeLevel(child, [...commandPath, key], rootName, allowUnknownArgs),
   );
-  return { ...describeCommand(command), commandPath, commands };
+  const name = command.name ?? commandPath.at(-1);
+  return {
+    ...describeCommand(command, commandEnvPath(rootName, commandPath), name),
+    allowUnknownArgs,
+    commandPath,
+    commands,
+  };
 }
 
 /**
@@ -274,17 +285,22 @@ function describeLevel(command: AnyCommandDef, commandPath: readonly string[]): 
  * This does not call `run`, does not mutate `root`, and does not reject duplicate environment names.
  */
 export function describeCommandTree(root: AnyCommandDef): CommandTreeNode {
-  return describeLevel(root, []);
+  return describeLevel(root, [], root.name);
 }
 
-function rootOptionsOf(command: AnyCommandDef): readonly UsageOptionSummary[] {
-  const root = commandRootOf(command);
-  return root === undefined ? [] : describeCommand(root).options;
+export interface UsageOptions {
+  /** Subcommand keys relative to the supplied command. An empty path selects that command. */
+  readonly commandPath?: readonly string[];
 }
 
 /** Build a serializable help summary without retaining command or schema objects. */
-export function summarizeUsage(command: AnyCommandDef): UsageSummary {
-  const described = describeCommand(command);
+export function summarizeUsage(root: AnyCommandDef, options?: UsageOptions): UsageSummary {
+  const commandPath = options?.commandPath ?? [];
+  const { command, unknownToken } = resolveCommandPath(root, commandPath);
+  if (unknownToken === "") throw new TypeError("Command path contains an empty segment");
+  if (unknownToken !== undefined) throw new TypeError(`Unknown command \`${unknownToken}\``);
+  const name = command.name ?? commandPath.at(-1);
+  const described = describeCommand(command, commandEnvPath(root.name, commandPath), name);
   const syntax = described.arguments.map((argument) =>
     argument.variadic
       ? `[${argument.name}...]`
@@ -299,16 +315,18 @@ export function summarizeUsage(command: AnyCommandDef): UsageSummary {
       name,
       ...(child.description === undefined ? {} : { description: child.description }),
     }));
-  const title = heading(command);
+  const title = heading(command, name);
+  const invocation = [root.name ?? "command", ...commandPath].join(" ");
   return {
     name: described.name,
     ...(title === undefined ? {} : { heading: title }),
     ...(described.version === undefined ? {} : { version: described.version }),
     ...(described.description === undefined ? {} : { description: described.description }),
-    synopsis: `${described.name} [OPTIONS]${syntax.length ? ` ${syntax.join(" ")}` : ""}`,
+    synopsis: `${invocation} [OPTIONS]${syntax.length ? ` ${syntax.join(" ")}` : ""}`,
     arguments: described.arguments,
     options: described.options,
-    rootOptions: rootOptionsOf(command),
+    rootOptions:
+      commandPath.length > 0 ? describeCommand(root, commandEnvPath(root.name, [])).options : [],
     commands,
   };
 }
@@ -362,19 +380,19 @@ function formatUsage(summary: UsageSummary): string {
   return lines.join("\n");
 }
 
-export interface ShowUsageOptions {
+export interface ShowUsageOptions extends UsageOptions {
   printer: Printer;
   stream?: PrintStream;
 }
 
 /** Generate usage text without writing to stdout or stderr. */
-export function renderUsage(command: AnyCommandDef): string {
-  return formatUsage(summarizeUsage(command));
+export function renderUsage(command: AnyCommandDef, options?: UsageOptions): string {
+  return formatUsage(summarizeUsage(command, options));
 }
 
 /** Generate a usage event and await its printer. */
 export async function showUsage(command: AnyCommandDef, options: ShowUsageOptions): Promise<void> {
-  const usage = summarizeUsage(command);
+  const usage = summarizeUsage(command, options);
   const text = formatUsage(usage);
   return options.printer.print({
     type: "usage",

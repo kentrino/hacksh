@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   defineCommand,
   HackshError,
+  HackshUsageError,
   parseArgs,
   runCommand,
   runMain,
@@ -115,6 +116,7 @@ describe("run logger", () => {
       },
     };
     const command = defineCommand({
+      name: "command",
       run({ logger }) {
         logger.info("Null prototype: {value}", nullPrototypeProperties);
         logger.info("Throwing conversion: {value}", { value: throwingValue });
@@ -142,6 +144,7 @@ describe("run logger", () => {
     const records: LogRecord[] = [];
     const failure = new Error("connection lost", { cause: new Error("socket closed") });
     const command = defineCommand({
+      name: "command",
       run({ logger }) {
         logger.with({ requestId: "req-1" }).error(failure, { retryable: true });
         return;
@@ -190,6 +193,7 @@ describe("run logger", () => {
     const events: PrintEvent[] = [];
     await runCommand(
       defineCommand({
+        name: "command",
         run({ logger }) {
           logger.info("validation", { validation });
           return;
@@ -207,7 +211,7 @@ describe("run logger", () => {
           validation: {
             kind: "validation",
             name: "HackshValidationError",
-            issues: [{ arg: "--count", code: "invalid_type" }],
+            issues: [{ arg: "--count", reason: "invalid-value" }],
           },
         },
       },
@@ -218,7 +222,7 @@ describe("run logger", () => {
     };
     expect(summary).not.toHaveProperty("command");
     expect(summary.properties.related.cause).toBe(summary);
-    expect(summary).not.toHaveProperty("issues.0.issue.inst");
+    expect(summary).not.toHaveProperty("issues.0.zod");
   });
 
   it("preserves class serialization and Buffer identity before JSON normalization", async () => {
@@ -238,6 +242,7 @@ describe("run logger", () => {
     const events: PrintEvent[] = [];
     await runCommand(
       defineCommand({
+        name: "command",
         run({ logger }) {
           logger.info("payment", { money, buffer });
           return;
@@ -265,6 +270,7 @@ describe("run logger", () => {
     let releaseFirst: (() => void) | undefined;
     const invocation = runCommand(
       defineCommand({
+        name: "command",
         run({ logger }) {
           logger.info("first");
           logger.info("second");
@@ -297,6 +303,7 @@ describe("run logger", () => {
   it("rejects after run when an asynchronous log write fails", async () => {
     const failure = new Error("log failed");
     const command = defineCommand({
+      name: "command",
       run({ logger }) {
         logger.info("queued");
       },
@@ -390,6 +397,7 @@ describe("run logger", () => {
     );
     await runCommand(
       defineCommand({
+        name: "command",
         run({ logger }) {
           logger.debug("dbg");
         },
@@ -407,11 +415,106 @@ describe("run logger", () => {
     expect(levels).toEqual(["debug", "debug"]);
   });
 
+  it("uses warn as a warning threshold that overrides the logLevel option", async () => {
+    const records: LogRecord[] = [];
+    const command = defineCommand({
+      name: "my-cli",
+      run({ logger }) {
+        logger.info("hidden");
+        logger.warn("visible");
+        logger.error("also visible");
+      },
+    });
+
+    await runCommand(command, [], {
+      logLevel: "error",
+      env: { MY_CLI_LOG_LEVEL: "warn" },
+      printer: {
+        print(event) {
+          if (event.type === "log") records.push(event.record);
+        },
+      },
+    });
+
+    expect(records.map(({ level }) => level)).toEqual(["warning", "error"]);
+  });
+
   it.each([
-    { label: "invalid logLevel option", options: { logLevel: "verbose" as never, env: {} } },
-    { label: "invalid MY_CLI_LOG_LEVEL", options: { env: { MY_CLI_LOG_LEVEL: "verbose" } } },
-    { label: "empty MY_CLI_LOG_LEVEL", options: { env: { MY_CLI_LOG_LEVEL: "" } } },
-  ])("rejects $label before execution", async ({ options }) => {
+    { logLevel: undefined, expected: ["trace", "warn"] },
+    { logLevel: "warning" as const, expected: ["warn"] },
+  ])(
+    "ignores an empty runtime log level with logLevel=$logLevel",
+    async ({ logLevel, expected }) => {
+      const messages: string[] = [];
+      const command = defineCommand({
+        name: "my-cli",
+        run({ logger }) {
+          logger.trace("trace");
+          logger.warn("warn");
+        },
+      });
+
+      await runCommand(command, [], {
+        logLevel,
+        env: { MY_CLI_LOG_LEVEL: "" },
+        printer: {
+          print(event) {
+            if (event.type === "log") messages.push(event.record.message);
+          },
+        },
+      });
+
+      expect(messages).toEqual(expected);
+    },
+  );
+
+  it.each(["verbose", "WARN", " "])("rejects a runtime log level of %j", async (value) => {
+    const run = vi.fn();
+    const command = defineCommand({ name: "my-cli", run });
+    const result = runCommand(command, [], { env: { MY_CLI_LOG_LEVEL: value } });
+
+    await expect(result).rejects.toBeInstanceOf(HackshUsageError);
+    await expect(result).rejects.toMatchObject({
+      reason: "invalid-environment",
+      command,
+      message: `Invalid MY_CLI_LOG_LEVEL value ${JSON.stringify(value)}; expected trace, debug, info, warning, error, fatal (or warn)`,
+    });
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])(
+    "reports an invalid runtime log level with onError=%s",
+    async (withHook) => {
+      const run = vi.fn();
+      const onError = vi.fn();
+      const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+      const stderr: string[] = [];
+      const stdout = vi.fn();
+      const command = defineCommand({ name: "my-cli", run });
+
+      await runMain(command, {
+        argv: [],
+        env: { MY_CLI_LOG_LEVEL: "verbose" },
+        stdout: { isTTY: false, write: stdout },
+        stderr: { isTTY: false, write: (chunk) => void stderr.push(chunk) },
+        ...(withHook ? { onError } : {}),
+      });
+
+      expect(exit).toHaveBeenCalledExactlyOnceWith(2);
+      expect(stdout).not.toHaveBeenCalled();
+      if (withHook) {
+        expect(onError).toHaveBeenCalledExactlyOnceWith(expect.any(HackshUsageError));
+        expect(onError.mock.calls[0]?.[0]).toMatchObject({ reason: "invalid-environment" });
+        expect(stderr).toEqual([]);
+      } else {
+        expect(stderr.join("")).toContain('Invalid MY_CLI_LOG_LEVEL value "verbose"');
+        expect(stderr.join("")).not.toContain("USAGE");
+      }
+      expect(run).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects an invalid programmatic logLevel before execution", async () => {
     const run = vi.fn();
     const onError = vi.fn();
     const exit = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
@@ -421,7 +524,8 @@ describe("run logger", () => {
     await expect(
       runMain(defineCommand({ name: "my-cli", run }), {
         argv: [],
-        ...options,
+        logLevel: "verbose" as never,
+        env: { MY_CLI_LOG_LEVEL: "warning" },
         onError,
         printer: { print: () => undefined },
       }),

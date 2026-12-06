@@ -3,6 +3,7 @@ import type { Output } from "./command-output.ts";
 import type { Exec } from "./exec.ts";
 import type { Logger } from "./logger.ts";
 import type { AppPaths } from "./paths.ts";
+import type { Printer, PrintStream } from "./printer.ts";
 import type { Prompter } from "./prompts.ts";
 import type { Stdin } from "./stdin.ts";
 import { aliasList, kebabCase } from "./options.ts";
@@ -20,6 +21,16 @@ import {
 
 export interface CommandContext<S extends ArgsSchema, Data = unknown, Root = unknown> {
   command: CommandDef<S>;
+  /** Subcommand keys from the invocation root to this command. Empty at the root. */
+  readonly commandPath: readonly string[];
+  /**
+   * Help for this command as invoked, including the root synopsis, environment names, and root options.
+   */
+  renderUsage(): string;
+  /**
+   * Print that help. Omit `printer` to use the invocation printer. `stream` defaults to stdout.
+   */
+  showUsage(options?: { printer?: Printer; stream?: PrintStream }): Promise<void>;
   args: output<S>;
   /** Named options parsed for the root command. Positional arguments are omitted. */
   rootArgs: Root;
@@ -35,8 +46,8 @@ export interface CommandContext<S extends ArgsSchema, Data = unknown, Root = unk
   stdin: Stdin;
   signal: AbortSignal;
   data: Data;
-  /** OS config, cache, data, and state directories, or `undefined` if the root command is unnamed. */
-  readonly paths: AppPaths | undefined;
+  /** OS config, cache, data, and state directories for the root command name. */
+  readonly paths: AppPaths;
 }
 
 /**
@@ -68,6 +79,20 @@ export interface CommandDef<
   rootArgs?: ArgsSchema;
   subCommands?: Children;
   run?(context: CommandContext<S, Data, Root>): number | void | Promise<number | void>;
+}
+
+/**
+ * A command definition that sets `name`.
+ * `defineCommand` returns it when the definition has a string `name`.
+ * `runMain`, `runCommand`, `runTestCommand`, and `explainCommand` accept only this as the root.
+ */
+export interface NamedCommandDef<
+  S extends ArgsSchema = EmptyArgs,
+  Children extends Record<string, AnyCommandDef> = Record<string, AnyCommandDef>,
+  in Data = unknown,
+  in Root = unknown,
+> extends CommandDef<S, Children, Data, Root> {
+  name: string;
 }
 
 export type AnyCommandDef = CommandDef<ArgsSchema, Record<string, any>, any, any>;
@@ -109,32 +134,53 @@ type CommandBody<
   Children extends Record<string, AnyCommandDef>,
   Data,
   Root,
-> = Omit<CommandDef<S, Children, Data, Root>, "rootArgs">;
+  Name extends string | undefined,
+> = Omit<CommandDef<S, Children, Data, Root>, "rootArgs" | "name"> & { name?: Name };
 
 type WithRootArgs<
   S extends ArgsSchema,
   Children extends Record<string, ChildCommand<Data>>,
   Data,
   RootSchema extends ArgsSchema,
-> = CommandBody<S, Children, Data, ResolvedRootNamedArgs<RootSchema>> & { rootArgs: RootSchema };
+  Name extends string | undefined,
+> = CommandBody<S, Children, Data, ResolvedRootNamedArgs<RootSchema>, Name> & {
+  rootArgs: RootSchema;
+};
 
 type WithoutRootArgs<
   S extends ArgsSchema,
   Children extends Record<string, ChildCommand<Data>>,
   Data,
-> = CommandBody<S, Children, Data, unknown> & { rootArgs?: undefined };
+  Name extends string | undefined,
+> = CommandBody<S, Children, Data, unknown, Name> & { rootArgs?: undefined };
+
+/** `NamedCommandDef` when the definition sets a string `name`, otherwise `CommandDef`. */
+type DefinedCommand<
+  S extends ArgsSchema,
+  Children extends Record<string, AnyCommandDef>,
+  Data,
+  Root,
+  Name,
+> = [Name] extends [string]
+  ? NamedCommandDef<S, Children, Data, Root>
+  : CommandDef<S, Children, Data, Root>;
 
 export interface DefineCommand<Data> {
   <
     RootSchema extends ArgsSchema,
     S extends ArgsSchema = EmptyArgs,
     Children extends Record<string, ChildCommand<Data>> = {},
+    Name extends string | undefined = undefined,
   >(
-    def: WithRootArgs<S, Children, Data, RootSchema>,
-  ): NoInfer<CommandDef<S, Children, Data, BubbledRoot<RootSchema, Children>>>;
-  <S extends ArgsSchema = EmptyArgs, Children extends Record<string, ChildCommand<Data>> = {}>(
-    def: WithoutRootArgs<S, Children, Data>,
-  ): NoInfer<CommandDef<S, Children, Data, BubbledRoot<undefined, Children>>>;
+    def: WithRootArgs<S, Children, Data, RootSchema, Name>,
+  ): NoInfer<DefinedCommand<S, Children, Data, BubbledRoot<RootSchema, Children>, Name>>;
+  <
+    S extends ArgsSchema = EmptyArgs,
+    Children extends Record<string, ChildCommand<Data>> = {},
+    Name extends string | undefined = undefined,
+  >(
+    def: WithoutRootArgs<S, Children, Data, Name>,
+  ): NoInfer<DefinedCommand<S, Children, Data, BubbledRoot<undefined, Children>, Name>>;
 }
 
 const COMMAND_NAME_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
@@ -147,6 +193,24 @@ export function assertValidCommandName(name: unknown, label = "Command name"): s
     );
   }
   return name;
+}
+
+export function findSubcommand(command: AnyCommandDef, key: string): AnyCommandDef | undefined {
+  const children = command.subCommands;
+  return key !== "" && children && Object.hasOwn(children, key) ? children[key] : undefined;
+}
+
+export function resolveCommandPath(
+  root: AnyCommandDef,
+  commandPath: readonly string[],
+): { command: AnyCommandDef; unknownToken?: string } {
+  let command = root;
+  for (const key of commandPath) {
+    const child = findSubcommand(command, key);
+    if (child === undefined) return { command, unknownToken: key };
+    command = child;
+  }
+  return { command };
 }
 
 function validateArgsSchema(
@@ -311,6 +375,9 @@ function namedOptionKeys(schema: ArgsSchema | undefined): readonly string[] {
 
 /** Check a root command tree before it runs. `describeCommandTree` does not call this. */
 export function assertRootCommandTree(root: AnyCommandDef): void {
+  if (root.name === undefined) {
+    throw new TypeError("The root command must define a name");
+  }
   if (root.rootArgs !== undefined) {
     throw new TypeError("The root command cannot define rootArgs; define its options in args");
   }

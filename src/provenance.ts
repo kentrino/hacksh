@@ -1,5 +1,5 @@
 import type { ConfigScope } from "./config.ts";
-import type { ValidationIssueReason } from "./errors.ts";
+import type { ValidationIssue } from "./errors.ts";
 
 /** Config file and key that supplied an option value. */
 export interface ConfigValueOrigin {
@@ -70,21 +70,6 @@ export type CommandExplanation = {
   | { readonly ok: true; readonly issues: readonly [] }
   | { readonly ok: false; readonly issues: readonly [ValidationIssue, ...ValidationIssue[]] }
 );
-
-/** A validation failure safe to serialize. Zod's raw input is not included. */
-export interface ValidationIssue {
-  /** Human-readable label. Use the structured fields to identify the target and origin. */
-  readonly arg: string;
-  readonly message: string;
-  readonly reason?: ValidationIssueReason;
-  readonly option?: string;
-  readonly positional?: number;
-  readonly env?: string;
-  /** Config file and key that supplied the value. */
-  readonly config?: ConfigValueOrigin;
-  /** 1-based index of the invalid element in a repeated option. */
-  readonly index?: number;
-}
 
 export interface ResolvedCandidate {
   readonly source: ValueSource;

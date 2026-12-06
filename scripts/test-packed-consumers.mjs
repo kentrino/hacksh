@@ -89,7 +89,6 @@ async function verifyConsumer(label, execute) {
   assert(
     phaseTwoBehavior.stdout.trim() ===
       JSON.stringify({
-        command: "visible",
         args: { enabled: false, repo: "owner/repo", positionals: ["ONE", "TWO"] },
         input: {
           argv: ["--no-enabled", "-Qowner/repo", "one", "two", "--unknown=value", "--", "--help"],
@@ -117,16 +116,16 @@ async function verifyConsumer(label, execute) {
 
   const invalidInlineBoolean = await execute(["visible", "--no-enabled=false"]);
   assert(
-    invalidInlineBoolean.code === 1 && invalidInlineBoolean.stderr.includes("--no-enabled:"),
+    invalidInlineBoolean.code === 2 && invalidInlineBoolean.stderr.includes("--no-enabled:"),
     `${label}: valued negation was not rejected`,
   );
 
   const missing = await execute(["visible", "--repo"]);
-  assert(missing.code === 1, `${label}: missing value exited ${missing.code}`);
+  assert(missing.code === 2, `${label}: missing value exited ${missing.code}`);
   assert(missing.stderr.includes("--repo: requires a value"), `${label}: missing error absent`);
   assert(
     missing.stderr.includes("◆  Public command (visible)") &&
-      missing.stderr.includes("USAGE visible"),
+      missing.stderr.includes("USAGE packed-consumer visible"),
     `${label}: visible usage absent: ${missing.stderr}`,
   );
 
@@ -156,8 +155,7 @@ async function verifyConsumer(label, execute) {
       `${label}: ${commandName} exited ${executed.code}\n${executed.stdout}${executed.stderr}`,
     );
     assert(
-      executed.stdout.trim() ===
-        JSON.stringify({ flavor, command: commandName, args: { mode: "safe", enabled: false } }),
+      executed.stdout.trim() === JSON.stringify({ flavor, args: { mode: "safe", enabled: false } }),
       `${label}: ${commandName} did not execute by name: ${executed.stdout}${executed.stderr}`,
     );
 
@@ -165,7 +163,7 @@ async function verifyConsumer(label, execute) {
     assert(directHelp.code === 0, `${label}: ${commandName} help exited ${directHelp.code}`);
     assert(
       directHelp.stdout.includes(`◆  Internal ${flavor} command (${commandName})`) &&
-        directHelp.stdout.includes(`USAGE ${commandName} [OPTIONS]`) &&
+        directHelp.stdout.includes(`USAGE packed-consumer ${commandName} [OPTIONS]`) &&
         directHelp.stdout.includes("--mode=<MODE>  Execution mode (Choices: fast, safe)") &&
         directHelp.stdout.includes("--[no-]enabled  Enable feature (Default: true)"),
       `${label}: ${commandName} direct help was unavailable: ${directHelp.stdout}`,
@@ -174,7 +172,7 @@ async function verifyConsumer(label, execute) {
   }
 
   const unknown = await execute(["missing"]);
-  assert(unknown.code === 1, `${label}: unknown command exited ${unknown.code}`);
+  assert(unknown.code === 2, `${label}: unknown command exited ${unknown.code}`);
   assert(
     unknown.stderr.includes("Unknown command `missing`") &&
       unknown.stderr.includes("◆  packed-consumer v1.2.3") &&
@@ -252,7 +250,7 @@ async function verifyConsumer(label, execute) {
     assert(
       help.code === 0 &&
         help.stderr === "" &&
-        help.stdout.includes(`USAGE ${commandName}`) &&
+        help.stdout.includes(`USAGE packed-consumer ${commandName}`) &&
         !help.stdout.includes(ansi) &&
         !help.stdout.includes('{"type":'),
       `${label}: ${commandName} CI help failed: ${help.stdout}${help.stderr}`,
@@ -260,7 +258,7 @@ async function verifyConsumer(label, execute) {
 
     const validation = await execute([commandName], { CI: "1" });
     assert(
-      validation.code === 1 &&
+      validation.code === 2 &&
         validation.stdout === "" &&
         validation.stderr.includes("--target") &&
         validation.stderr.includes("USAGE") &&
@@ -301,7 +299,7 @@ async function verifyConsumer(label, execute) {
 
   const ciUnknown = await execute(["missing"], { CI: "1" });
   assert(
-    ciUnknown.code === 1 &&
+    ciUnknown.code === 2 &&
       ciUnknown.stderr.includes("Unknown command `missing`") &&
       !ciUnknown.stderr.includes('{"type":'),
     `${label}: CI unknown-command error was not text: ${ciUnknown.stderr}`,

@@ -121,12 +121,11 @@ function promptError(
   message: string,
   cause?: unknown,
 ): HackshPromptError {
-  return new HackshPromptError(
+  return new HackshPromptError(message, {
     reason,
     prompt,
-    message,
-    cause === undefined ? undefined : { cause },
-  );
+    ...(cause === undefined ? {} : { cause }),
+  });
 }
 
 function validateMessage(kind: PromptKind, message: unknown, choices?: readonly string[]): void {

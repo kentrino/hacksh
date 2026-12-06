@@ -15,6 +15,7 @@ describe("unknown argument policy", () => {
     const transform = vi.fn((value: string) => value);
     const run = vi.fn(() => undefined);
     const command = defineCommand({
+      name: "command",
       args: z.object({ positionals: z.tuple([z.string().transform(transform)]) }),
       run,
     });
@@ -27,7 +28,7 @@ describe("unknown argument policy", () => {
 
   it("rejects unknown input without a schema and preserves every offending token", async () => {
     const run = vi.fn(() => undefined);
-    const command = defineCommand({ run });
+    const command = defineCommand({ name: "command", run });
     const error = await runCommand(command, ["--typo", "value", "-x"], { printer }).catch(
       (error: unknown) => error,
     );
@@ -46,6 +47,7 @@ describe("unknown argument policy", () => {
     for (const allowUnknownArgs of [undefined, false, true]) {
       const capture = vi.fn();
       const command = defineCommand({
+        name: "command",
         allowUnknownArgs,
         run: ({ input }) => {
           capture(input);
@@ -63,6 +65,7 @@ describe("unknown argument policy", () => {
   it("allows unknown input in order without guessing which option takes a value", async () => {
     const capture = vi.fn();
     const command = defineCommand({
+      name: "command",
       allowUnknownArgs: true,
       args: z.object({ positionals: z.tuple([z.string()]), known: z.boolean().default(false) }),
       run: ({ args, input }) => {
@@ -84,12 +87,14 @@ describe("unknown argument policy", () => {
 
   it("inherits through several levels and allows children to override without mutation", async () => {
     const leaf = defineCommand({
+      name: "command",
       run: ({ input }) => {
         expect(input.unknown).toEqual(["--extra"]);
       },
     });
     const strict = defineCommand({ allowUnknownArgs: false, subCommands: { leaf } });
     const root = defineCommand({
+      name: "command",
       allowUnknownArgs: true,
       subCommands: { middle: defineCommand({ subCommands: { leaf } }), strict },
     });
@@ -106,6 +111,7 @@ describe("unknown argument policy", () => {
       expect(input.unknown).toEqual(["--typo"]);
     });
     const root = defineCommand({
+      name: "command",
       subCommands: { child: defineCommand({ allowUnknownArgs: true, run }) },
     });
     await expect(runCommand(root, ["--typo", "child"], { printer })).rejects.toMatchObject({
@@ -119,6 +125,7 @@ describe("unknown argument policy", () => {
   it("gives routed help and root version precedence over unknown argument validation", async () => {
     const run = vi.fn(() => undefined);
     const command = defineCommand({
+      name: "command",
       version: "1.0.0",
       subCommands: { child: defineCommand({ run }) },
     });

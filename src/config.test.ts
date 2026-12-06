@@ -5,6 +5,7 @@ import { afterEach, describe, expect, expectTypeOf, it, vi } from "vite-plus/tes
 import { z } from "zod";
 import {
   defineCommand,
+  explainCommand,
   HackshConfigError,
   loadConfig,
   parseArgs,
@@ -476,12 +477,15 @@ describe("runCommand config", () => {
     type ConfigOption = boolean | LoadedConfig | { cwd?: string } | undefined;
     type CommandOptions = NonNullable<Parameters<typeof runCommand>[2]>;
     type MainOptions = NonNullable<Parameters<typeof runMain>[1]>;
+    type ExplainOptions = NonNullable<Parameters<typeof explainCommand>[2]>;
     type TestOptions = NonNullable<Parameters<typeof runTestCommand>[2]>;
     expectTypeOf<CommandOptions["config"]>().toEqualTypeOf<ConfigOption>();
     expectTypeOf<MainOptions["config"]>().toEqualTypeOf<ConfigOption>();
+    expectTypeOf<ExplainOptions["config"]>().toEqualTypeOf<ConfigOption>();
     expectTypeOf<TestOptions["config"]>().toEqualTypeOf<ConfigOption>();
     expectTypeOf<CommandOptions>().not.toHaveProperty("cwd");
     expectTypeOf<MainOptions>().not.toHaveProperty("cwd");
+    expectTypeOf<ExplainOptions>().not.toHaveProperty("cwd");
     expectTypeOf<TestOptions>().not.toHaveProperty("cwd");
   });
 
@@ -678,19 +682,6 @@ describe("runCommand config", () => {
     );
   });
 
-  it("exposes undefined app paths when the root is unnamed", async () => {
-    const unnamed = defineCommand({
-      run(ctx) {
-        const copy = { ...ctx };
-        expect(Object.hasOwn(copy, "paths")).toBe(true);
-        expect(copy.paths).toBeUndefined();
-        expect(ctx.paths).toBeUndefined();
-        return 17;
-      },
-    });
-    await expect(runTestCommand(unnamed, [])).resolves.toMatchObject({ exitCode: 17 });
-  });
-
   it("runs a named command when the home directory cannot resolve app paths", async () => {
     let ran = false;
     const command = defineCommand({
@@ -737,25 +728,6 @@ describe("runCommand config", () => {
       }),
     ).rejects.toThrow(TypeError);
     expect(started).toBe(true);
-  });
-
-  it("fails config loading without a root name", async () => {
-    await withTemp(async (root) => {
-      const project = join(root, "app");
-      await mkdir(project, { recursive: true });
-      await writeFile(join(project, "hacksh-cfg.config.json"), SECRET);
-      const nameless = defineCommand({
-        args: z.object({ profile: z.string().default("fallback") }),
-        run: () => 0,
-      });
-      await expect(
-        runCommand(nameless, [], {
-          config: { cwd: project },
-          homeDir: root,
-          env: {},
-        }),
-      ).rejects.toThrow(/Cannot load config without a root command name/);
-    });
   });
 
   it("reports a config failure from the test harness without usage or secrets", async () => {

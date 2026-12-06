@@ -160,14 +160,21 @@ function errorLines(error: HackshErrorSummary): string[] {
   if (error.properties !== undefined) Object.assign(details, error.properties);
   if (error.reason !== undefined) details.reason = error.reason;
   if (error.file !== undefined) details.file = error.file;
-  if (error.usage !== undefined) details.usage = error.usage;
+  if (error.route !== undefined) details.route = error.route;
   if (error.prompt !== undefined) details.prompt = error.prompt;
   if (error.line !== undefined) details.line = error.line;
   if (error.column !== undefined) details.column = error.column;
-  if (error.kind === "stdin" && error.issues !== undefined) details.issues = error.issues;
   if (error.cause !== undefined) details.cause = error.cause;
   if (error.value !== undefined) details.value = error.value;
-  return [...lines, ...propertyLines(details)];
+  lines.push(...propertyLines(details));
+  if (error.kind === "stdin") {
+    for (const { path, message } of error.issues ?? []) {
+      const label = path?.join(".") || "stdin";
+      const [first, ...rest] = stripVTControlCharacters(`${label}: ${message}`).split("\n");
+      lines.push(`  ${first}`, ...rest.map((line) => `    ${line}`));
+    }
+  }
+  return lines;
 }
 
 function outputText(event: OutputPrintEvent): string {

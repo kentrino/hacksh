@@ -3,6 +3,7 @@ export type {
   CommandContext,
   CommandDef,
   DefineCommand,
+  NamedCommandDef,
   ResolvedRootNamedArgs,
 } from "./command.ts";
 export {
@@ -16,18 +17,21 @@ export {
   HackshValidationError,
   type ConfigErrorReason,
   type HackshConfigErrorOptions,
+  type HackshExecErrorOptions,
+  type HackshPromptErrorOptions,
   type HackshPromptErrorReason,
   type HackshStdinErrorOptions,
   type StdinErrorReason,
   type StdinIssue,
+  type StdinIssueSummary,
   type HackshUsageErrorOptions,
   type HackshUsageErrorReason,
+  type HackshValidationErrorOptions,
   type PromptErrorDetails,
   type PromptKind,
-  type HackshIssue,
-  type UsageErrorDetails,
+  type UsageErrorRoute,
+  type ValidationIssue,
   type ValidationIssueReason,
-  type ValidationIssueSummary,
 } from "./errors.ts";
 export type {
   Exec,
@@ -72,7 +76,6 @@ export type {
   CommandSegmentExplanation,
   ConfigValueOrigin,
   ShadowedValue,
-  ValidationIssue,
   ValueExplanation,
   ValueSource,
 } from "./provenance.ts";
@@ -85,6 +88,7 @@ export type {
   ShowUsageOptions,
   UsageArgumentSummary,
   UsageCommandSummary,
+  UsageOptions,
   UsageOptionSummary,
   UsageSummary,
 } from "./usage.ts";

@@ -220,8 +220,8 @@ array of objects or records, even with wrappers such as `.optional()`, `.default
 ### Environment variables
 
 Named options other than arrays, objects, and records can also be set from environment variables.
-If the root command has a `name`, the default variable name joins the root name, the subcommand
-keys on the route, and the option key in upper snake case.
+The default variable name joins the root name, the subcommand keys on the route, and the option key
+in upper snake case.
 
 ```ts
 const deploy = defineCommand({
@@ -245,21 +245,20 @@ MY_CLI_DEPLOY_TARGET=prod MY_CLI_DEPLOY_DRY_RUN=true GITHUB_TOKEN=t my-cli deplo
 - Values go through the same schema as command-line values. Boolean options accept only `true`
   and `false`. An empty value is a value, not an unset variable.
 - `env: "NAME"` replaces the derived name and `env: false` turns it off. Array and object options,
-  positional arguments, and commands under an unnamed root get no derived name.
+  and positional arguments get no derived name.
 - Help shows the name as `(Env: MY_CLI_DEPLOY_TARGET)`, and `UsageOptionSummary.env` carries it.
   Errors name the variable but never include its value.
 - `runCommand` and `runMain` read the `env` option, defaulting to `process.env`.
   `parseArgs(command, argv, { env })` reads the environment only when `env` is given.
 - Two options that resolve to the same name on one route, such as a root `deployTarget` and a
-  `deploy` subcommand's `target`, make the invocation throw a `TypeError`. When the root command
-  has a `name`, the built-in runtime variables `<CLI_NAME>_LOG_LEVEL`,
+  `deploy` subcommand's `target`, make the invocation throw a `TypeError`. The built-in runtime variables `<CLI_NAME>_LOG_LEVEL`,
   `<CLI_NAME>_LOG_FILE`, and `<CLI_NAME>_LOG_DIR` (for example `MY_CLI_LOG_LEVEL`) are reserved; an
   option that resolves to one of them also throws a `TypeError` unless it sets `env: false` or an
   explicit non-conflicting `env` name.
 
 ### Config files
 
-`runCommand`, `runMain`, and `runTestCommand` only load config files when you opt in.
+`runCommand`, `runMain`, `runTestCommand`, and `explainCommand` only load config files when you opt in.
 Pass `config: { cwd: repoRoot }` to start the project config search at a specific directory.
 With `config: true` or `config: {}`, the search starts at `process.cwd()` except in `runTestCommand`,
 which uses an isolated `cwd`. To load a project config file in a test, pass an explicit `{ cwd }`.
@@ -300,8 +299,7 @@ It does not include the file contents or the parser's own message, and reporting
 usage.
 
 `ctx.paths` contains `{ config, cache, data, state }` for the root command name without reading
-those directories. If the root command has no `name`, `ctx.paths` is `undefined`.
-Spreading the context with `{ ...ctx }` preserves `paths`.
+those directories. Spreading the context with `{ ...ctx }` preserves `paths`.
 
 ### Unknown arguments and forwarding
 
@@ -376,7 +374,10 @@ const main = defineCommand({
 });
 ```
 
-Command `name` values (when provided) and `subCommands` keys must be kebab-case: lowercase ASCII
+The root command passed to `runCommand`, `runMain`, `runTestCommand`, or `explainCommand` must
+define a `name`; otherwise the call is a type error and throws `TypeError` at runtime. A subcommand's name is its `subCommands`
+key, so its own `name` is optional. Command `name` values (when provided) and `subCommands` keys
+must be kebab-case: lowercase ASCII
 letters, digits, and single internal hyphens starting with a letter
 (`/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/`, such as `my-cli`, `run-migrations`, or `v2`).
 
@@ -401,14 +402,19 @@ Every `run` handler receives a `CommandContext` with:
 - `rootArgs`. The root command's named options, without positional arguments. Every command in the
   run receives that value. Omit the `rootArgs` schema to type it as `unknown`. Set `rootArgs` to
   the root schema to infer the named output.
-- `command` — the resolved command definition. An unnamed subcommand is represented by a completed
-  copy whose `name` is its key; the original definition is not mutated.
+- `command` is the original definition for the selected command. An unnamed subcommand's `name`
+  stays unset, even when the CLI invokes it by its key.
+- `commandPath` — subcommand keys from the invocation root to this command. It is empty at the root.
+- `renderUsage()` — help text for this command as invoked, including the full synopsis, environment
+  variable names, and root options.
+- `showUsage({ printer, stream })` — prints that help. Omit `printer` to use the invocation
+  printer. `stream` defaults to stdout.
 - `exec` — runs external commands under the invocation's environment, printer, and cancellation.
 - `output` — writes the command's results to stdout through the invocation's printer.
 - `logger` — emits structured log records to stderr through the invocation's printer.
 - `prompt` — requests interactive `select`, `confirm`, or `text` input.
 - `signal` — an `AbortSignal` for the invocation.
-- `paths` — config, cache, data, and state directories, or `undefined` if the root command is unnamed.
+- `paths` — config, cache, data, and state directories for the root command name.
 - `data` — the value for this call. `defineCommand` types it as `unknown`.
   `defineCommandWith<Data>()` types it as `Data`. Pass it to `runCommand` or `runMain`. The
   command definition does not store it, so repeated and overlapping calls can pass different values.
@@ -422,6 +428,7 @@ interface AppData {
 
 const defineAppCommand = defineCommandWith<AppData>();
 const main = defineAppCommand({
+  name: "tenant-report",
   async run({ data, logger }) {
     logger.info("Tenant {tenant}", { tenant: data.tenant });
   },
@@ -455,7 +462,7 @@ const check = defineCommand({
         return;
       }
       // Missing executables, cancellation, and other failures must still fail the command.
-      throw new HackshExecError("Could not inspect HEAD", head);
+      throw new HackshExecError("Could not inspect HEAD", { result: head });
     }
     logger.info("HEAD is {commit}", { commit: head.stdout });
   },
@@ -596,10 +603,14 @@ Every `run` context has a `logger`. Its `trace`, `debug`, `info`, `warn`, `error
 methods emit structured records through the invocation's printer. `step` and `success` are
 info-level records with a distinct semantic kind for presentation. Placeholders in braces use the
 record's properties. By default every level is emitted (`"trace"`); pass `logLevel` on `runMain`
-or `runCommand`, or set `<CLI_NAME>_LOG_LEVEL` (for example `MY_CLI_LOG_LEVEL` when the root
-command has `name: "my-cli"`, which takes precedence), to filter the primary output's minimum log
-level. Runtime environment overrides are only read when the root command defines `name`. Thrown
-command errors are not log records and are always reported regardless of `logLevel`.
+or `runCommand` to set the primary output's minimum log level. A non-empty `<CLI_NAME>_LOG_LEVEL`
+overrides that option. For a root named `my-cli`, set `MY_CLI_LOG_LEVEL`. Log levels are case-sensitive
+and accept `warn` as an alias for `warning`. Thrown command errors are not log records and
+the log threshold does not filter them.
+
+An invalid non-empty `<CLI_NAME>_LOG_LEVEL` makes `runCommand` reject with a `HackshUsageError` whose
+`reason` is `invalid-environment`. `runMain` reports only the error through the printer
+(stderr by default) or passes the error to `onError` if provided. It exits with code 2.
 
 ```ts
 const deploy = defineCommand({
@@ -836,9 +847,10 @@ const health = defineCommand({
 const exitCode = await runCommand(health, []); // number
 ```
 
-`runMain` drains output before applying the returned exit code. For 0 it sets
-`process.exitCode = 0` and lets the process finish naturally; for a nonzero code it calls
-`process.exit(code)`. Returning a nonzero code does not report an error or call `onError`.
+`runMain` drains output before applying the exit code. For 0 it sets `process.exitCode = 0`
+and lets the process finish naturally, whether the handler returns 0 or throws
+`HackshExitError(0)`. For a nonzero code it calls `process.exit(code)`.
+Returning a nonzero code does not report an error or call `onError`.
 Invalid returns reject with `TypeError`, without CLI error reporting or a forced exit.
 
 Every `run` context has a `signal`, an `AbortSignal` for that invocation. `exec` calls and prompts
@@ -873,9 +885,11 @@ A second signal while the invocation is pending exits immediately with that sign
 
 Alternatively, throw `HackshExitError(exitCode, message?)` to choose an exit status from 0 to 255.
 `runMain` prints a non-empty message as an ordinary CLI error and prints nothing when the message
-is omitted; `onError` still receives the error. This error path calls `process.exit` even for 0.
+is omitted. If provided, `onError` receives the error instead of the default reporting.
 `runCommand` rejects with the error unchanged.
-Other `HackshError` instances exit with 1, or 130 for a cancelled prompt.
+
+`runMain` exits with 2 for `HackshUsageError` and `HackshValidationError`, 130 for a cancelled
+prompt, and 1 for other `HackshError` instances.
 
 ## Output
 
@@ -934,8 +948,8 @@ messages. The renderer presents only the semantic events that the command emits.
 ### Entry points
 
 - `hacksh` exports command definition and execution, logging configuration (`LogDestination` and
-  `LogLevel`), errors and their details (`ValidationIssue`), and usage inspection (`summarizeUsage`
-  and its summary types).
+  `LogLevel`), errors and their details (such as `ValidationIssue` and `StdinIssueSummary`), and
+  usage inspection (`summarizeUsage` and its summary types).
 - `hacksh/printer` exports printer factories, terminal-mode helpers, `Printer`, `PrintEvent`, and
   renderer payload types such as `LogRecord` and `HackshErrorSummary`.
 - `hacksh/testing` exports helpers for testing commands.
@@ -946,7 +960,10 @@ commands, without a result type parameter. The third type parameter is invocatio
 to `unknown`. `defineCommandWith<Data>()` types that value as `Data` for each `runCommand` or
 `runMain` call. The fourth type parameter is the root named options required by descendant
 `rootArgs` schemas. `runCommand`, `runMain`, and `runTestCommand` accept a root command only when
-its own named options satisfy that parameter. `runCommand(command, argv, options)` returns
+its own named options satisfy that parameter. When the definition sets a string `name`,
+`defineCommand` returns `NamedCommandDef`, which keeps `name: string`; the four entry points accept
+only a `NamedCommandDef` root, so a root without `name` is a type error as well as a runtime
+`TypeError`. `runCommand(command, argv, options)` returns
 `Promise<number>`: an integer exit code from 0 through 255, with `undefined`, help, version, and
 execution without a handler normalized to 0. Invalid return values reject with `TypeError`.
 Thrown exceptions, argument errors, and output failures reject the promise. `runCommand` never
@@ -970,10 +987,11 @@ await mainEntry(); // uses the local default
 await mainEntry([]); // explicitly supplies no arguments
 ```
 
-Help and the usage appended to validation or routing errors use the invocation's printer.
+Help and the usage appended to usage errors use the invocation's printer.
 Usage events target stdout for help and stderr for errors. Pass `onError` to replace the entire
-default display of a `HackshError`, including usage. It receives the original error instance;
-output written by this application callback remains its own responsibility. If the callback
+default display of a `HackshError`, including usage and errors from invalid runtime environment
+variables.
+The callback receives the original error instance and controls its own output. If it
 throws or rejects, `runMain` drains output, removes its listeners, and rejects without exiting:
 
 ```ts
@@ -1028,7 +1046,7 @@ function run({ args, output }: CommandContext<typeof schema>) {
   }
 }
 
-const command = defineCommand({ args: schema, run });
+const command = defineCommand({ name: "show-user", args: schema, run });
 ```
 
 The context's `args` is the validated, transformed schema output, not raw argv. Domain functions
@@ -1082,7 +1100,7 @@ synopsis, arguments, options, and visible child
 commands, plus rendered text and the intended `stdout` or `stderr` stream. Version events include
 the version string. Error events contain a schema-free summary with an explicit `kind`, standard
 `Error` fields, custom enumerable properties, and recursively canonical causes. A usage error adds
-`reason` and, when the command path is known, `usage` with `commandPath`. An unknown command also
+`reason` and, when the command path is known, `route` with `commandPath`. An unknown command also
 adds `token` and the visible `candidates`. A prompt error adds `reason` and `prompt` on the summary.
 A validation error uses `reason` `invalid-arguments` and lists issues. Each issue has a hacksh
 `reason` and may name `option`, `positional`, or `env`. Zod's `code`, `path`, and `details` stay on
@@ -1130,14 +1148,28 @@ value still has a source, but its `value` is `undefined`.
 exposing a supplied value in provenance. Help omits secret defaults. The environment variable name
 stays visible.
 
-Validation issues in explanations, `HackshValidationError.issues`, and error summaries include
-`config: { scope, file, keyPath }` when a config file supplied the invalid value. An issue that
-points to an element of a repeated option includes its 1-based `index`. Both fields can appear on
-the same issue. Use these fields instead of parsing the human-readable `arg` label.
+`explainCommand().issues`, `HackshValidationError.issues`, and `issues` on error summaries with
+`kind: "validation"` share the `ValidationIssue` type. Use its structured fields instead of parsing
+the human-readable `arg` label. `option` is the kebab-case option name, `positional` is the 1-based
+argument slot, and `index` is the 1-based element of a repeated option. `env` names the environment
+variable, and `config: { scope, file, keyPath }` identifies the config file and key that supplied
+the value.
+For a Zod failure, `issue.zod` contains version-dependent Zod details outside the stable contract.
+CLI-only issues and error summaries omit `zod`.
 
-`summarizeUsage` includes `rootOptions` for a command reached by subcommand routing. Help prints
-those options under `ROOT OPTIONS` after `OPTIONS`. `describeCommandTree` does not reject colliding
-option names. Its nodes omit `rootOptions`.
+Pass the root and `{ commandPath: ["deploy"] }` to `renderUsage`, `summarizeUsage`, or `showUsage`
+to select a child. Use subcommand keys, which can differ from a command's `name`. For example,
+`renderUsage(main, { commandPath: ["deploy"] })` shows the full invocation and root-derived
+environment variable names. `summarizeUsage` includes the root's named options in `rootOptions`,
+which help prints under `ROOT OPTIONS` after `OPTIONS`. An unknown key or empty segment throws
+`TypeError`. If you omit `commandPath` or pass `[]`, the supplied command is the root. This also
+applies when you pass `ctx.command` from a subcommand handler. `ctx.commandPath` is the path of the
+running command. `ctx.renderUsage()` returns the same text as `renderUsage` for that path, and
+`await ctx.showUsage()` prints it. Throw `new HackshUsageError("Use --all or --name, not both")`
+from a handler to report usage for the full invocation. If you omit `command` and `commandPath`,
+hacksh fills them in with the running command and its routed path.
+
+`describeCommandTree` does not reject colliding option names. Its nodes omit `rootOptions`.
 
 `describeCommandTree(command)` returns that command and its nested subcommands as `CommandTreeNode`
 values. Each node has the invocation `commandPath`, `hidden`, `runnable`, the resolved
@@ -1163,27 +1195,33 @@ await showUsage(main, {
 
 ### Errors
 
+The error classes take a message followed by an options object. The options can include a `cause`.
+`HackshError` and `HackshUsageError` allow you to omit the options. `HackshExitError` takes the exit
+code first, followed by an optional message and options.
+
 - `HackshError` — base class for expected CLI failures. Extend it for application-specific errors;
   all error classes below inherit from it.
-- `HackshUsageError` — routing and usage failures (such as an unknown subcommand). `reason` is
-  `unknown-command`, `missing-command`, or `invalid-arguments`. `usage` is set when a command path
-  is supplied, and then carries `commandPath`, plus `token` and visible `candidates` for an unknown
-  command.
+- `HackshUsageError` — routing, argument, and runtime environment failures. `reason` is
+  `unknown-command`, `missing-command`, `invalid-arguments`, or `invalid-environment`. `route`
+  carries `commandPath` when it was supplied or when a handler throws the error for the routed
+  command. An unknown command also includes `token` and visible `candidates`. `runMain` does not
+  print usage for `invalid-environment` errors.
 - `HackshValidationError` — argument and option validation failures, whose `issues` identify CLI
-  names such as `--repo` or `<PR>` and rejected unknown tokens in `issues[].arg`. Each issue has a
-  hacksh `reason` (`missing-value`, `unexpected-value`, `invalid-boolean`, `unexpected-argument`,
-  `missing-argument`, or `invalid-value`) and may name `option`, `positional`, or `env`. Zod's
-  `code`, `path`, and `details` are not a stable contract.
+  names such as `--repo` or `<PR>` and rejected unknown tokens in `issues[].arg`. Each
+  `ValidationIssue` has one of eight reasons: `missing-value`, `unexpected-value`,
+  `invalid-boolean`, `unexpected-argument`, `missing-argument`, `invalid-value`, `invalid-json`,
+  or `duplicate-option`. Zod failures use `invalid-value` unless a more specific reason applies.
 - `HackshPromptError` — interactive prompt failures. Summaries place `reason` and `prompt` on the
   summary itself.
 - `HackshStdinError` — standard input failures (`tty`, `empty`, `invalid-json`, `invalid-value`,
   `consumed`, `overlapping`, `aborted`, `input-error`). The error carries `reason`, a 1-based `line`
   for JSON Lines failures, and `issues` for schema failures. Each `StdinIssue` has a `message`
-  and optional `path` and `code` from `ValidationIssueSummary`. Error summaries include these
-  failures as `ValidationIssueSummary` entries. This error does not print usage.
+  and optional `path` and `code`. In an error summary with `kind: "stdin"`, each `StdinIssueSummary`
+  preserves those fields. String keys and numeric indices stay unchanged. Symbol path segments
+  become strings (for example, `"Symbol(key)"`) for JSON output. This error does not print usage.
 - `HackshConfigError` — config file failures (`read`, `parse`, `invalid-shape`). Summaries place
   `reason`, `file`, and, when known, `line` and `column` on the summary. The message does not
-  include file contents. This error does not print usage.
+  include file contents. Summaries omit the cause. This error does not print usage.
 - `HackshExecError` — external command failures when `reject` is not `false`, with the full failure
   in `error.result`.
 - `HackshExitError` — thrown by a command handler to exit with a specific status code (`0`–`255`)
@@ -1211,6 +1249,7 @@ import { defineCommand } from "hacksh";
 import { createStubExec, createStubPrompter, runTestCommand } from "hacksh/testing";
 
 const deploy = defineCommand({
+  name: "deploy",
   async run({ prompt, exec, output }) {
     const confirmed = await prompt.confirm({ message: "Deploy?" });
     if (!confirmed) return 1;

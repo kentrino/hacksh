@@ -36,6 +36,7 @@ describe("runTestCommand", () => {
     const seen: PrintEvent[] = [];
     const result = await runTestCommand(
       defineCommand({
+        name: "command",
         run({ output }) {
           output.println("ready");
           return 0;
@@ -54,6 +55,7 @@ describe("runTestCommand", () => {
   it("reports argument validation with the same exit code and events as runMain", async () => {
     const result = await runTestCommand(
       defineCommand({
+        name: "command",
         args: z.object({ name: z.string() }),
         run() {
           return 0;
@@ -62,7 +64,7 @@ describe("runTestCommand", () => {
       [],
     );
 
-    expect(result.exitCode).toBe(1);
+    expect(result.exitCode).toBe(2);
     expect(result.error).toBeInstanceOf(HackshValidationError);
     expect(result.error?.message).toContain("--name");
     expect(result.events.map((event) => event.type)).toEqual(["error", "usage"]);
@@ -70,13 +72,11 @@ describe("runTestCommand", () => {
 
   it("reports an unknown command with usage on stderr", async () => {
     const result = await runTestCommand(
-      defineCommand({
-        subCommands: { ok: defineCommand({ run: () => 0 }) },
-      }),
+      defineCommand({ name: "command", subCommands: { ok: defineCommand({ run: () => 0 }) } }),
       ["missing"],
     );
 
-    expect(result.exitCode).toBe(1);
+    expect(result.exitCode).toBe(2);
     expect(result.error).toBeInstanceOf(HackshUsageError);
     expect(result.error).toMatchObject({ message: "Unknown command `missing`" });
     expect(result.events.map((event) => event.type)).toEqual(["error", "usage"]);
@@ -88,6 +88,7 @@ describe("runTestCommand", () => {
     const failure = new HackshError("boom");
     const failed = await runTestCommand(
       defineCommand({
+        name: "command",
         run() {
           throw failure;
         },
@@ -100,6 +101,7 @@ describe("runTestCommand", () => {
 
     const exited = await runTestCommand(
       defineCommand({
+        name: "command",
         run() {
           throw new HackshExitError(4, "lint failed");
         },
@@ -112,6 +114,7 @@ describe("runTestCommand", () => {
 
     const silent = await runTestCommand(
       defineCommand({
+        name: "command",
         run() {
           throw new HackshExitError(2);
         },
@@ -123,8 +126,12 @@ describe("runTestCommand", () => {
 
     const cancelled = await runTestCommand(
       defineCommand({
+        name: "command",
         run() {
-          throw new HackshPromptError("cancelled", { kind: "text", message: "Name" }, "cancelled");
+          throw new HackshPromptError("cancelled", {
+            reason: "cancelled",
+            prompt: { kind: "text", message: "Name" },
+          });
         },
       }),
       [],
@@ -137,6 +144,7 @@ describe("runTestCommand", () => {
     await expect(
       runTestCommand(
         defineCommand({
+          name: "command",
           run() {
             throw new Error("bug");
           },
@@ -149,6 +157,7 @@ describe("runTestCommand", () => {
   it("accepts typed invocation data", async () => {
     const defineApp = defineCommandWith<{ tenant: string }>();
     const command = defineApp({
+      name: "command",
       run({ data }) {
         expectTypeOf(data).toEqualTypeOf<{ tenant: string }>();
         return data.tenant === "acme" ? 0 : 2;
@@ -177,6 +186,7 @@ describe("stubbed prompt and exec", () => {
     let waited = 0;
     const result = await runTestCommand(
       defineCommand({
+        name: "command",
         async run({ prompt: ask }) {
           const name = await ask.text({
             message: "Name",
@@ -218,6 +228,7 @@ describe("stubbed prompt and exec", () => {
     const prompt = createStubPrompter([{ kind: "confirm", error: new Error("closed") }]);
     const result = await runTestCommand(
       defineCommand({
+        name: "command",
         async run({ prompt: ask }) {
           try {
             await ask.confirm({ message: "Deploy?" });
@@ -246,6 +257,7 @@ describe("stubbed prompt and exec", () => {
     let success: ExecSuccess | undefined;
     const result = await runTestCommand(
       defineCommand({
+        name: "command",
         async run({ exec: runExec, output }) {
           const read = await runExec("read", ["--token", "secret"], {
             reject: false,
@@ -301,6 +313,7 @@ describe("stubbed prompt and exec", () => {
     });
     const rejected = await runTestCommand(
       defineCommand({
+        name: "command",
         async run({ exec: runExec }) {
           await runExec("tool", ["--", "a b"]);
         },
@@ -317,6 +330,7 @@ describe("stubbed prompt and exec", () => {
     ran = false;
     const blocked = await runTestCommand(
       defineCommand({
+        name: "command",
         async run({ exec: runExec }) {
           await runExec("child", [], { stdout: "inherit" });
         },
@@ -334,6 +348,7 @@ describe("stub setup failures", () => {
     const exec = createStubExec();
     const error = await runTestCommand(
       defineCommand({
+        name: "command",
         async run({ exec: runExec }) {
           try {
             await runExec("git", ["status"]);
@@ -361,6 +376,7 @@ describe("stub setup failures", () => {
     await expect(
       runTestCommand(
         defineCommand({
+          name: "command",
           async run({ prompt }) {
             try {
               await prompt.text({ message: "Name" });
@@ -378,6 +394,7 @@ describe("stub setup failures", () => {
     await expect(
       runTestCommand(
         defineCommand({
+          name: "command",
           async run({ prompt }) {
             try {
               await prompt.text({ message: "Name" });
@@ -395,6 +412,7 @@ describe("stub setup failures", () => {
     await expect(
       runTestCommand(
         defineCommand({
+          name: "command",
           async run({ prompt }) {
             try {
               await prompt.text({
@@ -415,6 +433,7 @@ describe("stub setup failures", () => {
     await expect(
       runTestCommand(
         defineCommand({
+          name: "command",
           async run({ prompt }) {
             try {
               await prompt.select({
@@ -435,6 +454,7 @@ describe("stub setup failures", () => {
     await expect(
       runTestCommand(
         defineCommand({
+          name: "command",
           async run({ prompt }) {
             try {
               await prompt.confirm({ message: "Deploy?" });
@@ -453,6 +473,7 @@ describe("stub setup failures", () => {
     await expect(
       runTestCommand(
         defineCommand({
+          name: "command",
           async run({ exec }) {
             try {
               await exec("git", ["push"]);
@@ -468,6 +489,7 @@ describe("stub setup failures", () => {
     await expect(
       runTestCommand(
         defineCommand({
+          name: "command",
           async run({ prompt }) {
             try {
               await prompt.confirm({ message: "Deploy?" });
@@ -489,6 +511,7 @@ describe("concurrent runs", () => {
       const exec: StubExec = createStubExec(() => ({ stdout: `${id}\n` }));
       const result = await runTestCommand(
         defineCommand({
+          name: "command",
           async run({ prompt: ask, exec: runExec, output }) {
             const answer = await ask.text({ message: id });
             const ran = await runExec(id, [answer]);

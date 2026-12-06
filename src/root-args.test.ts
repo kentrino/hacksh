@@ -1,10 +1,11 @@
 import { describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
 import { z } from "zod";
-import type { AnyCommandDef, CommandDef } from "./command.ts";
+import type { CommandDef, NamedCommandDef } from "./command.ts";
 import {
   defineCommand,
   defineCommandWith,
   describeCommandTree,
+  HackshUsageError,
   HackshValidationError,
   renderUsage,
   runCommand,
@@ -53,10 +54,7 @@ describe("root args", () => {
         seen = rootArgs;
       },
     });
-    const root = defineCommand({
-      args: repoSchema,
-      subCommands: { child },
-    });
+    const root = defineCommand({ name: "command", args: repoSchema, subCommands: { child } });
     await expect(runCommand(root, ["child", "--repo", "app"])).resolves.toBe(0);
     expect(seen).toEqual({ repo: "app" });
   });
@@ -64,6 +62,7 @@ describe("root args", () => {
   it("omits positional arguments from rootArgs", async () => {
     let seen: unknown;
     const root = defineCommand({
+      name: "command",
       args: z.object({
         repo: z.string(),
         positionals: z.tuple([z.string()]),
@@ -93,10 +92,7 @@ describe("root args", () => {
         seen = rootArgs;
       },
     });
-    const root = defineCommand({
-      args: schema,
-      subCommands: { child },
-    });
+    const root = defineCommand({ name: "command", args: schema, subCommands: { child } });
     await expect(runCommand(root, ["child", "--repo", "app"])).resolves.toBe(0);
     expect(seen).toEqual({ repo: "ok:app" });
   });
@@ -109,6 +105,7 @@ describe("root args", () => {
       },
     });
     const root = defineCommand({
+      name: "command",
       args: repoSchema,
       subCommands: { create: child },
     });
@@ -168,7 +165,7 @@ describe("root args", () => {
     );
     expect(rejected).toBeInstanceOf(HackshValidationError);
     expect(rejected).toMatchObject({
-      usage: { commandPath: ["mid", "leaf"] },
+      route: { commandPath: ["mid", "leaf"] },
       issues: [
         { arg: "--branch", reason: "unexpected-argument" },
         { arg: "topic", reason: "unexpected-argument" },
@@ -179,6 +176,7 @@ describe("root args", () => {
   it("lets an intermediate command and its child reuse an option name", async () => {
     const seen = vi.fn();
     const root = defineCommand({
+      name: "command",
       subCommands: {
         mid: defineCommand({
           args: z.object({ force: z.boolean().default(false) }),
@@ -199,6 +197,7 @@ describe("root args", () => {
 
   it("leaves a descendant option on the command that has not selected that child", async () => {
     const root = defineCommand({
+      name: "command",
       args: z.object({ repo: z.string().optional() }),
       subCommands: {
         create: defineCommand({
@@ -213,7 +212,7 @@ describe("root args", () => {
     );
     expect(error).toBeInstanceOf(HackshValidationError);
     expect(error).toMatchObject({
-      usage: { commandPath: [] },
+      route: { commandPath: [] },
       issues: [{ arg: "--name", reason: "unexpected-argument" }],
     });
   });
@@ -221,6 +220,7 @@ describe("root args", () => {
   it("accumulates repeatable root options and rejects a repeated JSON object", async () => {
     const seen: unknown[] = [];
     const tags = defineCommand({
+      name: "command",
       args: z.object({ tag: z.array(z.string()).optional() }),
       subCommands: {
         create: defineCommand({
@@ -234,6 +234,7 @@ describe("root args", () => {
     expect(seen).toEqual([{ tag: ["a", "b"] }]);
 
     const meta = defineCommand({
+      name: "command",
       args: z.object({ meta: z.record(z.string(), z.string()) }),
       subCommands: { create: defineCommand({ run() {} }) },
     });
@@ -244,7 +245,7 @@ describe("root args", () => {
     );
     expect(duplicate).toBeInstanceOf(HackshValidationError);
     expect(duplicate).toMatchObject({
-      usage: { commandPath: [] },
+      route: { commandPath: [] },
       issues: [{ option: "meta", reason: "duplicate-option" }],
     });
   });
@@ -282,7 +283,7 @@ describe("root args", () => {
     expect(invalid).toBeInstanceOf(HackshValidationError);
     expect(invalid).toMatchObject({
       command: root,
-      usage: { commandPath: [] },
+      route: { commandPath: [] },
       issues: [{ arg: "MYCLI_VERBOSE", env: "MYCLI_VERBOSE", reason: "invalid-boolean" }],
     });
   });
@@ -305,15 +306,16 @@ describe("root args", () => {
     );
     expect(error).toBeInstanceOf(HackshValidationError);
     expect(error).toMatchObject({
-      usage: { commandPath: ["mid"] },
+      route: { commandPath: ["mid"] },
       issues: [{ option: "branch" }],
     });
-    expect(error).not.toMatchObject({ usage: { commandPath: ["mid", "leaf"] } });
+    expect(error).not.toMatchObject({ route: { commandPath: ["mid", "leaf"] } });
   });
 
   it("stops root option scanning at --", async () => {
     const seen = vi.fn();
     const root = defineCommand({
+      name: "command",
       args: z.object({ repo: z.string().default("fallback") }),
       subCommands: {
         create: defineCommand({
@@ -358,7 +360,7 @@ describe("root args", () => {
     expect(help?.type).toBe("usage");
     if (help?.type !== "usage") return;
     expect(help.text).toContain("ROOT OPTIONS");
-    expect(help.text).toContain("USAGE create");
+    expect(help.text).toContain("USAGE mycli create");
     expect(help.text).toContain("--[no-]host");
   });
 
@@ -394,6 +396,7 @@ describe("root args", () => {
     const leafHelp = events.find((event) => event.type === "usage");
     expect(leafHelp?.type).toBe("usage");
     if (leafHelp?.type !== "usage") return;
+    expect(leafHelp.usage.synopsis).toBe("mycli mid leaf [OPTIONS]");
     expect(leafHelp.text.indexOf("\nOPTIONS\n")).toBeLessThan(
       leafHelp.text.indexOf("\nROOT OPTIONS\n"),
     );
@@ -422,6 +425,278 @@ describe("root args", () => {
     expectTypeOf(summarizeUsage(root).rootOptions).toEqualTypeOf<readonly UsageOptionSummary[]>();
   });
 
+  it.each([undefined, "publish"])(
+    "renders routed usage without changing standalone help for a child named %s",
+    async (name) => {
+      const standalone = vi.fn();
+      const deploy = defineCommand({
+        ...(name === undefined ? {} : { name }),
+        args: z.object({ target: z.string().optional() }),
+        run({ command }) {
+          standalone(renderUsage(command), summarizeUsage(command));
+        },
+      });
+      const main = defineCommand({
+        name: "mycli",
+        args: z.object({ repo: z.string().optional() }),
+        subCommands: { deploy },
+      });
+      const text = renderUsage(deploy);
+      const summary = summarizeUsage(deploy);
+      const options = { commandPath: ["deploy"] } as const;
+      const routedText = renderUsage(main, options);
+      const routedSummary = summarizeUsage(main, options);
+
+      expect(routedText).toContain("USAGE mycli deploy [OPTIONS]");
+      expect(routedText).toContain("ROOT OPTIONS");
+      expect(routedText).toContain("(Env: MYCLI_REPO)");
+      expect(routedText).toContain("(Env: MYCLI_DEPLOY_TARGET)");
+      expect(routedSummary).toMatchObject({
+        name: name ?? "deploy",
+        synopsis: "mycli deploy [OPTIONS]",
+        rootOptions: [{ name: "repo", env: "MYCLI_REPO" }],
+        options: [{ name: "target", env: "MYCLI_DEPLOY_TARGET" }],
+      });
+      expect(renderUsage(main, { commandPath: [] })).toBe(renderUsage(main));
+      expect(summary.rootOptions).toEqual([]);
+      expect(summary.options[0]?.env).toBe(name === undefined ? undefined : "PUBLISH_TARGET");
+      expect(text).not.toContain("MYCLI_");
+
+      await expect(runCommand(main, ["deploy"], { env: {} })).resolves.toBe(0);
+      expect(standalone).toHaveBeenCalledExactlyOnceWith(text, summary);
+      expect(renderUsage(deploy)).toBe(text);
+      expect(summarizeUsage(deploy)).toEqual(summary);
+    },
+  );
+
+  it("gives a handler the routed path and full invocation help", async () => {
+    const seen: { path?: readonly string[]; text?: string } = {};
+    const deploy = defineCommand({
+      description: "Deploy",
+      args: z.object({ env: z.string().default("staging") }),
+      async run(ctx) {
+        expectTypeOf(ctx.commandPath).toEqualTypeOf<readonly string[]>();
+        expectTypeOf(ctx.renderUsage()).toEqualTypeOf<string>();
+        expectTypeOf(ctx.showUsage()).toEqualTypeOf<Promise<void>>();
+        seen.path = ctx.commandPath;
+        seen.text = ctx.renderUsage();
+        await ctx.showUsage();
+      },
+    });
+    const demo = defineCommand({
+      name: "demo",
+      description: "Demo",
+      args: z.object({ verbose: z.boolean().default(false) }),
+      subCommands: { deploy },
+      run(ctx) {
+        seen.path = ctx.commandPath;
+        seen.text = ctx.renderUsage();
+      },
+    });
+    const routed = { commandPath: ["deploy"] } as const;
+    const rootResult = await runTestCommand(demo, []);
+    expect(rootResult.exitCode).toBe(0);
+    expect(seen).toEqual({ path: [], text: renderUsage(demo) });
+
+    const childResult = await runTestCommand(demo, ["deploy"]);
+    expect(childResult.exitCode).toBe(0);
+    expect(seen.path).toEqual(["deploy"]);
+    expect(seen.text).toBe(renderUsage(demo, routed));
+    expect(seen.text).toContain("USAGE demo deploy [OPTIONS]");
+    expect(seen.text).toContain("ROOT OPTIONS");
+    expect(seen.text).toContain("(Env: DEMO_DEPLOY_ENV)");
+    expect(seen.text).toContain("(Env: DEMO_VERBOSE)");
+    expect(childResult.events).toContainEqual({
+      type: "usage",
+      stream: "stdout",
+      text: seen.text,
+      usage: summarizeUsage(demo, routed),
+    });
+  });
+
+  it("prints full invocation help for a usage error thrown by the routed command", async () => {
+    const deploy = defineCommand({
+      description: "Deploy",
+      args: z.object({ env: z.string().default("staging") }),
+      run(ctx) {
+        throw new HackshUsageError("pick a target", { command: ctx.command });
+      },
+    });
+    const demo = defineCommand({
+      name: "demo",
+      args: z.object({ verbose: z.boolean().default(false) }),
+      subCommands: { deploy },
+    });
+    const routed = { commandPath: ["deploy"] } as const;
+    const result = await runTestCommand(demo, ["deploy"]);
+    expect(result.exitCode).toBe(2);
+    expect(result.error).toMatchObject({
+      message: "pick a target",
+      command: deploy,
+      route: { commandPath: ["deploy"] },
+    });
+    expect(result.events).toContainEqual({
+      type: "usage",
+      stream: "stderr",
+      text: renderUsage(demo, routed),
+      usage: summarizeUsage(demo, routed),
+    });
+  });
+
+  it("does not replace a usage error for another command or an explicit path", async () => {
+    const other = defineCommand({ name: "other", description: "Other" });
+    const foreignError = new HackshUsageError("use other", { command: other });
+    const foreign = defineCommand({
+      run() {
+        throw foreignError;
+      },
+    });
+    const explicit = defineCommand({
+      run(ctx) {
+        throw new HackshUsageError("stay here", { command: ctx.command, commandPath: [] });
+      },
+    });
+    const demo = defineCommand({
+      name: "demo",
+      args: z.object({ verbose: z.boolean().default(false) }),
+      subCommands: { foreign, explicit },
+    });
+
+    const foreignResult = await runTestCommand(demo, ["foreign"]);
+    expect(foreignResult.exitCode).toBe(2);
+    expect(foreignResult.error).toBe(foreignError);
+    expect(foreignError.command).toBe(other);
+    expect(foreignError.route).toBeUndefined();
+    expect(foreignResult.events).toContainEqual({
+      type: "usage",
+      stream: "stderr",
+      text: renderUsage(other),
+      usage: summarizeUsage(other),
+    });
+
+    const explicitResult = await runTestCommand(demo, ["explicit"]);
+    expect(explicitResult.error).toMatchObject({ route: { commandPath: [] } });
+    expect(explicitResult.events).toContainEqual({
+      type: "usage",
+      stream: "stderr",
+      text: renderUsage(explicit),
+      usage: summarizeUsage(explicit),
+    });
+    expect(explicitResult.events).not.toContainEqual(
+      expect.objectContaining({ text: renderUsage(demo, { commandPath: ["explicit"] }) }),
+    );
+  });
+
+  it("reports an explicit command path instead of the running command", async () => {
+    const deploy = defineCommand({ description: "Deploy" });
+    const child = defineCommand({
+      description: "Child",
+      run() {
+        throw new HackshUsageError("see deploy", { commandPath: ["deploy"] });
+      },
+    });
+    const rootCommand = defineCommand({
+      description: "Child",
+      run() {
+        throw new HackshUsageError("see root", { commandPath: [], token: "original" });
+      },
+    });
+    const demo = defineCommand({
+      name: "demo",
+      args: z.object({ verbose: z.boolean().default(false) }),
+      subCommands: { deploy, child, root: rootCommand },
+    });
+
+    const sibling = await runTestCommand(demo, ["child"]);
+    expect(sibling.exitCode).toBe(2);
+    expect(sibling.error).toBeInstanceOf(HackshUsageError);
+    if (!(sibling.error instanceof HackshUsageError)) return;
+    expect(sibling.error.command).toBeUndefined();
+    expect(sibling.error.route).toEqual({ commandPath: ["deploy"] });
+    expect(sibling.events).toContainEqual(
+      expect.objectContaining({
+        type: "error",
+        error: expect.objectContaining({
+          message: "see deploy",
+          route: { commandPath: ["deploy"] },
+        }),
+      }),
+    );
+    const deployUsage = { commandPath: ["deploy"] } as const;
+    expect(sibling.events).toContainEqual({
+      type: "usage",
+      stream: "stderr",
+      text: renderUsage(demo, deployUsage),
+      usage: summarizeUsage(demo, deployUsage),
+    });
+    expect(sibling.events).not.toContainEqual(
+      expect.objectContaining({ text: renderUsage(child) }),
+    );
+
+    const rootUsage = await runTestCommand(demo, ["root"]);
+    expect(rootUsage.error).toBeInstanceOf(HackshUsageError);
+    if (!(rootUsage.error instanceof HackshUsageError)) return;
+    expect(rootUsage.error.command).toBeUndefined();
+    expect(rootUsage.error.route).toEqual({ commandPath: [], token: "original" });
+    const atRoot = { commandPath: [] } as const;
+    expect(rootUsage.events).toContainEqual({
+      type: "usage",
+      stream: "stderr",
+      text: renderUsage(demo, atRoot),
+      usage: summarizeUsage(demo, atRoot),
+    });
+    expect(rootUsage.events).not.toContainEqual(
+      expect.objectContaining({ text: renderUsage(rootCommand) }),
+    );
+  });
+
+  it.each([
+    [["deploy", "missing"], "Unknown command `missing`"],
+    [["deploy", ""], "Command path contains an empty segment"],
+    [["constructor"], "Unknown command `constructor`"],
+  ] as const)("rejects an invalid usage command path %j", (commandPath, message) => {
+    const main = defineCommand({
+      name: "mycli",
+      subCommands: { deploy: defineCommand({}) },
+    });
+    expect(() => renderUsage(main, { commandPath })).toThrow(message);
+    expect(() => summarizeUsage(main, { commandPath })).toThrow(message);
+  });
+
+  it.each([
+    [
+      ["deploy", "apply"],
+      ["deploy", "apply"],
+    ],
+    [["deploy", "missing"], ["deploy"]],
+    [["deploy"], ["deploy"]],
+  ])("reports usage for the command at the failed segment of %j", async (argv, commandPath) => {
+    const main = defineCommand({
+      name: "mycli",
+      args: z.object({ repo: z.string().optional() }),
+      subCommands: {
+        deploy: defineCommand({
+          args: z.object({ region: z.string().optional() }),
+          subCommands: {
+            apply: defineCommand({
+              args: z.object({ target: z.string() }),
+              run() {},
+            }),
+          },
+        }),
+      },
+    });
+    const options = { commandPath };
+    const result = await runTestCommand(main, argv);
+    expect(result.exitCode).toBe(2);
+    expect(result.events).toContainEqual({
+      type: "usage",
+      stream: "stderr",
+      text: renderUsage(main, options),
+      usage: summarizeUsage(main, options),
+    });
+  });
+
   it("rejects root option collisions when the tree runs", async () => {
     const long = defineCommand({
       name: "tool",
@@ -435,6 +710,7 @@ describe("root args", () => {
     );
 
     const kebab = defineCommand({
+      name: "command",
       args: z.object({ dryRun: z.boolean().default(false) }),
       subCommands: {
         create: defineCommand({ args: z.object({ "dry-run": z.boolean().default(false) }) }),
@@ -470,6 +746,7 @@ describe("root args", () => {
     );
 
     const siblings = defineCommand({
+      name: "command",
       subCommands: {
         add: defineCommand({
           args: z.object({ force: z.boolean().default(false) }),
@@ -501,14 +778,15 @@ describe("root args", () => {
 
   it("rejects a root that declares rootArgs and a descendant key the root does not define", async () => {
     await expect(
-      runCommand({ rootArgs: z.object({ repo: z.string() }), run() {} }, []),
+      runCommand({ name: "tool", rootArgs: z.object({ repo: z.string() }), run() {} }, []),
     ).rejects.toThrow(/cannot define rootArgs/);
 
     const defined = defineCommand({
+      name: "tool",
       rootArgs: repoSchema,
       run() {},
     });
-    await expect(runCommand(defined as AnyCommandDef, [])).rejects.toThrow(
+    await expect(runCommand(defined as NamedCommandDef, [])).rejects.toThrow(
       /cannot define rootArgs/,
     );
 
@@ -583,6 +861,7 @@ describe("root args", () => {
   it("keeps an empty option value given as its own argument", async () => {
     const seen: unknown[] = [];
     const root = defineCommand({
+      name: "command",
       args: z.object({ name: z.string(), other: z.string().optional() }),
       run({ args }) {
         seen.push(args);
@@ -600,6 +879,7 @@ describe("root args", () => {
       },
     });
     const nested = defineCommand({
+      name: "command",
       args: repoSchema,
       subCommands: { create: child },
     });
@@ -610,6 +890,7 @@ describe("root args", () => {
   it("splits a short cluster across the root and the child", async () => {
     const seen = vi.fn();
     const root = defineCommand({
+      name: "command",
       args: z.object({
         verbose: z.boolean().default(false).meta({ alias: "V" }),
       }),
@@ -645,6 +926,7 @@ describe("root args", () => {
 
     const unknownSeen = vi.fn();
     const unknownRoot = defineCommand({
+      name: "command",
       allowUnknownArgs: true,
       args: z.object({ verbose: z.boolean().default(false).meta({ alias: "V" }) }),
       subCommands: {
@@ -667,7 +949,7 @@ describe("root args", () => {
     );
     expect(rejected).toBeInstanceOf(HackshValidationError);
     expect(rejected).toMatchObject({
-      usage: { commandPath: ["create"] },
+      route: { commandPath: ["create"] },
       issues: [{ arg: "-q", reason: "unexpected-argument" }],
     });
   });
@@ -683,10 +965,7 @@ describe("root args", () => {
         seen = { data, rootArgs };
       },
     });
-    const root = defineApp({
-      args: repoSchema,
-      subCommands: { child },
-    });
+    const root = defineApp({ name: "command", args: repoSchema, subCommands: { child } });
     await expect(
       runCommand(root, ["child", "--repo", "app"], { data: { tenant: "acme" } }),
     ).resolves.toBe(0);
@@ -718,6 +997,7 @@ function acceptedRootArgs(): void {
     },
   });
   const root = defineCommand({
+    name: "tool",
     args: repoSchema,
     subCommands: { child, plain, positioned },
   });
@@ -739,6 +1019,7 @@ function acceptedRootArgs(): void {
   });
   expectTypeOf<CommandRoot<typeof mid>>().toEqualTypeOf<{ repo: string }>();
   const nested = defineCommand({
+    name: "tool",
     args: repoSchema,
     subCommands: { mid },
   });
@@ -746,9 +1027,9 @@ function acceptedRootArgs(): void {
   void runMain(nested, { argv: [] });
   void runTestCommand(nested, []);
 
-  void runCommand(defineCommand({ subCommands: { plain } }), []);
+  void runCommand(defineCommand({ name: "tool", subCommands: { plain } }), []);
   void runCommand(
-    defineCommand({ args: z.object({ other: z.string() }), subCommands: { plain } }),
+    defineCommand({ name: "tool", args: z.object({ other: z.string() }), subCommands: { plain } }),
     [],
   );
 
@@ -761,6 +1042,7 @@ function acceptedRootArgs(): void {
     },
   });
   const app = defineApp({
+    name: "tool",
     args: repoSchema,
     subCommands: { appChild },
   });
@@ -778,6 +1060,7 @@ function rejectedRootArgs(): void {
   });
   const mid = defineCommand({ subCommands: { needsMissing } });
   const missingRoot = defineCommand({
+    name: "tool",
     args: repoSchema,
     subCommands: { mid },
   });
@@ -793,6 +1076,7 @@ function rejectedRootArgs(): void {
     run() {},
   });
   const optionalRoot = defineCommand({
+    name: "tool",
     args: z.object({ repo: z.string().optional() }),
     subCommands: { needsRepo },
   });
@@ -803,8 +1087,13 @@ function rejectedRootArgs(): void {
   // @ts-expect-error optional repo does not satisfy required repo
   void runTestCommand(optionalRoot, []);
 
+  const namedNeedsRepo = defineCommand({
+    name: "tool",
+    rootArgs: z.object({ repo: z.string() }),
+    run() {},
+  });
   // @ts-expect-error a command that declares rootArgs is not a root command
-  void runCommand(needsRepo, []);
+  void runCommand(namedNeedsRepo, []);
 }
 
 void acceptedRootArgs;

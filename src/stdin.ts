@@ -58,7 +58,8 @@ async function parseJsonValue(
   try {
     value = JSON.parse(text);
   } catch (cause) {
-    throw new HackshStdinError("invalid-json", jsonFailure("invalid-json", line), {
+    throw new HackshStdinError(jsonFailure("invalid-json", line), {
+      reason: "invalid-json",
       cause,
       ...(line === undefined ? {} : { line }),
     });
@@ -66,7 +67,8 @@ async function parseJsonValue(
   if (schema === undefined) return value;
   const parsed = await safeParseAsync(schema, value);
   if (!parsed.success) {
-    throw new HackshStdinError("invalid-value", jsonFailure("invalid-value", line), {
+    throw new HackshStdinError(jsonFailure("invalid-value", line), {
+      reason: "invalid-value",
       issues: stdinIssues(parsed.error.issues),
       ...(line === undefined ? {} : { line }),
     });
@@ -86,11 +88,14 @@ function takeLines(buffer: string): { lines: string[]; rest: string } {
 }
 
 function aborted(signal: AbortSignal): HackshStdinError {
-  return new HackshStdinError("aborted", "Standard input read aborted", { cause: signal.reason });
+  return new HackshStdinError("Standard input read aborted", {
+    reason: "aborted",
+    cause: signal.reason,
+  });
 }
 
 function closedBeforeEnd(): HackshStdinError {
-  return new HackshStdinError("input-error", "Standard input closed before it ended");
+  return new HackshStdinError("Standard input closed before it ended", { reason: "input-error" });
 }
 
 async function* readChunks(input: TerminalInput, signal: AbortSignal): AsyncGenerator<Uint8Array> {
@@ -107,7 +112,9 @@ async function* readChunks(input: TerminalInput, signal: AbortSignal): AsyncGene
     if (typeof chunk === "string") queue.push(new TextEncoder().encode(chunk));
     else if (chunk instanceof Uint8Array) queue.push(new Uint8Array(chunk));
     else
-      failure = new HackshStdinError("input-error", "Standard input emitted an unsupported chunk");
+      failure = new HackshStdinError("Standard input emitted an unsupported chunk", {
+        reason: "input-error",
+      });
     wake();
   };
   const onEnd = (): void => {
@@ -116,7 +123,7 @@ async function* readChunks(input: TerminalInput, signal: AbortSignal): AsyncGene
   };
   const onError = (error: unknown): void => {
     const cause = error instanceof Error ? error : new Error(String(error));
-    failure = new HackshStdinError("input-error", "Standard input failed", { cause });
+    failure = new HackshStdinError("Standard input failed", { reason: "input-error", cause });
     wake();
   };
   const onAbort = (): void => {
@@ -230,7 +237,7 @@ class StdinController implements Stdin {
     const options = isZodSchema(schemaOrOptions) ? maybeOptions : schemaOrOptions;
     const text = await this.#read(options, (input, signal) => readAllText(input, signal));
     if (text.trim() === "") {
-      throw new HackshStdinError("empty", "Standard input has no JSON value");
+      throw new HackshStdinError("Standard input has no JSON value", { reason: "empty" });
     }
     return parseJsonValue(text, schema);
   }
@@ -297,26 +304,24 @@ class StdinController implements Stdin {
 
   #open(options: StdinReadOptions | undefined): ReadSession {
     if (this.#phase === "reading") {
-      throw new HackshStdinError("overlapping", "Standard input is already being read");
+      throw new HackshStdinError("Standard input is already being read", { reason: "overlapping" });
     }
     if (this.#phase === "done") {
-      throw new HackshStdinError("consumed", "Standard input has already been read");
+      throw new HackshStdinError("Standard input has already been read", { reason: "consumed" });
     }
     if (this.isTTY && options?.allowTTY !== true) {
-      throw new HackshStdinError("tty", "Cannot read standard input from a terminal");
+      throw new HackshStdinError("Cannot read standard input from a terminal", { reason: "tty" });
     }
     if (this.#signal.aborted) {
-      throw new HackshStdinError("aborted", "Standard input read aborted", {
-        cause: this.#signal.reason,
-      });
+      throw aborted(this.#signal);
     }
     if (!this.#terminal.acquire("stdin")) {
       const owner = this.#terminal.owner;
       throw new HackshStdinError(
-        "overlapping",
         owner === "prompt"
           ? "Standard input cannot be read while a prompt is active"
           : "Standard input cannot be read while a command is using the terminal",
+        { reason: "overlapping" },
       );
     }
     this.#phase = "reading";

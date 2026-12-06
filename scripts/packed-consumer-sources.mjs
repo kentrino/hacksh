@@ -305,7 +305,7 @@ if (process.argv.slice(2)[0] === "__standalone-help__") {
 } else if (process.argv.slice(2)[0] === "__unexpected-error__") {
   const unexpected = new TypeError("unexpected consumer bug");
   try {
-    await runMain(defineCommand({ run() { throw unexpected; } }), {
+    await runMain(defineCommand({ name: "packed-consumer", run() { throw unexpected; } }), {
       argv: [],
       onError() { console.error("UNEXPECTED_ON_ERROR"); },
     });
@@ -325,6 +325,7 @@ import { defineCommand, HackshValidationError } from ${JSON.stringify(packageSpe
 import { createStubExec, createStubPrompter, runTestCommand } from ${JSON.stringify(packageSpecifier + "/testing")};
 
 const deploy = defineCommand({
+  name: "deploy",
   async run({ prompt, exec, output }) {
     const confirmed = await prompt.confirm({ message: "Deploy?" });
     if (!confirmed) return 1;
@@ -350,6 +351,7 @@ if (prompt.calls.length !== 1 || prompt.calls[0].kind !== "confirm") {
 }
 
 const hidden = defineCommand({
+  name: "hidden",
   async run({ exec: runExec }) {
     try {
       await runExec("git", ["status"]);
@@ -369,12 +371,13 @@ if (!(leaked instanceof Error) || !String(leaked.message).includes("git status")
 
 const invalid = await runTestCommand(
   defineCommand({
+    name: "invalid",
     args: z.object({ name: z.string() }),
     run() {},
   }),
   [],
 );
-if (invalid.exitCode !== 1 || !(invalid.error instanceof HackshValidationError)) {
+if (invalid.exitCode !== 2 || !(invalid.error instanceof HackshValidationError)) {
   throw new Error("testing validation was not reported: " + invalid.exitCode);
 }
 console.log("testing-consumer-ok");
@@ -397,11 +400,16 @@ import {
 import {
   runMain,
   defineCommand,
+  explainCommand,
+  HackshConfigError,
   HackshError,
   HackshExecError,
+  HackshPromptError,
+  HackshStdinError,
+  HackshUsageError,
+  HackshValidationError,
   parseArgs,
   renderUsage,
-  explainCommand,
   runCommand,
   showUsage,
   summarizeUsage,
@@ -416,9 +424,17 @@ import {
   type ExecReturn,
   type ExecSkipped,
   type ExecSuccess,
+  type HackshConfigErrorOptions,
+  type HackshExecErrorOptions,
+  type HackshPromptErrorOptions,
   type HackshPromptErrorReason,
+  type HackshStdinErrorOptions,
+  type HackshUsageErrorOptions,
+  type HackshValidationErrorOptions,
   type LogDestination,
   type LogLevel,
+  type StdinIssueSummary,
+  type UsageErrorRoute,
   type UsageSummary,
   type ValidationIssue,
 } from "hacksh";
@@ -426,6 +442,7 @@ import {
   createPrettyPrinter,
   resolveTerminalMode,
   type ExecPrintEvent,
+  type HackshErrorSummary,
   type PrintEvent,
   type Printer,
   type ResolveTerminalModeOptions,
@@ -438,13 +455,41 @@ import type { OutputOptions } from "hacksh";
 import type { OutputOptions as PrinterOutputOptions } from "hacksh/printer";
 // @ts-expect-error ValidationIssue belongs to the main entry point
 import type { ValidationIssue as PrinterValidationIssue } from "hacksh/printer";
+// @ts-expect-error StdinIssueSummary belongs to the main entry point
+import type { StdinIssueSummary as PrinterStdinIssueSummary } from "hacksh/printer";
 // @ts-expect-error HackshErrorSummary belongs to the printer entry point
 import type { HackshErrorSummary as MainErrorSummary } from "hacksh";
 type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
+const errorConstructorContracts: [
+  Equal<ConstructorParameters<typeof HackshConfigError>, [string, HackshConfigErrorOptions]>,
+  Equal<ConstructorParameters<typeof HackshExecError>, [string, HackshExecErrorOptions]>,
+  Equal<ConstructorParameters<typeof HackshPromptError>, [string, HackshPromptErrorOptions]>,
+  Equal<ConstructorParameters<typeof HackshStdinError>, [string, HackshStdinErrorOptions]>,
+  Equal<ConstructorParameters<typeof HackshUsageError>, [string, HackshUsageErrorOptions?]>,
+  Equal<ConstructorParameters<typeof HackshValidationError>, [string, HackshValidationErrorOptions]>,
+] = [true, true, true, true, true, true];
+void errorConstructorContracts;
+const routeContracts: [
+  Equal<Pick<HackshUsageError, "route">, { readonly route?: UsageErrorRoute }>,
+  Equal<Pick<HackshErrorSummary, "route">, { readonly route?: UsageErrorRoute }>,
+] = [true, true];
+void routeContracts;
 type ExplainedIssue = Awaited<ReturnType<typeof explainCommand>>["issues"][number];
-const validationContracts: [Equal<ValidationIssue, ExplainedIssue>] = [true];
-void validationContracts;
+const validationContracts: [
+  Equal<ValidationIssue, ExplainedIssue>,
+  Equal<HackshValidationError["issues"], readonly ValidationIssue[]>,
+  Equal<Extract<HackshErrorSummary, { kind: "validation" }>["issues"], readonly ValidationIssue[] | undefined>,
+  Equal<Extract<HackshErrorSummary, { kind: "stdin" }>["issues"], readonly StdinIssueSummary[] | undefined>,
+  Equal<StdinIssueSummary, {
+    readonly message: string;
+    readonly path?: readonly (string | number)[];
+    readonly code?: string;
+  }>,
+] = [true, true, true, true, true];
+// @ts-expect-error a validation issue must supply a reason
+const missingReason: ValidationIssue = { arg: "<MODE>", message: "Invalid mode" };
+void [validationContracts, missingReason];
 const schema = z.object({
   positionals: z.tuple([z.enum(["fast", "safe"]).meta({ title: "MODE" })], z.string()),
   count: z.coerce.number(),
@@ -453,9 +498,11 @@ const schema = z.object({
   format: z.enum(["json", "yaml"]).optional().meta({ alias: "f", valueName: "FORMAT" }),
 });
 const command = defineCommand({
+  name: "packed-consumer",
   args: schema,
-  run({ command, args, input }) {
+  run({ command, args, input, renderUsage }) {
     const same: CommandDef<typeof schema> = command;
+    const help: string = renderUsage();
     const channels: { argv: string[]; unknown: string[]; passthrough: string[] } = input;
     void channels;
     const output: {
@@ -465,7 +512,7 @@ const command = defineCommand({
       enabled: boolean;
       format?: "json" | "yaml";
     } = args;
-    void [same, output];
+    void [same, help, output];
   },
 });
 const commandResult: Promise<number> = runCommand(command, ["fast", "--count", "2"]);
@@ -473,13 +520,14 @@ class AppError extends HackshError {
   readonly detail = "application failure";
 }
 const appError: HackshError = new AppError("failed", { cause: new Error("cause") });
-const numeric = defineCommand({ run: () => 42 });
+const numeric = defineCommand({ name: "numeric", run: () => 42 });
 const numericExecution = runCommand(numeric, []);
 const numericResult: Promise<number> = numericExecution;
 const numericExact: Equal<typeof numericExecution, typeof numericResult> = true;
 const asyncLeaf = defineCommand({ async run() { return 7; } });
-const failure = defineCommand({ run(): never { throw appError; } });
+const failure = defineCommand({ name: "failure", run(): never { throw appError; } });
 const routed = defineCommand({
+  name: "packed-consumer",
   run: () => 0,
   subCommands: {
     group: defineCommand({ subCommands: { numeric, "async-leaf": asyncLeaf, failure } }),
@@ -488,10 +536,10 @@ const routed = defineCommand({
 const routedExecution = runCommand(routed, []);
 const routedResult: Promise<number> = routedExecution;
 const routedExact: Equal<typeof routedExecution, typeof routedResult> = true;
-const voidExecution = runCommand(defineCommand({ run() {} }), []);
+const voidExecution = runCommand(defineCommand({ name: "packed-consumer", run() {} }), []);
 const voidResult: Promise<number> = voidExecution;
 const voidExact: Equal<typeof voidExecution, typeof voidResult> = true;
-const asyncVoidExecution = runCommand(defineCommand({ async run() {} }), []);
+const asyncVoidExecution = runCommand(defineCommand({ name: "packed-consumer", async run() {} }), []);
 const asyncVoidResult: Promise<number> = asyncVoidExecution;
 const asyncVoidExact: Equal<typeof asyncVoidExecution, typeof asyncVoidResult> = true;
 const typedCommand: CommandDef<typeof schema> = {
@@ -585,6 +633,7 @@ const environmentOptions = [
   { value: "production", priority: 1, label: "Production" },
 ] as const;
 const promptCommand = defineCommand({
+  name: "packed-consumer",
   async run({ prompt }) {
     const selected = await prompt.select({
       message: "Environment",
@@ -717,6 +766,7 @@ const testingAnswers: readonly StubPromptAnswer[] = [{ kind: "confirm", value: t
 const testingExec: StubExec = createStubExec(() => ({ stdout: "ok\\n" }));
 const testingPrompt = createStubPrompter(testingAnswers);
 const testingCommand = defineCommand({
+  name: "packed-consumer",
   async run({ prompt, exec }) {
     const confirmed: boolean = await prompt.confirm({ message: "Go" });
     const ran: ExecSuccess = await exec("tool", []);
@@ -728,7 +778,7 @@ const testingResult: Promise<TestCommandResult> = runTestCommand(testingCommand,
   exec: testingExec,
 });
 const defineChecked = defineCommandWith<{ id: string }>();
-const checked = defineChecked({ run: ({ data }) => data.id.length });
+const checked = defineChecked({ name: "packed-consumer", run: ({ data }) => data.id.length });
 // @ts-expect-error invocation data is required
 void runTestCommand(checked, []);
 const checkedResult: Promise<TestCommandResult> = runTestCommand(checked, [], { data: { id: "a" } });
@@ -741,14 +791,16 @@ const rootArgsLeaf = defineCommand({
   },
 });
 const rootArgsMid = defineCommand({ subCommands: { leaf: rootArgsLeaf } });
-const rootArgsRoot = defineCommand({ args: rootSchema, subCommands: { mid: rootArgsMid } });
+const rootArgsRoot = defineCommand({ name: "packed-consumer", args: rootSchema, subCommands: { mid: rootArgsMid } });
 const rootArgsRun: Promise<number> = runCommand(rootArgsRoot, ["mid", "leaf", "--repo", "app"]);
 const rootArgsMain: Promise<void> = runMain(rootArgsRoot, { argv: ["mid", "leaf"] });
 const rootArgsTest: Promise<TestCommandResult> = runTestCommand(rootArgsRoot, ["mid", "leaf"]);
 // @ts-expect-error root args do not include the option this command reads
-void runCommand(defineCommand({ subCommands: { leaf: rootArgsLeaf } }), []);
+void runCommand(defineCommand({ name: "packed-consumer", subCommands: { leaf: rootArgsLeaf } }), []);
 // @ts-expect-error a command that declares rootArgs is not a root command
-void runCommand(rootArgsLeaf, []);
+void runCommand(defineCommand({ name: "packed-consumer", rootArgs: rootSchema, run() {} }), []);
+// @ts-expect-error the root command must define a name
+void runMain(defineCommand({ run() {} }));
 void [
   parsed,
   rendered,
