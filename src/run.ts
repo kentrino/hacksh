@@ -217,6 +217,7 @@ function visibleCommandKeys(command: AnyCommandDef): readonly string[] {
 }
 
 function resolveCommand(root: AnyCommandDef, rawArgs: string[]): CommandRoute {
+  assertRootCommandTree(root);
   const route = resolveCommandRoute(root, rawArgs);
   if (route.unknownToken !== undefined) {
     throw new HackshUsageError(`Unknown command \`${route.unknownToken}\``, route.command, {
@@ -229,7 +230,6 @@ function resolveCommand(root: AnyCommandDef, rawArgs: string[]): CommandRoute {
   assertUniqueEnvNames(
     route.segments.map(({ command }) => ({ command, path: commandEnvPath(command) })),
   );
-  assertRootCommandTree(root);
   return route;
 }
 
@@ -314,7 +314,6 @@ async function executeCommand<Data>(
     signal,
   };
   let resolvedPaths: ReturnType<typeof resolveAppPaths> | undefined;
-  let pathsResolved = false;
   const context = {
     command: resolved.command,
     args: parsed.args,
@@ -340,17 +339,12 @@ async function executeCommand<Data>(
     signal,
     data,
     get paths() {
-      if (pathsResolved) return resolvedPaths;
-      resolvedPaths =
-        root.name === undefined
-          ? undefined
-          : resolveAppPaths({
-              name: root.name,
-              env: argEnv,
-              homeDir: location.homeDir,
-              platform: location.platform,
-            });
-      pathsResolved = true;
+      resolvedPaths ??= resolveAppPaths({
+        name: root.name!,
+        env: argEnv,
+        homeDir: location.homeDir,
+        platform: location.platform,
+      });
       return resolvedPaths;
     },
   };
@@ -490,11 +484,8 @@ async function invocationConfig(
       throw new TypeError("Config option `cwd` must be a string");
     }
   }
-  if (root.name === undefined) {
-    throw new TypeError("Cannot load config without a root command name");
-  }
   return loadConfig({
-    name: root.name,
+    name: root.name!,
     cwd: config === true ? undefined : config.cwd,
     env,
     homeDir: location.homeDir,

@@ -53,10 +53,7 @@ describe("root args", () => {
         seen = rootArgs;
       },
     });
-    const root = defineCommand({
-      args: repoSchema,
-      subCommands: { child },
-    });
+    const root = defineCommand({ name: "command", args: repoSchema, subCommands: { child } });
     await expect(runCommand(root, ["child", "--repo", "app"])).resolves.toBe(0);
     expect(seen).toEqual({ repo: "app" });
   });
@@ -64,6 +61,7 @@ describe("root args", () => {
   it("omits positional arguments from rootArgs", async () => {
     let seen: unknown;
     const root = defineCommand({
+      name: "command",
       args: z.object({
         repo: z.string(),
         positionals: z.tuple([z.string()]),
@@ -93,10 +91,7 @@ describe("root args", () => {
         seen = rootArgs;
       },
     });
-    const root = defineCommand({
-      args: schema,
-      subCommands: { child },
-    });
+    const root = defineCommand({ name: "command", args: schema, subCommands: { child } });
     await expect(runCommand(root, ["child", "--repo", "app"])).resolves.toBe(0);
     expect(seen).toEqual({ repo: "ok:app" });
   });
@@ -109,6 +104,7 @@ describe("root args", () => {
       },
     });
     const root = defineCommand({
+      name: "command",
       args: repoSchema,
       subCommands: { create: child },
     });
@@ -179,6 +175,7 @@ describe("root args", () => {
   it("lets an intermediate command and its child reuse an option name", async () => {
     const seen = vi.fn();
     const root = defineCommand({
+      name: "command",
       subCommands: {
         mid: defineCommand({
           args: z.object({ force: z.boolean().default(false) }),
@@ -199,6 +196,7 @@ describe("root args", () => {
 
   it("leaves a descendant option on the command that has not selected that child", async () => {
     const root = defineCommand({
+      name: "command",
       args: z.object({ repo: z.string().optional() }),
       subCommands: {
         create: defineCommand({
@@ -221,6 +219,7 @@ describe("root args", () => {
   it("accumulates repeatable root options and rejects a repeated JSON object", async () => {
     const seen: unknown[] = [];
     const tags = defineCommand({
+      name: "command",
       args: z.object({ tag: z.array(z.string()).optional() }),
       subCommands: {
         create: defineCommand({
@@ -234,6 +233,7 @@ describe("root args", () => {
     expect(seen).toEqual([{ tag: ["a", "b"] }]);
 
     const meta = defineCommand({
+      name: "command",
       args: z.object({ meta: z.record(z.string(), z.string()) }),
       subCommands: { create: defineCommand({ run() {} }) },
     });
@@ -314,6 +314,7 @@ describe("root args", () => {
   it("stops root option scanning at --", async () => {
     const seen = vi.fn();
     const root = defineCommand({
+      name: "command",
       args: z.object({ repo: z.string().default("fallback") }),
       subCommands: {
         create: defineCommand({
@@ -435,6 +436,7 @@ describe("root args", () => {
     );
 
     const kebab = defineCommand({
+      name: "command",
       args: z.object({ dryRun: z.boolean().default(false) }),
       subCommands: {
         create: defineCommand({ args: z.object({ "dry-run": z.boolean().default(false) }) }),
@@ -470,6 +472,7 @@ describe("root args", () => {
     );
 
     const siblings = defineCommand({
+      name: "command",
       subCommands: {
         add: defineCommand({
           args: z.object({ force: z.boolean().default(false) }),
@@ -501,10 +504,11 @@ describe("root args", () => {
 
   it("rejects a root that declares rootArgs and a descendant key the root does not define", async () => {
     await expect(
-      runCommand({ rootArgs: z.object({ repo: z.string() }), run() {} }, []),
+      runCommand({ name: "tool", rootArgs: z.object({ repo: z.string() }), run() {} }, []),
     ).rejects.toThrow(/cannot define rootArgs/);
 
     const defined = defineCommand({
+      name: "tool",
       rootArgs: repoSchema,
       run() {},
     });
@@ -583,6 +587,7 @@ describe("root args", () => {
   it("keeps an empty option value given as its own argument", async () => {
     const seen: unknown[] = [];
     const root = defineCommand({
+      name: "command",
       args: z.object({ name: z.string(), other: z.string().optional() }),
       run({ args }) {
         seen.push(args);
@@ -600,6 +605,7 @@ describe("root args", () => {
       },
     });
     const nested = defineCommand({
+      name: "command",
       args: repoSchema,
       subCommands: { create: child },
     });
@@ -610,6 +616,7 @@ describe("root args", () => {
   it("splits a short cluster across the root and the child", async () => {
     const seen = vi.fn();
     const root = defineCommand({
+      name: "command",
       args: z.object({
         verbose: z.boolean().default(false).meta({ alias: "V" }),
       }),
@@ -645,6 +652,7 @@ describe("root args", () => {
 
     const unknownSeen = vi.fn();
     const unknownRoot = defineCommand({
+      name: "command",
       allowUnknownArgs: true,
       args: z.object({ verbose: z.boolean().default(false).meta({ alias: "V" }) }),
       subCommands: {
@@ -683,10 +691,7 @@ describe("root args", () => {
         seen = { data, rootArgs };
       },
     });
-    const root = defineApp({
-      args: repoSchema,
-      subCommands: { child },
-    });
+    const root = defineApp({ name: "command", args: repoSchema, subCommands: { child } });
     await expect(
       runCommand(root, ["child", "--repo", "app"], { data: { tenant: "acme" } }),
     ).resolves.toBe(0);

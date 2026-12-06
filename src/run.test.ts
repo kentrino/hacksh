@@ -9,8 +9,10 @@ import {
   HackshExitError,
   HackshUsageError,
   HackshValidationError,
+  explainCommand,
   type CommandDef,
 } from "./index.ts";
+import { runTestCommand } from "./testing.ts";
 import type { PrintEvent, Printer } from "./printer-api.ts";
 
 const initialExitCode = process.exitCode;
@@ -23,6 +25,7 @@ describe("command routing", () => {
   it("routes hidden commands normally", async () => {
     const hiddenRun = vi.fn(() => 7);
     const root = defineCommand({
+      name: "command",
       subCommands: {
         internal: defineCommand({ hidden: true, run: hiddenRun }),
       },
@@ -70,6 +73,7 @@ describe("command routing", () => {
     const parentRun = vi.fn();
     const childRun = vi.fn();
     const root = defineCommand({
+      name: "command",
       subCommands: { child: defineCommand({ run: childRun }) },
       run: parentRun,
     });
@@ -134,7 +138,7 @@ describe("command routing", () => {
         namedRun(command);
       },
     });
-    const namedRoot = defineCommand({ subCommands: { alias: namedLeaf } });
+    const namedRoot = defineCommand({ name: "command", subCommands: { alias: namedLeaf } });
     await expect(runCommand(namedRoot, ["alias"])).resolves.toBe(0);
     expect(namedRun).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: "custom" }));
     expect(namedRun.mock.calls[0]?.[0]).not.toBe(namedLeaf);
@@ -146,11 +150,13 @@ describe("command routing", () => {
     const printer = { print: vi.fn() };
     for (const command of [
       defineCommand({
+        name: "command",
         run() {
           throw failure;
         },
       }),
       defineCommand({
+        name: "command",
         async run() {
           throw failure;
         },
@@ -160,14 +166,32 @@ describe("command routing", () => {
     }
     expect(printer.print).not.toHaveBeenCalled();
   });
+
+  it("rejects a root command without a name from every entry point and route", async () => {
+    const run = vi.fn();
+    const nameless = defineCommand({
+      subCommands: { child: defineCommand({ run }) },
+      run,
+    });
+    const message = /The root command must define a name/;
+    for (const argv of [[], ["child"], ["missing"], ["--help"], ["--version"]]) {
+      await expect(runCommand(nameless, argv)).rejects.toThrow(message);
+      await expect(runTestCommand(nameless, argv)).rejects.toThrow(message);
+      await expect(explainCommand(nameless, argv)).rejects.toThrow(message);
+      await expect(explainCommand(nameless, argv, { config: true })).rejects.toThrow(message);
+      await expect(runMain(nameless, { argv })).rejects.toThrow(message);
+    }
+    expect(run).not.toHaveBeenCalled();
+    expect(() => defineCommand({ run })).not.toThrow();
+  });
 });
 
 describe("returned exit status", () => {
   it.each([0, 1, 42, 255])("returns status %i from sync and async handlers", async (code) => {
     const printer = { print: vi.fn() };
     for (const command of [
-      defineCommand({ run: () => code }),
-      defineCommand({ run: async () => code }),
+      defineCommand({ name: "command", run: () => code }),
+      defineCommand({ name: "command", run: async () => code }),
     ]) {
       const result = runCommand(command, [], { printer });
       expectTypeOf(result).toEqualTypeOf<Promise<number>>();
@@ -177,7 +201,10 @@ describe("returned exit status", () => {
   });
 
   it("normalizes synchronous and asynchronous undefined results to zero", async () => {
-    for (const command of [defineCommand({ run() {} }), defineCommand({ async run() {} })]) {
+    for (const command of [
+      defineCommand({ name: "command", run() {} }),
+      defineCommand({ name: "command", async run() {} }),
+    ]) {
       const result = runCommand(command, []);
       expectTypeOf(result).toEqualTypeOf<Promise<number>>();
       await expect(result).resolves.toBe(0);
@@ -188,6 +215,7 @@ describe("returned exit status", () => {
     const parentRun = vi.fn(() => 3);
     const leafRun = vi.fn(async () => 29);
     const command = defineCommand({
+      name: "command",
       run: parentRun,
       subCommands: {
         group: defineCommand({
@@ -220,8 +248,8 @@ describe("returned exit status", () => {
     const printer = { print: vi.fn() };
     // JavaScript consumers can return values excluded by the TypeScript contract.
     for (const command of [
-      defineCommand({ run: () => value as never }),
-      defineCommand({ run: async () => value as never }),
+      defineCommand({ name: "command", run: () => value as never }),
+      defineCommand({ name: "command", run: async () => value as never }),
     ]) {
       await expect(runCommand(command, [], { printer })).rejects.toBeInstanceOf(TypeError);
     }
@@ -233,11 +261,13 @@ describe("returned exit status", () => {
     async (failure) => {
       for (const command of [
         defineCommand({
+          name: "command",
           run() {
             throw failure;
           },
         }),
         defineCommand({
+          name: "command",
           async run() {
             throw failure;
           },
@@ -440,6 +470,7 @@ describe("help and version", () => {
   it("treats version as a root-only builtin", async () => {
     const childRun = vi.fn();
     const root = defineCommand({
+      name: "command",
       version: "1.0.0",
       subCommands: { child: defineCommand({ allowUnknownArgs: true, run: childRun }) },
     });
@@ -483,8 +514,8 @@ describe("runMain", () => {
     const printer = { print: vi.fn() };
     const onError = vi.fn();
     for (const command of [
-      defineCommand({ run: () => code }),
-      defineCommand({ run: async () => code }),
+      defineCommand({ name: "command", run: () => code }),
+      defineCommand({ name: "command", run: async () => code }),
     ]) {
       process.exitCode = 19;
       await expect(runMain(command, { argv: [], printer, onError })).resolves.toBeUndefined();
@@ -537,6 +568,7 @@ describe("runMain", () => {
     }) as never);
     const onError = vi.fn();
     const command = defineCommand({
+      name: "command",
       subCommands: {
         child: defineCommand({
           async run({ logger }) {
@@ -571,6 +603,7 @@ describe("runMain", () => {
     const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
     const onError = vi.fn();
     const command = defineCommand({
+      name: "command",
       run({ logger }) {
         logger.info("pending output");
         return 23;
@@ -598,7 +631,7 @@ describe("runMain", () => {
     const baseline = [process.listenerCount("SIGINT"), process.listenerCount("SIGTERM")];
     for (const run of [() => 256, async () => null as never]) {
       await expect(
-        runMain(defineCommand({ run }), {
+        runMain(defineCommand({ name: "command", run }), {
           argv: [],
           printer,
           onError,
@@ -629,6 +662,7 @@ describe("runMain", () => {
       throw new Error(`exit:${code}`);
     }) as never);
     const command = defineCommand({
+      name: "command",
       run({ logger }) {
         logger.info("before failure");
         throw failure;
@@ -670,6 +704,7 @@ describe("runMain", () => {
       markReported();
     });
     const command = defineCommand({
+      name: "command",
       run({ logger }) {
         logger.info("pending output");
         throw failure;
@@ -710,6 +745,7 @@ describe("runMain", () => {
     });
     const baseline = [process.listenerCount("SIGINT"), process.listenerCount("SIGTERM")];
     const command = defineCommand({
+      name: "command",
       run({ logger }) {
         logger.info("pending output");
         throw failure;
@@ -773,11 +809,13 @@ describe("runMain", () => {
     const baseline = [process.listenerCount("SIGINT"), process.listenerCount("SIGTERM")];
     for (const command of [
       defineCommand({
+        name: "command",
         run() {
           throw failure;
         },
       }),
       defineCommand({
+        name: "command",
         async run() {
           throw failure;
         },
@@ -811,6 +849,7 @@ describe("runMain", () => {
     const onError = vi.fn();
     const baseline = [process.listenerCount("SIGINT"), process.listenerCount("SIGTERM")];
     const command = defineCommand({
+      name: "command",
       run({ logger }) {
         logger.info("pending output");
         throw failure;
@@ -847,6 +886,7 @@ describe("runMain", () => {
     await expect(
       runMain(
         defineCommand({
+          name: "command",
           run() {
             throw failure;
           },
@@ -892,6 +932,7 @@ describe("runMain", () => {
     await expect(
       runMain(
         defineCommand({
+          name: "command",
           run() {
             throw failure;
           },
@@ -965,6 +1006,7 @@ describe("runMain", () => {
   it("uses explicit, empty, and omitted argv with the documented precedence", async () => {
     const seen: string[] = [];
     const command = defineCommand({
+      name: "command",
       args: z.object({ value: z.string().default("empty") }),
       run({ args }) {
         seen.push(args.value);
@@ -1013,6 +1055,7 @@ describe("runMain", () => {
     await expect(
       runMain(
         defineCommand({
+          name: "command",
           run() {
             throw failure;
           },
@@ -1036,6 +1079,7 @@ describe("runMain", () => {
     const onError = vi.fn(async () => Promise.resolve());
     const printer = { print: vi.fn() };
     const command = defineCommand({
+      name: "command",
       allowUnknownArgs: true,
       run: () => {
         throw new HackshError("boom");
@@ -1071,6 +1115,7 @@ describe("runMain", () => {
     await expect(
       runMain(
         defineCommand({
+          name: "command",
           run: () => {
             throw new HackshError("boom");
           },
@@ -1094,6 +1139,7 @@ describe("runMain", () => {
     await expect(
       runMain(
         defineCommand({
+          name: "command",
           run() {
             throw new RenamedUsageError("usage failed", usageCommand);
           },
@@ -1110,6 +1156,7 @@ describe("runMain", () => {
     await expect(
       runMain(
         defineCommand({
+          name: "command",
           run() {
             throw failure;
           },
@@ -1127,6 +1174,7 @@ describe("HackshExitError", () => {
     await expect(
       runCommand(
         defineCommand({
+          name: "command",
           run() {
             throw failure;
           },
@@ -1152,6 +1200,7 @@ describe("HackshExitError", () => {
     }) as never);
     const printer = { print: vi.fn() };
     const command = defineCommand({
+      name: "command",
       run() {
         throw new HackshExitError(0);
       },
@@ -1169,6 +1218,7 @@ describe("HackshExitError", () => {
     const printer: Printer = { print: (event) => void events.push(event) };
     const exitWith = (error: HackshExitError) =>
       defineCommand({
+        name: "command",
         run() {
           throw error;
         },
@@ -1200,6 +1250,7 @@ describe("invocation signal", () => {
     const gate = new Promise<void>((resolve) => (release = resolve));
     const seen: AbortSignal[] = [];
     const command = defineCommand({
+      name: "command",
       async run({ signal }) {
         expect(signal.aborted).toBe(false);
         seen.push(signal);
@@ -1223,7 +1274,9 @@ describe("invocation signal", () => {
     const run = vi.fn();
 
     await expect(
-      runCommand(defineCommand({ run }), [], { signal: AbortSignal.abort(reason) }),
+      runCommand(defineCommand({ name: "command", run }), [], {
+        signal: AbortSignal.abort(reason),
+      }),
     ).rejects.toBe(reason);
     expect(run).not.toHaveBeenCalled();
   });
@@ -1243,6 +1296,7 @@ describe("runMain signals", () => {
     const running = new Promise<void>((resolve) => (started = resolve));
     const reasons: unknown[] = [];
     const command = defineCommand({
+      name: "command",
       run({ signal }) {
         return new Promise<void>((resolve) => {
           signal.addEventListener("abort", () => {
@@ -1282,6 +1336,7 @@ describe("runMain signals", () => {
     let started!: () => void;
     const running = new Promise<void>((resolve) => (started = resolve));
     const command = defineCommand({
+      name: "command",
       async run() {
         started();
         await new Promise<void>((resolve) => (finish = resolve));
@@ -1311,6 +1366,7 @@ describe("runMain signals", () => {
     const print = vi.fn();
     const onError = vi.fn();
     const command = defineCommand({
+      name: "command",
       run({ signal }) {
         return new Promise<never>((_resolve, reject) => {
           signal.addEventListener("abort", () => reject(signal.reason));
@@ -1346,6 +1402,7 @@ describe("runMain signals", () => {
     const print = vi.fn();
     const onError = vi.fn();
     const command = defineCommand({
+      name: "command",
       run({ signal }) {
         return new Promise<never>((_resolve, reject) => {
           signal.addEventListener("abort", () => reject(failure));
@@ -1375,6 +1432,7 @@ describe("runMain signals", () => {
       throw failure;
     });
     const command = defineCommand({
+      name: "command",
       run({ signal, logger }) {
         logger.info("pending output");
         return new Promise<never>((_resolve, reject) => {
@@ -1398,12 +1456,13 @@ describe("runMain signals", () => {
     throwingExit();
     const baseline = signalListeners();
     const failing = defineCommand({
+      name: "command",
       run() {
         throw new HackshError("boom");
       },
     });
 
-    await runMain(defineCommand({ run() {} }), { argv: [] });
+    await runMain(defineCommand({ name: "command", run() {} }), { argv: [] });
     expect(signalListeners()).toEqual(baseline);
     await expect(
       runMain(failing, { argv: [], printer: { print: () => undefined } }),
@@ -1425,7 +1484,7 @@ describe("runMain signals", () => {
 
     const main = runMain(command, { argv: [], printer: { print: () => undefined } });
     await running;
-    await runMain(defineCommand({ run() {} }), { argv: [] });
+    await runMain(defineCommand({ name: "command", run() {} }), { argv: [] });
     process.emit("SIGINT");
 
     await expect(main).rejects.toThrow("exit:130");

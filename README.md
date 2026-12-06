@@ -220,8 +220,8 @@ array of objects or records, even with wrappers such as `.optional()`, `.default
 ### Environment variables
 
 Named options other than arrays, objects, and records can also be set from environment variables.
-If the root command has a `name`, the default variable name joins the root name, the subcommand
-keys on the route, and the option key in upper snake case.
+The default variable name joins the root name, the subcommand keys on the route, and the option key
+in upper snake case.
 
 ```ts
 const deploy = defineCommand({
@@ -245,14 +245,13 @@ MY_CLI_DEPLOY_TARGET=prod MY_CLI_DEPLOY_DRY_RUN=true GITHUB_TOKEN=t my-cli deplo
 - Values go through the same schema as command-line values. Boolean options accept only `true`
   and `false`. An empty value is a value, not an unset variable.
 - `env: "NAME"` replaces the derived name and `env: false` turns it off. Array and object options,
-  positional arguments, and commands under an unnamed root get no derived name.
+  and positional arguments get no derived name.
 - Help shows the name as `(Env: MY_CLI_DEPLOY_TARGET)`, and `UsageOptionSummary.env` carries it.
   Errors name the variable but never include its value.
 - `runCommand` and `runMain` read the `env` option, defaulting to `process.env`.
   `parseArgs(command, argv, { env })` reads the environment only when `env` is given.
 - Two options that resolve to the same name on one route, such as a root `deployTarget` and a
-  `deploy` subcommand's `target`, make the invocation throw a `TypeError`. When the root command
-  has a `name`, the built-in runtime variables `<CLI_NAME>_LOG_LEVEL`,
+  `deploy` subcommand's `target`, make the invocation throw a `TypeError`. The built-in runtime variables `<CLI_NAME>_LOG_LEVEL`,
   `<CLI_NAME>_LOG_FILE`, and `<CLI_NAME>_LOG_DIR` (for example `MY_CLI_LOG_LEVEL`) are reserved; an
   option that resolves to one of them also throws a `TypeError` unless it sets `env: false` or an
   explicit non-conflicting `env` name.
@@ -300,8 +299,7 @@ It does not include the file contents or the parser's own message, and reporting
 usage.
 
 `ctx.paths` contains `{ config, cache, data, state }` for the root command name without reading
-those directories. If the root command has no `name`, `ctx.paths` is `undefined`.
-Spreading the context with `{ ...ctx }` preserves `paths`.
+those directories. Spreading the context with `{ ...ctx }` preserves `paths`.
 
 ### Unknown arguments and forwarding
 
@@ -376,7 +374,10 @@ const main = defineCommand({
 });
 ```
 
-Command `name` values (when provided) and `subCommands` keys must be kebab-case: lowercase ASCII
+The root command passed to `runCommand`, `runMain`, `runTestCommand`, or `explainCommand` must
+define a `name`; otherwise the call throws `TypeError`. A subcommand's name is its `subCommands`
+key, so its own `name` is optional. Command `name` values (when provided) and `subCommands` keys
+must be kebab-case: lowercase ASCII
 letters, digits, and single internal hyphens starting with a letter
 (`/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/`, such as `my-cli`, `run-migrations`, or `v2`).
 
@@ -408,7 +409,7 @@ Every `run` handler receives a `CommandContext` with:
 - `logger` — emits structured log records to stderr through the invocation's printer.
 - `prompt` — requests interactive `select`, `confirm`, or `text` input.
 - `signal` — an `AbortSignal` for the invocation.
-- `paths` — config, cache, data, and state directories, or `undefined` if the root command is unnamed.
+- `paths` — config, cache, data, and state directories for the root command name.
 - `data` — the value for this call. `defineCommand` types it as `unknown`.
   `defineCommandWith<Data>()` types it as `Data`. Pass it to `runCommand` or `runMain`. The
   command definition does not store it, so repeated and overlapping calls can pass different values.
@@ -422,6 +423,7 @@ interface AppData {
 
 const defineAppCommand = defineCommandWith<AppData>();
 const main = defineAppCommand({
+  name: "tenant-report",
   async run({ data, logger }) {
     logger.info("Tenant {tenant}", { tenant: data.tenant });
   },
@@ -598,7 +600,7 @@ info-level records with a distinct semantic kind for presentation. Placeholders 
 record's properties. By default every level is emitted (`"trace"`); pass `logLevel` on `runMain`
 or `runCommand`, or set `<CLI_NAME>_LOG_LEVEL` (for example `MY_CLI_LOG_LEVEL` when the root
 command has `name: "my-cli"`, which takes precedence), to filter the primary output's minimum log
-level. Runtime environment overrides are only read when the root command defines `name`. Thrown
+level. Thrown
 command errors are not log records and are always reported regardless of `logLevel`.
 
 ```ts
@@ -1028,7 +1030,7 @@ function run({ args, output }: CommandContext<typeof schema>) {
   }
 }
 
-const command = defineCommand({ args: schema, run });
+const command = defineCommand({ name: "show-user", args: schema, run });
 ```
 
 The context's `args` is the validated, transformed schema output, not raw argv. Domain functions
@@ -1211,6 +1213,7 @@ import { defineCommand } from "hacksh";
 import { createStubExec, createStubPrompter, runTestCommand } from "hacksh/testing";
 
 const deploy = defineCommand({
+  name: "deploy",
   async run({ prompt, exec, output }) {
     const confirmed = await prompt.confirm({ message: "Deploy?" });
     if (!confirmed) return 1;

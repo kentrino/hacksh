@@ -34,6 +34,7 @@ describe("interactive prompts", () => {
     const input = new TestInput();
     const events: PrintEvent[] = [];
     const command = defineCommand({
+      name: "command",
       async run({ prompt }) {
         const value = await prompt.select({
           message: "Environment",
@@ -72,6 +73,7 @@ describe("interactive prompts", () => {
     const input = new TestInput();
     const events: PrintEvent[] = [];
     const command = defineCommand({
+      name: "command",
       async run({ prompt }) {
         const confirmed = await prompt.confirm({ message: "Continue?", initialValue: true });
         const text = await prompt.text({
@@ -115,6 +117,7 @@ describe("interactive prompts", () => {
     const input = new TestInput();
     const events: PrintEvent[] = [];
     const command = defineCommand({
+      name: "command",
       async run({ prompt }) {
         const first = await prompt.confirm({ message: "Deploy?" });
         const second = await prompt.confirm({ message: "Migrate?", initialValue: true });
@@ -160,6 +163,7 @@ describe("interactive prompts", () => {
   it("accepts f/F, ignores function keys, and removes a full Unicode code point", async () => {
     const input = new TestInput();
     const command = defineCommand({
+      name: "command",
       async run({ prompt }) {
         const letters = await prompt.text({ message: "Letters" });
         const unicode = await prompt.text({ message: "Unicode" });
@@ -181,6 +185,7 @@ describe("interactive prompts", () => {
   it("preserves pasted type-ahead for the next prompt", async () => {
     const input = new TestInput();
     const command = defineCommand({
+      name: "command",
       async run({ prompt }) {
         const confirmed = await prompt.confirm({ message: "Continue?" });
         const name = await prompt.text({ message: "Name" });
@@ -203,6 +208,7 @@ describe("interactive prompts", () => {
     const input = new TestInput();
     const result = runCommand(
       defineCommand({
+        name: "command",
         run: async ({ prompt }) => {
           const value = await prompt.text({ message: "Value", validate: () => "" });
           expect(value).toBe("accepted");
@@ -225,6 +231,7 @@ describe("interactive prompts", () => {
   it("always rejects noninteractive prompts, including prompts with defaults", async () => {
     const input = new TestInput();
     const command = defineCommand({
+      name: "command",
       async run({ prompt }) {
         await prompt.confirm({ message: "Continue?", initialValue: true });
       },
@@ -251,6 +258,7 @@ describe("interactive prompts", () => {
       const input = new TestInput();
       const events: PrintEvent[] = [];
       const command = defineCommand({
+        name: "command",
         run: async ({ prompt }) => {
           await prompt.text({ message: "Value" });
         },
@@ -277,6 +285,7 @@ describe("interactive prompts", () => {
     const reason = new Error("stop");
     const result = runCommand(
       defineCommand({
+        name: "command",
         run: async ({ prompt }) => {
           await prompt.text({ message: "Value" });
         },
@@ -311,6 +320,7 @@ describe("interactive prompts", () => {
     const reason = new Error("stop");
     const result = runCommand(
       defineCommand({
+        name: "command",
         run: async ({ prompt }) => {
           controller.abort(reason);
           await prompt.confirm({ message: "Continue?" });
@@ -335,6 +345,7 @@ describe("interactive prompts", () => {
     const input = new TestInput();
     const events: PrintEvent[] = [];
     const command = defineCommand({
+      name: "command",
       async run({ logger, prompt }) {
         await prompt.text({ message: "Cancel me" }).catch((error: unknown) => {
           expect(error).toMatchObject({ reason: "cancelled" });
@@ -464,6 +475,7 @@ describe("interactive prompts", () => {
     const failure = new Error("printer failed");
     const result = runCommand(
       defineCommand({
+        name: "command",
         run: async ({ prompt }) => {
           await prompt.text({ message: "Value" });
         },
@@ -511,6 +523,7 @@ describe("autocomplete prompts", () => {
     const events: PrintEvent[] = [];
     const result = runCommand(
       defineCommand({
+        name: "command",
         async run({ prompt }) {
           const value = await prompt.autocomplete({
             message: "Language",

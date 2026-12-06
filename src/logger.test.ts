@@ -115,6 +115,7 @@ describe("run logger", () => {
       },
     };
     const command = defineCommand({
+      name: "command",
       run({ logger }) {
         logger.info("Null prototype: {value}", nullPrototypeProperties);
         logger.info("Throwing conversion: {value}", { value: throwingValue });
@@ -142,6 +143,7 @@ describe("run logger", () => {
     const records: LogRecord[] = [];
     const failure = new Error("connection lost", { cause: new Error("socket closed") });
     const command = defineCommand({
+      name: "command",
       run({ logger }) {
         logger.with({ requestId: "req-1" }).error(failure, { retryable: true });
         return;
@@ -190,6 +192,7 @@ describe("run logger", () => {
     const events: PrintEvent[] = [];
     await runCommand(
       defineCommand({
+        name: "command",
         run({ logger }) {
           logger.info("validation", { validation });
           return;
@@ -238,6 +241,7 @@ describe("run logger", () => {
     const events: PrintEvent[] = [];
     await runCommand(
       defineCommand({
+        name: "command",
         run({ logger }) {
           logger.info("payment", { money, buffer });
           return;
@@ -265,6 +269,7 @@ describe("run logger", () => {
     let releaseFirst: (() => void) | undefined;
     const invocation = runCommand(
       defineCommand({
+        name: "command",
         run({ logger }) {
           logger.info("first");
           logger.info("second");
@@ -297,6 +302,7 @@ describe("run logger", () => {
   it("rejects after run when an asynchronous log write fails", async () => {
     const failure = new Error("log failed");
     const command = defineCommand({
+      name: "command",
       run({ logger }) {
         logger.info("queued");
       },
@@ -390,6 +396,7 @@ describe("run logger", () => {
     );
     await runCommand(
       defineCommand({
+        name: "command",
         run({ logger }) {
           logger.debug("dbg");
         },

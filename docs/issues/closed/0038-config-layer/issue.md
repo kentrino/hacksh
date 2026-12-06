@@ -28,7 +28,7 @@ theme: new-feature
 
 `resolveAppPaths` は同期で、ファイルを読まない。絶対パスの `XDG_CONFIG_HOME` / `XDG_CACHE_HOME` / `XDG_DATA_HOME` / `XDG_STATE_HOME` を全プラットフォームで優先し、相対パスは無視する。無いときは Linux / macOS が `~/.config/<name>`、`~/.cache/<name>`、`~/.local/share/<name>`、`~/.local/state/<name>`、Windows が `%APPDATA%\<name>` と `%LOCALAPPDATA%\<name>\cache|data|state` である。
 
-`CommandContext.paths` はルートコマンドの `name` と呼び出しの `env` / `homeDir` / `platform` で解決したパスを保持する。ルートコマンドに `name` がない場合は `undefined` になる。値は初めて読んだときに解決する。`paths` は列挙可能で、`{ ...ctx }` にも含まれる。
+`CommandContext.paths` はルートコマンドの `name` と呼び出しの `env` / `homeDir` / `platform` で解決したパスを保持する。`runCommand` / `runMain` / `runTestCommand` / `explainCommand` はルートコマンドに `name` がないと `TypeError` を投げるため、`paths` は常に `AppPaths` である。値は初めて読んだときに解決する。`paths` は列挙可能で、`{ ...ctx }` にも含まれる。
 
 `resolveAppPaths` と `loadConfig` は、`env` を省略すると `process.env` を使う。`env: {}` を渡すと XDG や Windows のアプリデータ用の環境変数は参照しない。`homeDir` を省略した場合は `os.homedir()` を使う。
 

@@ -23,6 +23,7 @@ describe("consumer-equivalent commands", () => {
   it("supports sanitize-branch default-on negatable flags", async () => {
     const capture = vi.fn();
     const command = defineCommand({
+      name: "command",
       args: z.object({
         execute: z.boolean().default(false),
         removeEmpty: z.boolean().default(true),
@@ -43,6 +44,7 @@ describe("consumer-equivalent commands", () => {
   it("supports cdx extras, passthrough, and a default-on focus flag", async () => {
     const capture = vi.fn();
     const command = defineCommand({
+      name: "command",
       args: z.object({ path: z.string().optional(), focus: z.boolean().default(true) }),
       allowUnknownArgs: true,
       run: ({ args, input }) => {
@@ -64,6 +66,7 @@ describe("consumer-equivalent commands", () => {
     const parentRun = vi.fn(() => undefined);
     const capture = vi.fn();
     const command = defineCommand({
+      name: "command",
       args: z.object({ repo: z.string() }),
       subCommands: {
         new: defineCommand({
@@ -86,6 +89,7 @@ describe("consumer-equivalent commands", () => {
   it("supports gh-pr-commits coercion, optional positional, and repo alias", async () => {
     const capture = vi.fn();
     const command = defineCommand({
+      name: "command",
       args: z.object({
         positionals: z.tuple([z.coerce.number().int().optional()]),
         repo: z.string().optional().meta({ alias: "R" }),
@@ -104,6 +108,7 @@ describe("consumer-equivalent commands", () => {
   it("supports multiple positional arguments and overflow", async () => {
     const capture = vi.fn();
     const command = defineCommand({
+      name: "command",
       args: z.object({ positionals: z.tuple([z.string(), z.string().optional()]) }),
       allowUnknownArgs: true,
       run: ({ args, input }) => {
@@ -119,6 +124,7 @@ describe("consumer-equivalent commands", () => {
 
   it("accepts zod/mini object schemas at the public API", async () => {
     const command = defineCommand({
+      name: "command",
       args: mini.object({ value: mini._default(mini.string(), "mini") }),
       run: ({ args }) => {
         expect(args.value).toBe("mini");
@@ -133,6 +139,7 @@ describe("consumer-equivalent commands", () => {
   ])("runs fixed and variadic arguments with %s", async (_name, args) => {
     const capture = vi.fn();
     const command = defineCommand({
+      name: "command",
       args,
       allowUnknownArgs: true,
       run: ({ args: parsed, input }) => {

@@ -35,8 +35,8 @@ export interface CommandContext<S extends ArgsSchema, Data = unknown, Root = unk
   stdin: Stdin;
   signal: AbortSignal;
   data: Data;
-  /** OS config, cache, data, and state directories, or `undefined` if the root command is unnamed. */
-  readonly paths: AppPaths | undefined;
+  /** OS config, cache, data, and state directories for the root command name. */
+  readonly paths: AppPaths;
 }
 
 /**
@@ -311,6 +311,9 @@ function namedOptionKeys(schema: ArgsSchema | undefined): readonly string[] {
 
 /** Check a root command tree before it runs. `describeCommandTree` does not call this. */
 export function assertRootCommandTree(root: AnyCommandDef): void {
+  if (root.name === undefined) {
+    throw new TypeError("The root command must define a name");
+  }
   if (root.rootArgs !== undefined) {
     throw new TypeError("The root command cannot define rootArgs; define its options in args");
   }

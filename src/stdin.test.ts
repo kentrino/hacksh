@@ -49,7 +49,7 @@ async function invoke(
   run: (context: CommandContext<EmptyArgs>) => Promise<number | void>,
   options?: { signal?: AbortSignal; stdout?: { isTTY: boolean; write: () => undefined } },
 ): Promise<void> {
-  await runCommand(defineCommand({ run }), [], {
+  await runCommand(defineCommand({ name: "command", run }), [], {
     stdin,
     stdout: options?.stdout ?? quiet,
     stderr: options?.stdout ?? quiet,
@@ -391,6 +391,7 @@ describe("context stdin", () => {
     const exec = createStubExec(() => ({ exitCode: 0 }));
     await runCommand(
       defineCommand({
+        name: "command",
         async run({ stdin, prompt, exec: runExec }) {
           const iterator = stdin.readLines({ allowTTY: true })[Symbol.asyncIterator]();
           const pending = iterator.next();
@@ -454,6 +455,7 @@ describe("context stdin", () => {
     const input = new TtyInput();
     await runCommand(
       defineCommand({
+        name: "command",
         async run({ stdin, prompt }) {
           const answer = prompt.text({ message: "Name" });
           await turn();
@@ -475,6 +477,7 @@ describe("context stdin", () => {
   it("reports stdin failures without usage", async () => {
     const result = await runTestCommand(
       defineCommand({
+        name: "command",
         async run({ stdin }) {
           await stdin.readJson();
         },
@@ -513,6 +516,7 @@ describe("context stdin", () => {
   it("accepts stub stdin from runTestCommand and createStubStdin", async () => {
     await runTestCommand(
       defineCommand({
+        name: "command",
         async run({ stdin }) {
           await expect(stdin.readText()).resolves.toBe("");
           expect(stdin.isTTY).toBe(false);
@@ -523,6 +527,7 @@ describe("context stdin", () => {
 
     await runTestCommand(
       defineCommand({
+        name: "command",
         async run({ stdin }) {
           await expect(stdin.readText()).resolves.toBe("plain");
         },
@@ -533,6 +538,7 @@ describe("context stdin", () => {
 
     await runTestCommand(
       defineCommand({
+        name: "command",
         async run({ stdin }) {
           await expect(stdin.readJson(z.object({ ok: z.boolean() }))).resolves.toEqual({
             ok: true,
@@ -545,6 +551,7 @@ describe("context stdin", () => {
 
     await runTestCommand(
       defineCommand({
+        name: "command",
         async run({ stdin }) {
           await expect(collect(stdin.readLines())).resolves.toEqual(["a", "b"]);
         },
@@ -555,6 +562,7 @@ describe("context stdin", () => {
 
     await runTestCommand(
       defineCommand({
+        name: "command",
         async run({ stdin }) {
           await expect(collect(stdin.readJsonLines())).resolves.toEqual([{ n: 1 }, { n: 2 }]);
         },
@@ -565,6 +573,7 @@ describe("context stdin", () => {
 
     await runTestCommand(
       defineCommand({
+        name: "command",
         async run({ stdin }) {
           expect(stdin.isTTY).toBe(true);
           await expect(stdin.readText()).rejects.toMatchObject({ reason: "tty" });
@@ -577,6 +586,7 @@ describe("context stdin", () => {
 
     await runTestCommand(
       defineCommand({
+        name: "command",
         async run({ stdin }) {
           await expect(stdin.readText()).resolves.toBe("kept");
         },

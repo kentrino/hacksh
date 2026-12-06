@@ -12,6 +12,7 @@ describe("invocation output selection", () => {
       expect(args).toEqual({ output: "file", json: true, logFormat: "compact" });
     });
     const command = defineCommand({
+      name: "command",
       args: z.object({
         output: z.string(),
         json: z.boolean().default(false),
@@ -29,6 +30,7 @@ describe("invocation output selection", () => {
   it("writes every output call as its own event", async () => {
     const events: PrintEvent[] = [];
     const command = defineCommand({
+      name: "command",
       run({ output }) {
         output.print("");
         output.println();
@@ -52,6 +54,7 @@ describe("invocation output selection", () => {
     const broken = Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
     const after = vi.fn();
     const command = defineCommand({
+      name: "command",
       run({ output }) {
         output.println("first");
         after();
@@ -97,6 +100,7 @@ describe("invocation output selection", () => {
     await expect(
       runCommand(
         defineCommand({
+          name: "command",
           run({ logger }) {
             logger.info("hello");
           },
@@ -137,7 +141,7 @@ describe("invocation output selection", () => {
       logger.info("same {mode}", { mode: "code" });
       results.push("ran");
     });
-    const command = defineCommand({ run });
+    const command = defineCommand({ name: "command", run });
     const events: PrintEvent[] = [];
     await expect(
       runCommand(command, [], {
@@ -164,6 +168,7 @@ describe("invocation output selection", () => {
 
   it("applies color, Unicode, and CI to text output", async () => {
     const command = defineCommand({
+      name: "command",
       run({ logger }) {
         logger.success("done");
         return;
@@ -194,8 +199,8 @@ describe("invocation output selection", () => {
 
     expect(colored[0]).toContain("\u001b[");
     expect(colored[0]).toContain("✔");
-    expect(ascii).toEqual(["+  done\n"]);
-    expect(ci).toEqual(["+  done\n"]);
+    expect(ascii).toEqual(["+  [command] done\n"]);
+    expect(ci).toEqual(["+  [command] done\n"]);
     expect(ci[0]).not.toContain("\u001b[");
   });
 
@@ -249,6 +254,7 @@ describe("invocation output selection", () => {
     await expect(
       runCommand(
         defineCommand({
+          name: "command",
           run({ output }) {
             output.json({ ready: true, count: 2n });
           },

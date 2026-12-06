@@ -96,14 +96,19 @@ describe("usage error reasons", () => {
 
   it("reports a missing command with visible candidates and no token", async () => {
     const open = defineCommand({
+      name: "command",
       subCommands: {
         leaf: defineCommand({ run: () => 0 }),
         secret: defineCommand({ hidden: true, run: () => 0 }),
       },
     });
-    const error = await runCommand(defineCommand({ subCommands: { open } }), ["open"], {
-      printer,
-    }).catch((caught: unknown) => caught);
+    const error = await runCommand(
+      defineCommand({ name: "command", subCommands: { open } }),
+      ["open"],
+      {
+        printer,
+      },
+    ).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(HackshUsageError);
     expect(error).toMatchObject({
       reason: "missing-command",
@@ -236,6 +241,7 @@ describe("validation issue reasons", () => {
     expect(JSON.stringify(summarizeError(schemaEnv))).not.toContain("nope");
 
     const fixed = defineCommand({
+      name: "command",
       args: z.object({ positionals: z.tuple([z.string().meta({ title: "SRC" })]) }),
       run: () => 0,
     });
@@ -249,6 +255,7 @@ describe("validation issue reasons", () => {
     expect(unexpected.message).not.toContain("secret");
 
     const variadicCommand = defineCommand({
+      name: "command",
       args: z.object({
         positionals: z.tuple(
           [z.string().meta({ title: "SRC" })],
@@ -384,6 +391,7 @@ describe("validation issue reasons", () => {
 
   it("keeps an unknown long option value out of the issue and in allowUnknownArgs", async () => {
     const permissive = defineCommand({
+      name: "command",
       allowUnknownArgs: true,
       run: ({ input }) => {
         expect(input.unknown).toEqual(["--token=secret"]);

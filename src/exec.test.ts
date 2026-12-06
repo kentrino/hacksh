@@ -378,6 +378,7 @@ describe("exec termination", () => {
 describe("context exec", () => {
   it("is available on the run context through runCommand", async () => {
     const command = defineCommand({
+      name: "command",
       async run({ exec }) {
         const { stdout } = await exec(node, script("process.stdout.write('from child\\n')"));
         expect(stdout).toBe("from child");
@@ -389,6 +390,7 @@ describe("context exec", () => {
   it("binds each invocation to its own env option", async () => {
     const results: string[] = [];
     const command = defineCommand({
+      name: "command",
       async run({ exec }) {
         const { stdout } = await exec(
           node,
@@ -412,6 +414,7 @@ describe("context exec", () => {
 
   it("propagates a thrown HackshExecError from runCommand", async () => {
     const command = defineCommand({
+      name: "command",
       async run({ exec }) {
         await exec(node, script("process.exit(7)"));
         return;
@@ -425,6 +428,7 @@ describe("context exec", () => {
     const invocation = new AbortController();
     const own = new AbortController();
     const command = defineCommand({
+      name: "command",
       run: async ({ exec }) => {
         await exec(node, script(printPidThenWait), { signal: own.signal });
       },

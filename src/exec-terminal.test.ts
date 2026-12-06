@@ -134,6 +134,7 @@ describe("exec display", () => {
     const events: PrintEvent[] = [];
     const args = script("process.stdout.write('child-marker')");
     const command = defineCommand({
+      name: "command",
       async run({ exec }) {
         const captured = await exec(node, args, { cwd: directory, input: "hello" });
         expect(captured.stdout).toBe("child-marker");
@@ -155,6 +156,7 @@ describe("exec display", () => {
   it("emits nothing when display is false", async () => {
     const events: PrintEvent[] = [];
     const command = defineCommand({
+      name: "command",
       async run({ exec }) {
         const result = await exec(node, script("process.stdout.write('quiet')"), {
           display: false,
@@ -177,6 +179,7 @@ describe("exec redaction", () => {
     await mkdir(cwd);
     const events: PrintEvent[] = [];
     const command = defineCommand({
+      name: "command",
       async run({ exec }) {
         await exec(
           node,
@@ -210,6 +213,7 @@ describe("exec redaction", () => {
     const events: PrintEvent[] = [];
     const missing = join(directory, secret);
     const command = defineCommand({
+      name: "command",
       async run({ exec }) {
         await exec(missing, [`--token=${secret}`], { redact: [secret], cwd: directory });
       },
@@ -235,6 +239,7 @@ describe("exec redaction", () => {
     const kept = await rejection(
       run(
         defineCommand({
+          name: "command",
           async run({ exec }) {
             await exec("hacksh-missing-executable", ["plain"], { redact: [] });
             return;
@@ -252,6 +257,7 @@ describe("exec terminal use", () => {
   it("returns captured stdout for an interactive command that reads input", async () => {
     const input = new TtyInput();
     const command = defineCommand({
+      name: "command",
       async run({ exec }) {
         const result = await exec(
           node,
@@ -277,6 +283,7 @@ describe("exec terminal use", () => {
     const directory = await temporaryDirectory();
     const marker = join(directory, "ran");
     const command = defineCommand({
+      name: "command",
       async run({ exec }) {
         const result = await exec(node, markerScript(marker, "process.exit(0)"), {
           stdin: "inherit",
@@ -298,6 +305,7 @@ describe("exec terminal use", () => {
 
   it("captures stdout while inheriting stdin and stderr", async () => {
     const command = defineCommand({
+      name: "command",
       async run({ exec }) {
         const result = await exec(node, script("process.stdout.write('captured-out')"), {
           stdin: "inherit",
@@ -319,6 +327,7 @@ describe("exec terminal use", () => {
     const directory = await temporaryDirectory();
     const marker = join(directory, "spawned");
     const command = defineCommand({
+      name: "command",
       async run({ exec }) {
         const result = await exec(node, markerScript(marker), {
           stdout: "inherit",
@@ -337,6 +346,7 @@ describe("exec terminal use", () => {
     const marker = join(directory, "spawned");
     const events: PrintEvent[] = [];
     const command = defineCommand({
+      name: "command",
       async run({ exec }) {
         const result = await exec(node, markerScript(marker), {
           signal: AbortSignal.abort(),
@@ -363,6 +373,7 @@ describe("exec terminal use", () => {
     const marker = join(directory, "spawned");
     const events: PrintEvent[] = [];
     const command = defineCommand({
+      name: "command",
       async run({ exec }) {
         const result = await exec(node, markerScript(marker), { interactive: true, reject: false });
         expect(result).toMatchObject({
@@ -381,6 +392,7 @@ describe("exec terminal use", () => {
     const thrown = await rejection(
       run(
         defineCommand({
+          name: "command",
           async run({ exec }) {
             await exec(node, markerScript(marker), { interactive: true });
             return;
@@ -397,6 +409,7 @@ describe("exec terminal use", () => {
     const pidFile = join(directory, "pid");
     const marker = join(directory, "spawned");
     const command = defineCommand({
+      name: "command",
       async run({ exec }) {
         const first = exec(
           node,
@@ -436,6 +449,7 @@ describe("exec terminal use", () => {
     const input = new TtyInput();
     const events: PrintEvent[] = [];
     const command = defineCommand({
+      name: "command",
       async run({ exec, prompt }) {
         const pendingPrompt = prompt.text({ message: "Name" });
         const captured = await exec(node, script("process.stdout.write('beside-prompt')"));
@@ -517,6 +531,7 @@ describe("exec dry-run display", () => {
     const marker = join(directory, "spawned");
     const stderr: string[] = [];
     const command = defineCommand({
+      name: "command",
       async run({ exec }) {
         const fetched = await exec(node, script("process.stdout.write('main'); process.exit(2)"), {
           reject: false,
@@ -543,6 +558,7 @@ describe("exec dry-run display", () => {
     const events: PrintEvent[] = [];
     const args = markerScript(marker);
     const command = defineCommand({
+      name: "command",
       async run({ exec }) {
         const skipped = await exec(node, args, {
           dryRun: true,

@@ -43,6 +43,7 @@ describe("invocation data", () => {
     let entered = 0;
     const seen: string[] = [];
     const command = defineApp({
+      name: "command",
       async run({ data }) {
         entered += 1;
         if (entered === 2) release();
@@ -60,6 +61,7 @@ describe("invocation data", () => {
 
     const sequential: string[] = [];
     const again = defineApp({
+      name: "command",
       run({ data }) {
         sequential.push(`${data.tenant}:${data.user}`);
       },
@@ -74,6 +76,7 @@ describe("invocation data", () => {
     const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
     let seen: AppData | undefined;
     const command = defineApp({
+      name: "command",
       run({ data }) {
         seen = data;
       },
@@ -111,7 +114,7 @@ describe("invocation data", () => {
     expectTypeOf(typed).toEqualTypeOf<CommandDef<typeof args, { plain: typeof plain }, AppData>>();
     await expect(parseArgs(typed, ["--name", "ada"])).resolves.toEqual({ name: "ada" });
 
-    const root = defineApp({ subCommands: { plain, tenant: tenantChild } });
+    const root = defineApp({ name: "command", subCommands: { plain, tenant: tenantChild } });
     const app = { tenant: "acme", user: "ada" };
     await expect(runCommand(root, ["plain"], { data: app })).resolves.toBe(0);
     expect(plainData).toEqual(app);
@@ -138,6 +141,7 @@ describe("invocation data", () => {
 
   it("allows omitting data when undefined is part of the data type", async () => {
     const command = defineOptional({
+      name: "command",
       run({ data }) {
         expectTypeOf(data).toEqualTypeOf<AppData | undefined>();
         return data === undefined ? 0 : data.user.length;

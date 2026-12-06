@@ -78,6 +78,7 @@ describe("file and directory log destinations", () => {
     const appendPath = join(root, "append.jsonl");
     const overwritePath = join(root, "overwrite.jsonl");
     const command = defineCommand({
+      name: "command",
       run({ logger }) {
         logger.info("entry");
       },
@@ -279,6 +280,7 @@ describe("file and directory log destinations", () => {
     }) as never);
 
     const command = defineCommand({
+      name: "command",
       run({ logger }) {
         logger.error("suppressed log");
         throw new HackshError("fatal command failure");
@@ -360,6 +362,7 @@ describe("file and directory log destinations", () => {
     );
     await runCommand(
       defineCommand({
+        name: "command",
         run({ logger }) {
           logger.info("hello");
         },
@@ -439,6 +442,7 @@ describe("file and directory log destinations", () => {
   it("rejects dynamic filename returning traversal segments", async () => {
     const root = await makeTempDir();
     const command = defineCommand({
+      name: "command",
       run({ logger }) {
         logger.info("hello");
       },
@@ -456,6 +460,7 @@ describe("file and directory log destinations", () => {
   it("rejects the invocation when a log file destination cannot be opened", async () => {
     const root = await makeTempDir();
     const command = defineCommand({
+      name: "command",
       run({ logger }) {
         logger.info("cannot write to directory path");
       },

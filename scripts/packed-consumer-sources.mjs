@@ -305,7 +305,7 @@ if (process.argv.slice(2)[0] === "__standalone-help__") {
 } else if (process.argv.slice(2)[0] === "__unexpected-error__") {
   const unexpected = new TypeError("unexpected consumer bug");
   try {
-    await runMain(defineCommand({ run() { throw unexpected; } }), {
+    await runMain(defineCommand({ name: "packed-consumer", run() { throw unexpected; } }), {
       argv: [],
       onError() { console.error("UNEXPECTED_ON_ERROR"); },
     });
@@ -325,6 +325,7 @@ import { defineCommand, HackshValidationError } from ${JSON.stringify(packageSpe
 import { createStubExec, createStubPrompter, runTestCommand } from ${JSON.stringify(packageSpecifier + "/testing")};
 
 const deploy = defineCommand({
+  name: "deploy",
   async run({ prompt, exec, output }) {
     const confirmed = await prompt.confirm({ message: "Deploy?" });
     if (!confirmed) return 1;
@@ -350,6 +351,7 @@ if (prompt.calls.length !== 1 || prompt.calls[0].kind !== "confirm") {
 }
 
 const hidden = defineCommand({
+  name: "hidden",
   async run({ exec: runExec }) {
     try {
       await runExec("git", ["status"]);
@@ -369,6 +371,7 @@ if (!(leaked instanceof Error) || !String(leaked.message).includes("git status")
 
 const invalid = await runTestCommand(
   defineCommand({
+    name: "invalid",
     args: z.object({ name: z.string() }),
     run() {},
   }),
