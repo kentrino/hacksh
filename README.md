@@ -240,7 +240,11 @@ MY_CLI_DEPLOY_TARGET=prod MY_CLI_DEPLOY_DRY_RUN=true GITHUB_TOKEN=t my-cli deplo
 - `runCommand` and `runMain` read the `env` option, defaulting to `process.env`.
   `parseArgs(command, argv, { env })` reads the environment only when `env` is given.
 - Two options that resolve to the same name on one route, such as a root `deployTarget` and a
-  `deploy` subcommand's `target`, make the invocation throw a `TypeError`.
+  `deploy` subcommand's `target`, make the invocation throw a `TypeError`. When the root command
+  has a `name`, the built-in runtime variables `<CLI_NAME>_OUTPUT`, `<CLI_NAME>_LOG_LEVEL`,
+  `<CLI_NAME>_LOG_FILE`, and `<CLI_NAME>_LOG_DIR` (for example `MY_CLI_OUTPUT`) are reserved; an
+  option that resolves to one of them also throws a `TypeError` unless it sets `env: false` or an
+  explicit non-conflicting `env` name.
 
 ### Unknown arguments and forwarding
 
@@ -315,6 +319,10 @@ const main = defineCommand({
 });
 ```
 
+Command `name` values (when provided) and `subCommands` keys must be kebab-case: lowercase ASCII
+letters, digits, and single internal hyphens starting with a letter
+(`/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/`, such as `my-cli`, `run-migrations`, or `v2`).
+
 Parent options precede the subcommand (`worktree --repo owner/repo new --name feature`). A selected
 subcommand prevents the parent `run` handler from running. `worktree new --help` displays help for
 `new`. Set `hidden: true` on a subcommand to omit its name and description from its parent's help
@@ -337,6 +345,26 @@ Every `run` handler receives a `CommandContext` with:
 - `logger` — emits structured log records to stderr through the invocation's printer.
 - `prompt` — requests interactive `select`, `confirm`, or `text` input.
 - `signal` — an `AbortSignal` for the invocation.
+- `data` — the value for this call. `defineCommand` types it as `unknown`.
+  `defineCommandWith<Data>()` types it as `Data`. Pass it to `runCommand` or `runMain`. The
+  command definition does not store it, so repeated and overlapping calls can pass different values.
+
+```ts
+import { defineCommandWith, runCommand } from "hacksh";
+
+interface AppData {
+  tenant: string;
+}
+
+const defineAppCommand = defineCommandWith<AppData>();
+const main = defineAppCommand({
+  async run({ data, logger }) {
+    logger.info("Tenant {tenant}", { tenant: data.tenant });
+  },
+});
+
+await runCommand(main, [], { data: { tenant: "acme" } });
+```
 
 ### External commands
 
@@ -500,9 +528,10 @@ Every `run` context has a `logger`. Its `trace`, `debug`, `info`, `warn`, `error
 methods emit structured records through the invocation's printer. `step` and `success` are
 info-level records with a distinct semantic kind for presentation. Placeholders in braces use the
 record's properties. By default every level is emitted (`"trace"`); pass `logLevel` on `runMain`
-or `runCommand`, or set `HACKSH_LOG_LEVEL` (which takes precedence), to filter the primary output's
-minimum log level. Thrown command errors are not log records and are always reported regardless of
-`logLevel`.
+or `runCommand`, or set `<CLI_NAME>_LOG_LEVEL` (for example `MY_CLI_LOG_LEVEL` when the root
+command has `name: "my-cli"`, which takes precedence), to filter the primary output's minimum log
+level. Runtime environment overrides are only read when the root command defines `name`. Thrown
+command errors are not log records and are always reported regardless of `logLevel`.
 
 ```ts
 const deploy = defineCommand({
@@ -517,8 +546,9 @@ const deploy = defineCommand({
 ```
 
 To also write logs to a file or to a per-invocation file inside a directory, pass `log` on
-`runMain` or `runCommand` (one destination or an array), or set `HACKSH_LOG_FILE` /
-`HACKSH_LOG_DIR`:
+`runMain` or `runCommand` (one destination or an array), or set `<CLI_NAME>_LOG_FILE` /
+`<CLI_NAME>_LOG_DIR` (for example `MY_CLI_LOG_FILE` / `MY_CLI_LOG_DIR` when the root command has
+`name: "my-cli"`):
 
 ```ts
 await runMain(deploy, {
@@ -745,8 +775,10 @@ Other `HackshError` instances exit with 1, or 130 for a cancelled prompt.
 ## Output formats
 
 `runMain` and `runCommand` resolve one output mode before command routing, parsing, or execution.
-Their `output` option accepts `"auto"` (the default), `"pretty"`, or `"json"`. A valid
-`HACKSH_OUTPUT` environment value takes precedence over that option. `auto` selects JSON only when
+Their `output` option accepts `"auto"` (the default), `"pretty"`, or `"json"`. When the root
+command defines `name` (for example `name: "my-cli"`), a valid `<CLI_NAME>_OUTPUT` environment
+value (`MY_CLI_OUTPUT`) takes precedence over that option; unnamed root commands do not read an
+output override variable. `auto` selects JSON only when
 `CI` has a non-empty value; redirecting or piping stdout alone retains pretty output. Invalid
 explicit option or environment values never execute the command. Both entry points reject with a
 `TypeError`; `runMain` does not call `onError`, print a fallback error event, or force an exit.
@@ -754,7 +786,7 @@ Output values are case-sensitive.
 
 ```ts
 await runMain(main, { output: "auto" });
-// HACKSH_OUTPUT=json my-cli --help overrides the configured preference.
+// MY_CLI_OUTPUT=json my-cli --help overrides the configured preference.
 ```
 
 stdout carries the command's results: `output` events, help, and version. Every log level, errors,
@@ -815,7 +847,9 @@ the semantic events that the command emits.
 
 `defineCommand` accepts handlers returning `number | void | Promise<number | void>`; it does not
 infer arbitrary result types. `CommandDef<S, Children>` describes the argument schema and child
-commands, without a result type parameter. `runCommand(command, argv, options)` returns
+commands, without a result type parameter. The third type parameter is invocation data and defaults
+to `unknown`. `defineCommandWith<Data>()` types that value as `Data` for each `runCommand` or
+`runMain` call. `runCommand(command, argv, options)` returns
 `Promise<number>`: an integer exit code from 0 through 255, with `undefined`, help, version, and
 execution without a handler normalized to 0. Invalid return values reject with `TypeError`.
 Thrown exceptions, argument errors, and output failures reject the promise. `runCommand` never
@@ -936,9 +970,14 @@ await runCommand(main, ["--help"], { printer });
 The current events are `usage`, `version`, `error`, `log`, `prompt`, `output`, and `exec`. Usage events include the resolved
 command's schema-free name, version, description, synopsis, arguments, options, and visible child
 commands, plus rendered text and the intended `stdout` or `stderr` stream. Version events include
-the version string. Error events contain a schema-free summary with an explicit `kind`, structured
-validation issues, standard `Error` fields, custom enumerable properties, and recursively
-canonical causes; log events contain the structured record described above. Prompt events contain
+the version string. Error events contain a schema-free summary with an explicit `kind`, standard
+`Error` fields, custom enumerable properties, and recursively canonical causes. A usage error adds
+`reason` and, when the command path is known, `usage` with `commandPath`. An unknown command also
+adds `token` and the visible `candidates`. A prompt error adds `reason` and `prompt` on the summary.
+A validation error uses `reason` `invalid-arguments` and lists issues. Each issue has a hacksh
+`reason` and may name `option`, `positional`, or `env`. Zod's `code`, `path`, and `details` stay on
+the issue and can change with the Zod version. Summaries omit Zod's raw `input`. Log events contain
+the structured record described above. Prompt events contain
 the prompt kind, status, current value or choices, placeholder, and validation message. Output
 events carry `kind: "text"` with `text` or `kind: "json"` with `data`. Printer calls are serialized, may be asynchronous, and are
 drained before `runCommand` or `runMain` completes or exits. A printer rejection rejects
@@ -947,8 +986,10 @@ drained before `runCommand` or `runMain` completes or exits. A printer rejection
 Use `createPrettyPrinter({ color, unicode, stdout, stderr })` to reuse the built-in human-readable
 renderer with custom writable targets; `color` is one boolean or a `{ stdout, stderr }` pair, or `createJsonPrinter({ stdout, stderr })` to reuse the
 built-in JSON-lines behavior. The pretty renderer has no public theme API; replacing the fixed
-presentation requires a custom `Printer`. `resolveOutputMode(...)` exposes the selection contract
-for wrappers and presentation or prompting layers.
+presentation requires a custom `Printer`. `resolveOutputMode({ output, env, envPrefix, ... })`
+exposes the selection contract for wrappers and presentation or prompting layers; pass an uppercase
+`envPrefix` (such as `"MY_CLI"`) to read `<PREFIX>_OUTPUT`, or omit it to skip output-override
+environment variables while still honoring `CI` and `NO_COLOR`.
 
 ### Standalone parsing and help
 
@@ -960,7 +1001,16 @@ bypass validation; callers that resolve commands themselves must pass the select
 its segment. `renderUsage` returns a string synchronously with no output side effects. `showUsage`
 requires an explicit `printer`, sends the same text and structured help summary as a usage event,
 and awaits the printer. Its optional `stream` defaults to `"stdout"`. `summarizeUsage(command)`
-returns the same canonical help metadata carried by a usage event.
+returns the same canonical help metadata carried by a usage event. Argument and option summaries
+include `valueType` (`"string"`, `"number"`, or `"boolean"`) when the schema is one of those inputs,
+and `opaque: true` when a check, refinement, or transform is not expressed by the other fields.
+
+`describeCommandTree(command)` returns that command and its nested subcommands as `CommandTreeNode`
+values. Each node has the invocation `commandPath`, `hidden`, `runnable`, the resolved
+`allowUnknownArgs` value, and the same argument and option summaries as `summarizeUsage`. Hidden
+subcommands stay in the tree and stay out of help text. Tokens after `--` are passthrough on every
+command. Calling `describeCommandTree` on a subcommand treats that subcommand as the root, so its
+`commandPath` is `[]` and its environment names are derived from that command.
 
 ```ts
 import { parseArgs, renderUsage, showUsage } from "hacksh";
@@ -981,14 +1031,55 @@ await showUsage(main, {
 
 - `HackshError` — base class for expected CLI failures. Extend it for application-specific errors;
   all error classes below inherit from it.
-- `HackshUsageError` — routing and usage failures (such as an unknown subcommand).
+- `HackshUsageError` — routing and usage failures (such as an unknown subcommand). `reason` is
+  `unknown-command`, `missing-command`, or `invalid-arguments`. `usage` is set when a command path
+  is supplied, and then carries `commandPath`, plus `token` and visible `candidates` for an unknown
+  command.
 - `HackshValidationError` — argument and option validation failures, whose `issues` identify CLI
-  names such as `--repo` or `<PR>` and rejected unknown tokens in `issues[].arg`.
-- `HackshPromptError` — interactive prompt failures, with structured `reason` and `prompt` fields.
+  names such as `--repo` or `<PR>` and rejected unknown tokens in `issues[].arg`. Each issue has a
+  hacksh `reason` (`missing-value`, `unexpected-value`, `invalid-boolean`, `unexpected-argument`,
+  `missing-argument`, or `invalid-value`) and may name `option`, `positional`, or `env`. Zod's
+  `code`, `path`, and `details` are not a stable contract.
+- `HackshPromptError` — interactive prompt failures. Summaries place `reason` and `prompt` on the
+  summary itself.
 - `HackshExecError` — external command failures when `reject` is not `false`, with the full failure
   in `error.result`.
 - `HackshExitError` — thrown by a command handler to exit with a specific status code (`0`–`255`)
   and optional message.
+
+### Test a command
+
+Import `runTestCommand`, `createStubExec`, and `createStubPrompter` from `hacksh/testing`.
+`runTestCommand` calls `runCommand` and resolves with the exit code, any `HackshError`, and the
+`PrintEvent` values from that call. The default environment is empty, and the default streams are
+not a terminal. The module does not import a test runner.
+
+`prompt` and `exec` default to stubs that throw when the command asks for an answer or runs a
+command you did not describe. The test still fails when the command catches that error.
+Pass answers and an exec handler for the calls you expect. `calls` lists each prompt and each
+external command in order.
+
+```ts
+import { defineCommand } from "hacksh";
+import { createStubExec, createStubPrompter, runTestCommand } from "hacksh/testing";
+
+const deploy = defineCommand({
+  async run({ prompt, exec, output }) {
+    const confirmed = await prompt.confirm({ message: "Deploy?" });
+    if (!confirmed) return 1;
+    const built = await exec("make", ["build"]);
+    output.println(built.stdout);
+  },
+});
+
+const prompt = createStubPrompter([{ kind: "confirm", value: true }]);
+const exec = createStubExec(() => ({ stdout: "built\n" }));
+const result = await runTestCommand(deploy, [], { prompt, exec });
+
+result.exitCode; // 0
+result.events; // includes { type: "output", kind: "text", text: "built\n" }
+exec.calls; // [{ file: "make", args: ["build"], options: undefined }]
+```
 
 ## Development
 
@@ -997,7 +1088,7 @@ await showUsage(main, {
 | `vp check`             | Format, lint, and type check                          |
 | `vp test`              | Run tests                                             |
 | `pnpm test:prompt-pty` | Probe prompts in a real terminal                      |
-| `vp pack`              | Build `src/index.ts` into `dist`                      |
+| `vp pack`              | Build the package entry points into `dist`            |
 | `vp run ready`         | Run check, test, and build                            |
 | `pnpm test:packed`     | Test the tarball with Node 22.18, host Node, and Deno |
 

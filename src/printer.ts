@@ -1,3 +1,4 @@
+import { runtimeEnvNames } from "./runtime-env.ts";
 import type { HackshErrorSummary } from "./errors.ts";
 import type { ExecCommand } from "./exec.ts";
 import type { LogRecord } from "./logger.ts";
@@ -22,6 +23,8 @@ export interface OutputMode {
 export interface ResolveOutputModeOptions {
   output?: OutputPreference;
   env?: Readonly<Record<string, string | undefined>>;
+  /** Uppercase environment variable prefix (e.g. "MY_CLI" to read MY_CLI_OUTPUT). */
+  envPrefix?: string;
   inputIsTTY?: boolean;
   outputIsTTY?: boolean;
   errorOutputIsTTY?: boolean;
@@ -58,7 +61,12 @@ function readEnvironment(
 export function resolveOutputMode(options: ResolveOutputModeOptions = {}): OutputMode {
   const env = options.env ?? process.env;
   const configured = validatePreference(options.output, "output");
-  const overridden = validatePreference(readEnvironment(env, "HACKSH_OUTPUT"), "HACKSH_OUTPUT");
+  const envVarName =
+    options.envPrefix === undefined ? undefined : runtimeEnvNames(options.envPrefix).output;
+  const overridden =
+    envVarName === undefined
+      ? undefined
+      : validatePreference(readEnvironment(env, envVarName), envVarName);
   const requested = overridden ?? configured ?? "auto";
   const ci = Boolean(readEnvironment(env, "CI"));
   const format = requested === "auto" ? (ci ? "json" : "pretty") : requested;

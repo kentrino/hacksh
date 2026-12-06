@@ -1,5 +1,6 @@
-import type { AnyCommandDef } from "./command.ts";
+import { assertValidCommandName, type AnyCommandDef } from "./command.ts";
 import { kebabCase } from "./options.ts";
+import { runtimeEnvNames } from "./runtime-env.ts";
 import {
   isArrayInput,
   isObjectInput,
@@ -17,6 +18,26 @@ export function registerCommandPath(
   commandPaths.set(command, path);
 }
 
+/**
+ * Copy a child the same way runtime routing does.
+ * `parentEnvPath` is `commandEnvPath(parent)`. The copy receives `name ?? key`, inherited
+ * `allowUnknownArgs`, and a registered env path. The caller's child object is left unchanged.
+ */
+export function descendCommand(
+  parent: AnyCommandDef,
+  key: string,
+  child: AnyCommandDef,
+  parentEnvPath: readonly string[] | undefined,
+): AnyCommandDef {
+  const descended: AnyCommandDef = {
+    ...child,
+    name: child.name ?? key,
+    allowUnknownArgs: child.allowUnknownArgs ?? parent.allowUnknownArgs,
+  };
+  registerCommandPath(descended, parentEnvPath === undefined ? undefined : [...parentEnvPath, key]);
+  return descended;
+}
+
 export function commandEnvPath(command: AnyCommandDef): readonly string[] | undefined {
   if (!commandPaths.has(command)) return command.name ? [command.name] : undefined;
   return commandPaths.get(command);
@@ -26,6 +47,12 @@ function envSegment(segment: string): string {
   return kebabCase(segment)
     .replaceAll(/[^A-Za-z0-9]+/g, "_")
     .toUpperCase();
+}
+
+export function commandEnvPrefix(name: string | undefined): string | undefined {
+  if (name === undefined) return undefined;
+  assertValidCommandName(name, "Command name");
+  return envSegment(name);
 }
 
 export function optionEnvNames(
@@ -60,11 +87,21 @@ export function assertUniqueEnvNames(
     command: AnyCommandDef;
     path: readonly string[] | undefined;
   }[],
+  options: { readonly reserveRuntimeEnv?: boolean } = {},
 ): void {
+  const rootPrefix =
+    options.reserveRuntimeEnv === false ? undefined : commandEnvPrefix(segments[0]?.path?.[0]);
+  const reserved =
+    rootPrefix === undefined ? undefined : new Set(Object.values(runtimeEnvNames(rootPrefix)));
   const owners = new Map<string, string>();
   for (const segment of segments) {
     for (const [key, envName] of optionEnvNames(segment.command, segment.path)) {
       const label = envOptionLabel(segment.path, key);
+      if (reserved?.has(envName)) {
+        throw new TypeError(
+          `Environment variable \`${envName}\` for \`${label}\` conflicts with built-in runtime variable \`${envName}\`; use .meta({ env: false }) or an explicit env name`,
+        );
+      }
       const previous = owners.get(envName);
       if (previous !== undefined) {
         throw new TypeError(

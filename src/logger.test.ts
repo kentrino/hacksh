@@ -340,13 +340,14 @@ describe("run logger", () => {
     expect(events.some((event) => event.type === "output")).toBe(true);
   });
 
-  it("lets HACKSH_LOG_LEVEL override logLevel and never suppresses thrown command errors", async () => {
+  it("lets <PREFIX>_LOG_LEVEL override logLevel and never suppresses thrown command errors", async () => {
     const stderr: string[] = [];
     vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
       throw new Error(`exit:${code}`);
     }) as never);
 
     const command = defineCommand({
+      name: "my-cli",
       run({ logger }) {
         logger.error("suppressed");
         throw new HackshError("command failed");
@@ -358,7 +359,7 @@ describe("run logger", () => {
         argv: [],
         output: "json",
         logLevel: "debug",
-        env: { HACKSH_LOG_LEVEL: "fatal" },
+        env: { MY_CLI_LOG_LEVEL: "fatal" },
         stdout: { isTTY: false, write: () => undefined },
         stderr: { isTTY: false, write: (chunk) => void stderr.push(chunk) },
       }),
@@ -371,10 +372,48 @@ describe("run logger", () => {
     });
   });
 
+  it("ignores HACKSH_LOG_LEVEL and ignores log level env vars for unnamed commands", async () => {
+    const levels: string[] = [];
+    await runCommand(
+      defineCommand({
+        name: "my-cli",
+        run({ logger }) {
+          logger.debug("dbg");
+        },
+      }),
+      [],
+      {
+        env: { HACKSH_LOG_LEVEL: "fatal" },
+        printer: {
+          print(event) {
+            if (event.type === "log") levels.push(event.record.level);
+          },
+        },
+      },
+    );
+    await runCommand(
+      defineCommand({
+        run({ logger }) {
+          logger.debug("dbg");
+        },
+      }),
+      [],
+      {
+        env: { HACKSH_LOG_LEVEL: "fatal", MY_CLI_LOG_LEVEL: "fatal" },
+        printer: {
+          print(event) {
+            if (event.type === "log") levels.push(event.record.level);
+          },
+        },
+      },
+    );
+    expect(levels).toEqual(["debug", "debug"]);
+  });
+
   it.each([
     { label: "invalid logLevel option", options: { logLevel: "verbose" as never, env: {} } },
-    { label: "invalid HACKSH_LOG_LEVEL", options: { env: { HACKSH_LOG_LEVEL: "verbose" } } },
-    { label: "empty HACKSH_LOG_LEVEL", options: { env: { HACKSH_LOG_LEVEL: "" } } },
+    { label: "invalid MY_CLI_LOG_LEVEL", options: { env: { MY_CLI_LOG_LEVEL: "verbose" } } },
+    { label: "empty MY_CLI_LOG_LEVEL", options: { env: { MY_CLI_LOG_LEVEL: "" } } },
   ])("rejects $label before execution", async ({ options }) => {
     const run = vi.fn();
     const onError = vi.fn();
@@ -383,7 +422,7 @@ describe("run logger", () => {
     }) as never);
 
     await expect(
-      runMain(defineCommand({ run }), {
+      runMain(defineCommand({ name: "my-cli", run }), {
         argv: [],
         ...options,
         onError,

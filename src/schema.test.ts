@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { z } from "zod";
 import * as mini from "zod/mini";
 import type { $ZodType } from "zod/v4/core";
-import { isArrayInput, readArgInfo } from "./schema.ts";
+import { isArrayInput, readArgInfo, schemaCarriesConstraint } from "./schema.ts";
 
 type TestApi = {
   string: () => $ZodType;
@@ -151,6 +151,21 @@ describe.each(implementations)("schema reading with %s", (_name, api) => {
     });
     expect(readArgInfo(api.numericEnum())).toMatchObject({ choices: ["0", "1"] });
   });
+});
+
+it("treats format constructors as constraints, including through wrappers", () => {
+  expect(schemaCarriesConstraint(z.string())).toBe(false);
+  expect(schemaCarriesConstraint(z.number())).toBe(false);
+  expect(schemaCarriesConstraint(mini.string())).toBe(false);
+  expect(schemaCarriesConstraint(z.email())).toBe(true);
+  expect(schemaCarriesConstraint(z.int())).toBe(true);
+  expect(schemaCarriesConstraint(mini.email())).toBe(true);
+  expect(schemaCarriesConstraint(mini.int())).toBe(true);
+  expect(schemaCarriesConstraint(z.email().optional())).toBe(true);
+  expect(schemaCarriesConstraint(mini.optional(mini.int()))).toBe(true);
+  expect(schemaCarriesConstraint(z.string().email())).toBe(true);
+  expect(schemaCarriesConstraint(z.coerce.number().int())).toBe(true);
+  expect(schemaCarriesConstraint(z.string().meta({ description: "A value" }))).toBe(false);
 });
 
 it("does not infer choices from unions, literals, or refinements", () => {

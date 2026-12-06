@@ -127,11 +127,12 @@ describe("output mode", () => {
     });
   });
 
-  it("gives HACKSH_OUTPUT precedence over the configured preference", () => {
+  it("gives <PREFIX>_OUTPUT precedence over the configured preference", () => {
     expect(
       resolveOutputMode({
         output: "pretty",
-        env: { CI: "1", HACKSH_OUTPUT: "json" },
+        envPrefix: "MY_CLI",
+        env: { CI: "1", MY_CLI_OUTPUT: "json" },
         inputIsTTY: true,
         outputIsTTY: true,
         errorOutputIsTTY: true,
@@ -139,13 +140,29 @@ describe("output mode", () => {
     ).toEqual({ format: "json", interactive: false, color: noColor });
   });
 
+  it("ignores output env overrides when envPrefix is omitted", () => {
+    expect(
+      resolveOutputMode({
+        output: "pretty",
+        env: { HACKSH_OUTPUT: "json", MY_CLI_OUTPUT: "json" },
+        inputIsTTY: true,
+        outputIsTTY: true,
+        errorOutputIsTTY: true,
+      }),
+    ).toEqual({ format: "pretty", interactive: true, color: allColor });
+  });
+
   it("rejects explicit invalid configuration", () => {
     expect(() => resolveOutputMode({ output: "yaml" as "json", env: {} })).toThrowError(
       "Invalid output value yaml; expected auto, pretty, or json",
     );
-    expect(() => resolveOutputMode({ env: { HACKSH_OUTPUT: "" } })).toThrowError(
-      "Invalid HACKSH_OUTPUT value ; expected auto, pretty, or json",
-    );
+    expect(() =>
+      resolveOutputMode({ envPrefix: "MY_CLI", env: { MY_CLI_OUTPUT: "" } }),
+    ).toThrowError("Invalid MY_CLI_OUTPUT value ; expected auto, pretty, or json");
+    expect(() => resolveOutputMode({ envPrefix: "my-cli", env: {} })).toThrowError(TypeError);
+    expect(() => resolveOutputMode({ envPrefix: "", env: {} })).toThrowError(TypeError);
+    expect(() => resolveOutputMode({ envPrefix: "123", env: {} })).toThrowError(TypeError);
+    expect(() => resolveOutputMode({ envPrefix: "MY__CLI", env: {} })).toThrowError(TypeError);
   });
 
   it("treats environment access denied by a host runtime as unavailable", () => {

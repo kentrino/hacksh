@@ -30,5 +30,5 @@ hacksh ではコマンド定義に Zod スキーマを使えるため、入出�
 - `src/command.ts` — `defineCommand` と `CommandDef`
 - `src/schema.ts` — Zod スキーマ解析
 - `src/command-output.ts` — `output.json`
-- `docs/issues/open/0008-machine-readable-definition/issue.md`
+- `docs/issues/closed/0008-machine-readable-definition/issue.md`
 - `docs/issues/open/0036-context-stdin/issue.md`

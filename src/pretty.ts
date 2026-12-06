@@ -153,8 +153,11 @@ function logLines(record: LogRecord): string[] {
 function errorLines(error: HackshErrorSummary): string[] {
   const lines = error.message.split("\n");
   const details: Record<string, unknown> = {};
-  if (error.cause !== undefined) details.cause = error.cause;
   if (error.properties !== undefined) Object.assign(details, error.properties);
+  if (error.reason !== undefined) details.reason = error.reason;
+  if (error.usage !== undefined) details.usage = error.usage;
+  if (error.prompt !== undefined) details.prompt = error.prompt;
+  if (error.cause !== undefined) details.cause = error.cause;
   if (error.value !== undefined) details.value = error.value;
   return [...lines, ...propertyLines(details)];
 }

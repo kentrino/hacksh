@@ -28,4 +28,4 @@ parked: needs-decision
 - `src/parser.ts` — 未知のオプション検出と `HackshValidationError`
 - `src/errors.ts` — エラークラス定義
 - `src/pretty.ts` — エラー表示
-- `docs/issues/open/0009-structured-cli-errors/issue.md`
+- `docs/issues/closed/0009-structured-cli-errors/issue.md`

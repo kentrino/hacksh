@@ -29,5 +29,5 @@ theme: new-feature
 - `src/command.ts` — `CommandContext`
 - `src/run.ts` — `runCommand` / `runMain` と `stdin` オプション
 - `src/prompts.ts` — `stdin` の TTY 判定と排他ロック
-- `docs/issues/open/0029-command-testing/issue.md`
+- `docs/issues/closed/0029-command-testing/issue.md`
 - `docs/issues/open/0037-typed-pipe-check/issue.md`

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn, type ChildProcess } from "node:child_process";
 import type { Readable } from "node:stream";
 import { HackshExecError } from "./errors.ts";
@@ -370,7 +371,7 @@ function collect(stream: Readable, limit: number, onLimit: () => void): () => st
     exceeded = true;
     onLimit();
   });
-  return () => stripFinalNewline(Buffer.concat(chunks).toString("utf8"));
+  return () => Buffer.concat(chunks).toString("utf8");
 }
 
 function toResult(
@@ -549,6 +550,14 @@ function emptyFailure(plan: ExecPlan, reason: RefusalReason): ExecFailure {
   return { status: "failed", command: plan.reported, stdout: "", stderr: "", reason };
 }
 
+function stripResultStreams(result: ExecResult): ExecResult {
+  return {
+    ...result,
+    stdout: stripFinalNewline(result.stdout),
+    stderr: stripFinalNewline(result.stderr),
+  };
+}
+
 function complete(plan: ExecPlan, result: ExecResult): ExecResult {
   if (result.status === "failed" && plan.reject) {
     throw new HackshExecError(
@@ -577,6 +586,7 @@ async function execute(
   args: unknown,
   options: unknown,
   context: ExecContext,
+  runner: (plan: ExecPlan) => Promise<ExecResult>,
 ): Promise<ExecResult | ExecSkipped> {
   const plan = parsePlan(file, args, options, context);
   if (plan.signal.aborted) return complete(plan, emptyFailure(plan, "aborted"));
@@ -595,12 +605,29 @@ async function execute(
   }
   try {
     if (plan.display) await context.print(execEvent(plan, "start"));
-    return complete(plan, await runPlan(plan));
+    return complete(plan, stripResultStreams(await runner(plan)));
   } finally {
     if (holdTerminal) context.terminal.release();
   }
 }
 
+const execContexts = new AsyncLocalStorage<ExecContext>();
+
+export function runWithExecContext<T>(context: ExecContext, run: () => T): T {
+  return execContexts.run(context, run);
+}
+
+export function activeExecContext(): ExecContext | undefined {
+  return execContexts.getStore();
+}
+
+export function createExecWithRunner(
+  context: ExecContext,
+  runner: (plan: ExecPlan) => Promise<ExecResult>,
+): Exec {
+  return ((file, args, options) => execute(file, args, options, context, runner)) as Exec;
+}
+
 export function createExec(context: ExecContext): Exec {
-  return ((file, args, options) => execute(file, args, options, context)) as Exec;
+  return createExecWithRunner(context, runPlan);
 }

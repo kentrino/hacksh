@@ -308,10 +308,82 @@ if (process.argv.slice(2)[0] === "__standalone-help__") {
 `;
 }
 
+export function testingConsumerSource(packageSpecifier) {
+  return `
+import { z } from ${JSON.stringify(packageSpecifier === "hacksh" ? "zod" : "npm:zod@4")};
+import { defineCommand, HackshValidationError } from ${JSON.stringify(packageSpecifier)};
+import { createStubExec, createStubPrompter, runTestCommand } from ${JSON.stringify(packageSpecifier + "/testing")};
+
+const deploy = defineCommand({
+  async run({ prompt, exec, output }) {
+    const confirmed = await prompt.confirm({ message: "Deploy?" });
+    if (!confirmed) return 1;
+    const built = await exec("make", ["build"]);
+    output.println(built.stdout);
+  },
+});
+const prompt = createStubPrompter([{ kind: "confirm", value: true }]);
+const exec = createStubExec(() => ({ stdout: "built\\n" }));
+const result = await runTestCommand(deploy, [], { prompt, exec });
+if (result.exitCode !== 0 || result.error) {
+  throw new Error("testing command failed: " + JSON.stringify({ exitCode: result.exitCode, events: result.events }));
+}
+const output = result.events.find((event) => event.type === "output");
+if (!output || output.kind !== "text" || output.text !== "built\\n") {
+  throw new Error("testing output mismatch: " + JSON.stringify(result.events));
+}
+if (exec.calls.length !== 1 || exec.calls[0].file !== "make" || exec.calls[0].args.join(" ") !== "build") {
+  throw new Error("testing exec call mismatch: " + JSON.stringify(exec.calls));
+}
+if (prompt.calls.length !== 1 || prompt.calls[0].kind !== "confirm") {
+  throw new Error("testing prompt call mismatch: " + JSON.stringify(prompt.calls));
+}
+
+const hidden = defineCommand({
+  async run({ exec: runExec }) {
+    try {
+      await runExec("git", ["status"]);
+      return 0;
+    } catch {
+      return 0;
+    }
+  },
+});
+const leaked = await runTestCommand(hidden, []).then(
+  () => "resolved",
+  (error) => error,
+);
+if (!(leaked instanceof Error) || !String(leaked.message).includes("git status")) {
+  throw new Error("caught unexpected exec was hidden: " + String(leaked));
+}
+
+const invalid = await runTestCommand(
+  defineCommand({
+    args: z.object({ name: z.string() }),
+    run() {},
+  }),
+  [],
+);
+if (invalid.exitCode !== 1 || !(invalid.error instanceof HackshValidationError)) {
+  throw new Error("testing validation was not reported: " + invalid.exitCode);
+}
+console.log("testing-consumer-ok");
+`;
+}
+
 export function typeConsumerSource() {
   return `
 import { z } from "zod";
 import * as mini from "zod/mini";
+import { defineCommandWith } from "hacksh";
+import {
+  createStubExec,
+  createStubPrompter,
+  runTestCommand,
+  type StubExec,
+  type StubPromptAnswer,
+  type TestCommandResult,
+} from "hacksh/testing";
 import {
   runMain,
   defineCommand,
@@ -379,7 +451,9 @@ const asyncLeaf = defineCommand({ async run() { return 7; } });
 const failure = defineCommand({ run(): never { throw appError; } });
 const routed = defineCommand({
   run: () => 0,
-  subCommands: { group: defineCommand({ subCommands: { numeric, asyncLeaf, failure } }) },
+  subCommands: {
+    group: defineCommand({ subCommands: { numeric, "async-leaf": asyncLeaf, failure } }),
+  },
 });
 const routedExecution = runCommand(routed, []);
 const routedResult: Promise<number> = routedExecution;
@@ -603,6 +677,25 @@ const json: Printer = createJsonPrinter({
   stdout: { write: (_text) => undefined },
   stderr: { write: (_text) => undefined },
 });
+const testingAnswers: readonly StubPromptAnswer[] = [{ kind: "confirm", value: true }];
+const testingExec: StubExec = createStubExec(() => ({ stdout: "ok\\n" }));
+const testingPrompt = createStubPrompter(testingAnswers);
+const testingCommand = defineCommand({
+  async run({ prompt, exec }) {
+    const confirmed: boolean = await prompt.confirm({ message: "Go" });
+    const ran: ExecSuccess = await exec("tool", []);
+    void [confirmed, ran.stdout];
+  },
+});
+const testingResult: Promise<TestCommandResult> = runTestCommand(testingCommand, [], {
+  prompt: testingPrompt,
+  exec: testingExec,
+});
+const defineChecked = defineCommandWith<{ id: string }>();
+const checked = defineChecked({ run: ({ data }) => data.id.length });
+// @ts-expect-error invocation data is required
+void runTestCommand(checked, []);
+const checkedResult: Promise<TestCommandResult> = runTestCommand(checked, [], { data: { id: "a" } });
 void [
   parsed,
   rendered,
@@ -617,6 +710,8 @@ void [
   execFailure,
   pretty,
   json,
+  testingResult,
+  checkedResult,
 ];
 `;
 }

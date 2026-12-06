@@ -1,5 +1,5 @@
-export { defineCommand } from "./command.ts";
-export type { CommandContext, CommandDef } from "./command.ts";
+export { defineCommand, defineCommandWith } from "./command.ts";
+export type { CommandContext, CommandDef, DefineCommand } from "./command.ts";
 export {
   HackshError,
   HackshExecError,
@@ -8,9 +8,13 @@ export {
   HackshUsageError,
   HackshValidationError,
   type HackshPromptErrorReason,
+  type HackshUsageErrorOptions,
+  type HackshUsageErrorReason,
   type PromptErrorDetails,
   type PromptKind,
   type HackshIssue,
+  type UsageErrorDetails,
+  type ValidationIssueReason,
 } from "./errors.ts";
 export type {
   Exec,
@@ -45,5 +49,13 @@ export type {
 export { parseArgs } from "./parser.ts";
 export { runCommand, runMain } from "./run.ts";
 export type { OutputOptions, RunCommandOptions, RunMainOptions } from "./run.ts";
-export { renderUsage, showUsage, summarizeUsage } from "./usage.ts";
-export type { ShowUsageOptions } from "./usage.ts";
+export { describeCommandTree, renderUsage, showUsage, summarizeUsage } from "./usage.ts";
+export type {
+  CommandTreeNode,
+  InputValueType,
+  ShowUsageOptions,
+  UsageArgumentSummary,
+  UsageCommandSummary,
+  UsageOptionSummary,
+  UsageSummary,
+} from "./usage.ts";

@@ -37,4 +37,4 @@ theme: reliable-invocation
 - `src/usage.ts` — `summarizeUsage` と OPTIONS の表示
 - `src/options.ts` — `kebabCase`
 - `docs/issues/open/0007-structured-named-options/issue.md` — 配列オプションの CLI 表現
-- `docs/issues/open/0008-machine-readable-definition/issue.md`
+- `docs/issues/closed/0008-machine-readable-definition/issue.md`

@@ -1,15 +1,15 @@
 import type { ArgsSchema } from "./schema.ts";
-import type { AnyCommandDef, CommandDef } from "./command.ts";
-import { assertUniqueEnvNames, commandEnvPath, registerCommandPath } from "./environment.ts";
+import { assertValidCommandName, type AnyCommandDef, type CommandDef } from "./command.ts";
 import {
-  HackshError,
-  HackshExitError,
-  HackshPromptError,
-  summarizeError,
-  HackshUsageError,
-} from "./errors.ts";
+  assertUniqueEnvNames,
+  commandEnvPath,
+  commandEnvPrefix,
+  descendCommand,
+} from "./environment.ts";
+import { HackshError, HackshUsageError } from "./errors.ts";
+import { commandErrorExitCode, reportCommandError } from "./command-error.ts";
 import { createOutput } from "./command-output.ts";
-import { createExec, type ExecContext } from "./exec.ts";
+import { createExec, runWithExecContext, type Exec, type ExecContext } from "./exec.ts";
 import {
   combinePrinters,
   createFileLogPrinter,
@@ -32,7 +32,7 @@ import {
   type PrintQueue,
   type TerminalInput,
 } from "./printer.ts";
-import { PromptController } from "./prompts.ts";
+import { PromptController, type Prompter } from "./prompts.ts";
 import { TerminalLock } from "./terminal.ts";
 import { selectOutputPrinter, type OutputOptions } from "./output.ts";
 import { showUsage } from "./usage.ts";
@@ -45,54 +45,103 @@ interface CommandSegment {
   tokenized: TokenizedCommandArgs;
 }
 
-interface ResolvedCommand extends CommandSegment {
+export interface CommandRoute extends CommandSegment {
+  commandPath: readonly string[];
   parents: CommandSegment[];
   segments: CommandSegment[];
+  /** Argv not consumed as a completed command segment. Includes `unknownToken` when set. */
+  rest: readonly string[];
+  unknownToken?: string;
+  /** Subcommand keys of `command`, including hidden commands. */
+  candidates: readonly string[];
 }
 
-function resolveCommand(root: AnyCommandDef, rawArgs: string[]): ResolvedCommand {
+/**
+ * Resolve argv to a command without running it and without throwing on an unknown subcommand.
+ * Does not check environment-name uniqueness. `resolveCommand` does that after a successful route.
+ */
+export function resolveCommandRoute(root: AnyCommandDef, rawArgs: readonly string[]): CommandRoute {
   let command = root;
-  let remaining = rawArgs;
-  const parents: ResolvedCommand["parents"] = [];
-  const segments: ResolvedCommand["segments"] = [];
+  let remaining = [...rawArgs];
+  const parents: CommandRoute["parents"] = [];
+  const segments: CommandRoute["segments"] = [];
+  const commandPath: string[] = [];
 
   for (;;) {
     const tokenized = tokenizeCommandArgs(command, remaining);
     const index = command.subCommands
       ? tokenized.tokens.find((token) => token.kind === "positional")?.index
       : undefined;
+    const candidates = Object.keys(command.subCommands ?? {});
     if (index === undefined) {
       const segment = { command, rawArgs: remaining, tokenized };
       segments.push(segment);
-      assertUniqueEnvNames(
-        segments.map(({ command }) => ({ command, path: commandEnvPath(command) })),
-      );
-      return { ...segment, parents, segments };
+      return {
+        ...segment,
+        commandPath,
+        parents,
+        segments,
+        rest: [],
+        candidates,
+      };
     }
     const key = remaining[index]!;
     const child = command.subCommands?.[key];
-    if (!child) throw new HackshUsageError(`Unknown command \`${key}\``, command);
+    if (!child) {
+      return {
+        command,
+        commandPath,
+        parents,
+        segments,
+        rawArgs: remaining.slice(0, index),
+        tokenized: tokenizedBefore(tokenized, index),
+        rest: remaining.slice(index),
+        unknownToken: key,
+        candidates,
+      };
+    }
+    assertValidCommandName(key, "Subcommand name");
+    if (child.name !== undefined) assertValidCommandName(child.name, "Command name");
     const prefix = remaining.slice(0, index);
     const segment = { command, rawArgs: prefix, tokenized: tokenizedBefore(tokenized, index) };
     parents.push(segment);
     segments.push(segment);
-    const parentPath = commandEnvPath(command);
-    command = {
-      ...child,
-      name: child.name ?? key,
-      allowUnknownArgs: child.allowUnknownArgs ?? command.allowUnknownArgs,
-    };
-    registerCommandPath(command, parentPath === undefined ? undefined : [...parentPath, key]);
+    command = descendCommand(command, key, child, commandEnvPath(command));
+    commandPath.push(key);
     remaining = remaining.slice(index + 1);
   }
 }
 
-async function executeCommand<S extends ArgsSchema>(
-  root: CommandDef<S>,
+function visibleCommandKeys(command: AnyCommandDef): readonly string[] {
+  return Object.entries(command.subCommands ?? {})
+    .filter(([, child]) => child.hidden !== true)
+    .map(([key]) => key);
+}
+
+function resolveCommand(root: AnyCommandDef, rawArgs: string[]): CommandRoute {
+  const route = resolveCommandRoute(root, rawArgs);
+  if (route.unknownToken !== undefined) {
+    throw new HackshUsageError(`Unknown command \`${route.unknownToken}\``, route.command, {
+      reason: "unknown-command",
+      commandPath: route.commandPath,
+      token: route.unknownToken,
+      candidates: visibleCommandKeys(route.command),
+    });
+  }
+  assertUniqueEnvNames(
+    route.segments.map(({ command }) => ({ command, path: commandEnvPath(command) })),
+  );
+  return route;
+}
+
+async function executeCommand<Data>(
+  root: CommandDef<ArgsSchema, Record<string, any>, Data>,
   argv: string[],
   output: PreparedOutput,
   env: ExecContext["env"],
   signal: AbortSignal,
+  data: Data,
+  hooks?: { prompt?: Prompter; exec?: Exec },
   fallbackVersion: () => Promise<string | undefined> = async () => undefined,
 ): Promise<number> {
   const { printer } = output;
@@ -108,13 +157,14 @@ async function executeCommand<S extends ArgsSchema>(
     return 0;
   }
 
-  for (const parent of resolved.parents) {
+  for (const [index, parent] of resolved.parents.entries()) {
     await parseCommandArgs(
       parent.command,
       parent.rawArgs,
       parent.tokenized,
       argEnv,
       commandEnvPath(parent.command),
+      resolved.commandPath.slice(0, index),
     );
   }
   const parsed = await parseCommandArgs(
@@ -123,41 +173,52 @@ async function executeCommand<S extends ArgsSchema>(
     resolved.tokenized,
     argEnv,
     commandEnvPath(resolved.command),
+    resolved.commandPath,
   );
   if (!resolved.command.run) {
-    throw new HackshUsageError("No command specified", resolved.command);
+    throw new HackshUsageError("No command specified", resolved.command, {
+      reason: "missing-command",
+      commandPath: resolved.commandPath,
+      candidates: visibleCommandKeys(resolved.command),
+    });
   }
   signal.throwIfAborted();
   const category = resolved.segments.flatMap(({ command }) =>
     command.name === undefined ? [] : [command.name],
   );
   output.setCategory(category);
-  const result = await resolved.command.run({
-    command: resolved.command,
-    args: parsed.args,
-    input: {
-      argv: resolved.rawArgs,
-      unknown: parsed.extraArgs,
-      passthrough: parsed.passthrough,
-    },
-    output: createOutput(printer),
-    logger: createLogger(printer, category),
-    prompt: new PromptController({
-      interactive: output.interactive,
-      input: output.input,
-      print: (event) => output.printChecked(event),
-      terminal: output.terminal,
-      signal,
-    }),
-    exec: createExec({
-      env,
-      mode: { format: output.format, interactive: output.interactive },
-      print: (event) => printer.print(event),
-      terminal: output.terminal,
-      signal,
-    }),
+  const execContext: ExecContext = {
+    env,
+    mode: { format: output.format, interactive: output.interactive },
+    print: (event) => printer.print(event),
+    terminal: output.terminal,
     signal,
-  });
+  };
+  const result = await runWithExecContext(execContext, () =>
+    resolved.command.run?.({
+      command: resolved.command,
+      args: parsed.args,
+      input: {
+        argv: resolved.rawArgs,
+        unknown: parsed.extraArgs,
+        passthrough: parsed.passthrough,
+      },
+      output: createOutput(printer),
+      logger: createLogger(printer, category),
+      prompt:
+        hooks?.prompt ??
+        new PromptController({
+          interactive: output.interactive,
+          input: output.input,
+          print: (event) => output.printChecked(event),
+          terminal: output.terminal,
+          signal,
+        }),
+      exec: hooks?.exec ?? createExec(execContext),
+      signal,
+      data,
+    }),
+  );
   if (result === undefined) return 0;
   if (typeof result !== "number" || !Number.isInteger(result) || result < 0 || result > 255) {
     throw new TypeError("Exit code must be an integer from 0 to 255");
@@ -165,10 +226,22 @@ async function executeCommand<S extends ArgsSchema>(
   return result;
 }
 
-export interface RunCommandOptions extends OutputOptions {
+type DataOption<Data> = unknown extends Data
+  ? { data?: undefined }
+  : undefined extends Data
+    ? { data?: Data }
+    : { data: Data };
+
+type OptionsArg<O> = {} extends O ? [options?: O] : [options: O];
+
+type RunCommandFields = {
   printer?: Printer;
   signal?: AbortSignal;
-}
+  prompt?: Prompter;
+  exec?: Exec;
+};
+
+export type RunCommandOptions<Data = unknown> = OutputOptions & RunCommandFields & DataOption<Data>;
 
 interface PreparedOutput extends PrintQueue {
   format: OutputFormat;
@@ -179,19 +252,22 @@ interface PreparedOutput extends PrintQueue {
 }
 
 function prepareOutput(
-  options: RunCommandOptions,
+  root: AnyCommandDef,
+  options: OutputOptions & { printer?: Printer },
   env: Readonly<Record<string, string | undefined>>,
 ): PreparedOutput {
+  const envPrefix = commandEnvPrefix(root.name);
   const input = options.stdin ?? process.stdin;
   const mode = resolveOutputMode({
     output: options.output,
     env,
+    envPrefix,
     inputIsTTY: input.isTTY,
     outputIsTTY: (options.stdout ?? process.stdout).isTTY,
     errorOutputIsTTY: (options.stderr ?? process.stderr).isTTY,
   });
-  const logLevel = resolveLogLevel(options.logLevel, env);
-  const logDestinations = resolveLogDestinations(options.log, env);
+  const logLevel = resolveLogLevel(options.logLevel, env, envPrefix);
+  const logDestinations = resolveLogDestinations(options.log, env, envPrefix);
   let runInfo: LogRunInfo = {
     category: [],
     startedAt: new Date(),
@@ -239,35 +315,38 @@ function prepareOutput(
   };
 }
 
-export async function runCommand(
-  root: AnyCommandDef,
+function invocationData<Data>(options: { data?: Data } | undefined): Data {
+  // Callers that require data cannot omit it. Optional data includes undefined.
+  return options?.data as Data;
+}
+
+// NoInfer reads `Data` from the command. Inferring it from options would accept a payload for `unknown`.
+export async function runCommand<Data = unknown>(
+  root: CommandDef<ArgsSchema, Record<string, any>, Data>,
   argv: string[],
-  options: RunCommandOptions = {},
+  ...[options]: OptionsArg<RunCommandOptions<NoInfer<Data>>>
 ): Promise<number> {
-  const output = prepareOutput(options, options.env ?? process.env);
+  const output = prepareOutput(root, options ?? {}, options?.env ?? process.env);
   try {
     return await executeCommand(
       root,
       argv,
       output,
-      options.env,
-      options.signal ?? new AbortController().signal,
+      options?.env,
+      options?.signal ?? new AbortController().signal,
+      invocationData(options),
+      { prompt: options?.prompt, exec: options?.exec },
     );
   } finally {
     await output.drain();
   }
 }
 
-export interface RunMainOptions extends OutputOptions {
+export type RunMainOptions<Data = unknown> = OutputOptions & {
   onError?: (error: HackshError) => void | Promise<void>;
   argv?: string[];
   printer?: Printer;
-}
-
-function commandErrorExitCode(error: HackshError): number {
-  if (error instanceof HackshExitError) return error.exitCode;
-  return error instanceof HackshPromptError && error.reason === "cancelled" ? 130 : 1;
-}
+} & DataOption<Data>;
 
 const SIGNAL_EXIT_CODES = { SIGINT: 130, SIGTERM: 143 } as const;
 
@@ -292,29 +371,24 @@ function listenForExitSignals() {
   };
 }
 
-async function reportCommandError(error: HackshError, output: PrintQueue): Promise<void> {
-  if (error instanceof HackshExitError && error.message === "") return;
-  await output.printer.print({ type: "error", error: summarizeError(error) });
-  if (error instanceof HackshUsageError) {
-    await showUsage(error.command, { printer: output.printer, stream: "stderr" });
-  }
-}
-
-export async function runMain<S extends ArgsSchema>(
-  command: CommandDef<S>,
-  options: RunMainOptions = {},
+// NoInfer reads `Data` from the command. Inferring it from options would accept a payload for `unknown`.
+export async function runMain<Data = unknown>(
+  command: CommandDef<ArgsSchema, Record<string, any>, Data>,
+  ...[options]: OptionsArg<RunMainOptions<NoInfer<Data>>>
 ): Promise<void> {
-  const output = prepareOutput(options, options.env ?? process.env);
+  const output = prepareOutput(command, options ?? {}, options?.env ?? process.env);
   const signals = listenForExitSignals();
   let exitCode: number | undefined;
   try {
     try {
       const result = await executeCommand(
         command,
-        options.argv ?? process.argv.slice(2),
+        options?.argv ?? process.argv.slice(2),
         output,
-        options.env,
+        options?.env,
         signals.signal,
+        invocationData(options),
+        undefined,
         () => findPackageVersion(process.argv[1]),
       );
       if (result !== 0) exitCode = result;
@@ -324,7 +398,7 @@ export async function runMain<S extends ArgsSchema>(
         exitCode = signalExitCode;
       } else {
         if (!(error instanceof HackshError)) throw error;
-        if (options.onError) await options.onError(error);
+        if (options?.onError) await options.onError(error);
         else await reportCommandError(error, output);
         exitCode = commandErrorExitCode(error);
       }

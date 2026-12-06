@@ -93,7 +93,7 @@ describe("real process behavior", () => {
   it("leaves invalid output configuration to the runtime without executing or JSON reporting", () => {
     const result = spawnSync(process.execPath, ["src/fixtures/exit-cli.ts", "--count", "3"], {
       encoding: "utf8",
-      env: { ...process.env, HACKSH_OUTPUT: "JSON" },
+      env: { ...process.env, EXIT_FIXTURE_OUTPUT: "JSON" },
     });
     expect(result.status).toBe(1);
     expect(result.stdout).toBe("");

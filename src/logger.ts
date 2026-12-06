@@ -1,4 +1,5 @@
 import type { Printer } from "./printer.ts";
+import { runtimeEnvNames } from "./runtime-env.ts";
 import { summarizeErrors } from "./errors.ts";
 
 export const LOG_LEVELS = ["trace", "debug", "info", "warning", "error", "fatal"] as const;
@@ -49,16 +50,18 @@ function readEnvironment(
   }
 }
 
-/** Resolve the primary output log level threshold from options and HACKSH_LOG_LEVEL. */
+/** Resolve the primary output log level threshold from options and `<PREFIX>_LOG_LEVEL`. */
 export function resolveLogLevel(
   configured: LogLevel | undefined,
   env: Readonly<Record<string, string | undefined>>,
+  envPrefix?: string,
 ): LogLevel {
   const validatedConfigured = validateLogLevel(configured, "logLevel");
-  const validatedOverridden = validateLogLevel(
-    readEnvironment(env, "HACKSH_LOG_LEVEL"),
-    "HACKSH_LOG_LEVEL",
-  );
+  const envVarName = envPrefix === undefined ? undefined : runtimeEnvNames(envPrefix).logLevel;
+  const validatedOverridden =
+    envVarName === undefined
+      ? undefined
+      : validateLogLevel(readEnvironment(env, envVarName), envVarName);
   return validatedOverridden ?? validatedConfigured ?? "trace";
 }
 

@@ -2,7 +2,7 @@ import { parseArgs as parseNodeArgs } from "node:util";
 import { safeParseAsync, type $ZodIssue, type output } from "zod/v4/core";
 import type { AnyCommandDef, CommandDef } from "./command.ts";
 import { assertUniqueEnvNames, optionEnvNames, readEnvValue } from "./environment.ts";
-import { HackshValidationError, type HackshIssue } from "./errors.ts";
+import { HackshValidationError, type HackshIssue, type ValidationIssueReason } from "./errors.ts";
 import { aliasList, kebabCase } from "./options.ts";
 import {
   POSITIONALS_KEY,
@@ -179,7 +179,12 @@ export function tokenizeCommandArgs(
         if (!recordedMissingValue) {
           issues.push({
             index: token.index,
-            issue: { arg: `--${definition.kebabName}`, message: "requires a value" },
+            issue: {
+              arg: `--${definition.kebabName}`,
+              message: "requires a value",
+              reason: "missing-value",
+              option: definition.kebabName,
+            },
           });
           recordedMissingValue = true;
         }
@@ -190,7 +195,12 @@ export function tokenizeCommandArgs(
           const rawName = beforeSeparator[token.index]!.split("=", 1)[0]!;
           issues.push({
             index: token.index,
-            issue: { arg: rawName, message: "does not accept a value" },
+            issue: {
+              arg: rawName,
+              message: "does not accept a value",
+              reason: "unexpected-value",
+              option: definition.kebabName,
+            },
           });
           value = false;
         } else if (negativeIndexes.has(token.index)) {
@@ -201,7 +211,12 @@ export function tokenizeCommandArgs(
           else {
             issues.push({
               index: token.index,
-              issue: { arg: token.rawName, message: "expects true or false" },
+              issue: {
+                arg: token.rawName,
+                message: "expects true or false",
+                reason: "invalid-boolean",
+                option: definition.kebabName,
+              },
             });
           }
         }
@@ -250,33 +265,124 @@ export function tokenizedBefore(
   };
 }
 
+function positionalIndex(command: AnyCommandDef, path: readonly PropertyKey[]): number | undefined {
+  if (path[0] !== POSITIONALS_KEY || typeof path[1] !== "number") return undefined;
+  const positionals = commandPositionals(command);
+  if (!positionals) return undefined;
+  if (positionals.rest) return Math.min(path[1], positionals.items.length);
+  if (path[1] < positionals.items.length) return path[1];
+  return undefined;
+}
+
+function zodReason(
+  issue: $ZodIssue,
+  input: Readonly<Record<string, unknown>>,
+  positionalCount: number,
+): ValidationIssueReason {
+  const key = issue.path[0];
+  if (typeof key === "string" && key !== POSITIONALS_KEY && !Object.hasOwn(input, key)) {
+    return "missing-argument";
+  }
+  if (
+    key === POSITIONALS_KEY &&
+    typeof issue.path[1] === "number" &&
+    issue.path[1] >= positionalCount
+  ) {
+    return "missing-argument";
+  }
+  return "invalid-value";
+}
+
+function requiredItemCount(positionals: Positionals): number {
+  const optionalAt = positionals.items.findIndex((item) => !readArgInfo(item.schema).required);
+  return optionalAt === -1 ? positionals.items.length : optionalAt;
+}
+
+/** A rest-less tuple that is short reports one array-level `too_small`, with no index. */
+function missingFixedTuple(
+  command: AnyCommandDef,
+  issue: $ZodIssue,
+  positionalCount: number,
+): HackshIssue[] | undefined {
+  if (issue.code !== "too_small" || issue.path.length !== 1 || issue.path[0] !== POSITIONALS_KEY) {
+    return undefined;
+  }
+  const positionals = commandPositionals(command);
+  if (!positionals || positionals.rest) return undefined;
+  const requiredCount = requiredItemCount(positionals);
+  if (positionalCount >= requiredCount) return undefined;
+  const missing: HackshIssue[] = [];
+  for (let index = positionalCount; index < requiredCount; index++) {
+    missing.push({
+      arg: displayName(command, [POSITIONALS_KEY, index]),
+      message: issue.message,
+      reason: "missing-argument",
+      positional: index,
+      issue,
+    });
+  }
+  return missing;
+}
+
 function zodIssues(
   command: AnyCommandDef,
   issues: readonly $ZodIssue[],
   envSources: ReadonlyMap<string, string>,
+  input: Readonly<Record<string, unknown>>,
 ): HackshIssue[] {
-  return issues.map((issue) => {
+  const positionals = input[POSITIONALS_KEY];
+  const positionalCount = Array.isArray(positionals) ? positionals.length : 0;
+  return issues.flatMap((issue) => {
+    const missing = missingFixedTuple(command, issue, positionalCount);
+    if (missing) return missing;
     const key = issue.path[0];
     const envName = typeof key === "string" ? envSources.get(key) : undefined;
-    return {
-      arg: envName ?? displayName(command, issue.path),
-      message: issue.message,
-      issue,
-    };
+    const option = typeof key === "string" && key !== POSITIONALS_KEY ? kebabCase(key) : undefined;
+    const positional = positionalIndex(command, issue.path);
+    return [
+      {
+        arg: envName ?? displayName(command, issue.path),
+        message: issue.message,
+        reason: zodReason(issue, input, positionalCount),
+        ...(option === undefined ? {} : { option }),
+        ...(positional === undefined ? {} : { positional }),
+        ...(envName === undefined ? {} : { env: envName }),
+        issue,
+      },
+    ];
   });
 }
 
+function unexpectedArgumentIssue(arg: string): HackshIssue {
+  const visible = arg.startsWith("--") ? (arg.split("=", 1)[0] ?? arg) : arg;
+  return { arg: visible, message: "unexpected argument", reason: "unexpected-argument" };
+}
+
+function invalidArguments(
+  command: AnyCommandDef,
+  issues: readonly HackshIssue[],
+  commandPath: readonly string[] | undefined,
+): HackshValidationError {
+  return new HackshValidationError(
+    command,
+    issues,
+    commandPath === undefined ? undefined : { commandPath },
+  );
+}
+
 export async function parseCommandArgs<S extends ArgsSchema>(
-  command: CommandDef<S>,
+  command: CommandDef<S, Record<string, AnyCommandDef>, any>,
   rawArgs: string[],
   tokenized: TokenizedCommandArgs = tokenizeCommandArgs(command, rawArgs),
   env?: Readonly<Record<string, string | undefined>>,
   envPath?: readonly string[],
+  commandPath?: readonly string[],
 ): Promise<ParsedCommand<S>> {
   if (tokenized.issues.length > 0) {
-    throw new HackshValidationError(
+    throw invalidArguments(
       command,
       tokenized.issues.map(({ issue }) => issue),
+      commandPath,
     );
   }
 
@@ -297,10 +403,7 @@ export async function parseCommandArgs<S extends ArgsSchema>(
   }
 
   if (!command.allowUnknownArgs && extraArgs.length > 0) {
-    throw new HackshValidationError(
-      command,
-      extraArgs.map((arg) => ({ arg, message: "unexpected argument" })),
-    );
+    throw invalidArguments(command, extraArgs.map(unexpectedArgumentIssue), commandPath);
   }
 
   const envSources = new Map<string, string>();
@@ -316,19 +419,29 @@ export async function parseCommandArgs<S extends ArgsSchema>(
       } else if (value === "true" || value === "false") {
         input[key] = value === "true";
       } else {
-        envIssues.push({ arg: envName, message: "expects true or false" });
+        envIssues.push({
+          arg: envName,
+          message: "expects true or false",
+          reason: "invalid-boolean",
+          option: kebabCase(key),
+          env: envName,
+        });
         continue;
       }
       envSources.set(key, envName);
     }
-    if (envIssues.length > 0) throw new HackshValidationError(command, envIssues);
+    if (envIssues.length > 0) throw invalidArguments(command, envIssues, commandPath);
   }
 
   if (!command.args)
     return { args: input as output<S>, passthrough: tokenized.passthrough, extraArgs };
   const result = await safeParseAsync(command.args, input);
   if (!result.success) {
-    throw new HackshValidationError(command, zodIssues(command, result.error.issues, envSources));
+    throw invalidArguments(
+      command,
+      zodIssues(command, result.error.issues, envSources, input),
+      commandPath,
+    );
   }
   return { args: result.data, passthrough: tokenized.passthrough, extraArgs };
 }
@@ -338,12 +451,14 @@ export async function parseCommandArgs<S extends ArgsSchema>(
  * Environment variables are read only when `options.env` is provided.
  */
 export async function parseArgs<S extends ArgsSchema>(
-  command: CommandDef<S>,
+  command: CommandDef<S, Record<string, AnyCommandDef>, any>,
   argv: string[],
   options?: { readonly env?: Readonly<Record<string, string | undefined>> },
 ): Promise<output<S>> {
   const envPath = command.name ? [command.name] : undefined;
-  if (options?.env !== undefined) assertUniqueEnvNames([{ command, path: envPath }]);
+  if (options?.env !== undefined) {
+    assertUniqueEnvNames([{ command, path: envPath }], { reserveRuntimeEnv: false });
+  }
   return (
     await parseCommandArgs(command, argv, tokenizeCommandArgs(command, argv), options?.env, envPath)
   ).args;

@@ -15,7 +15,7 @@ import {
   type EmptyArgs,
 } from "./schema.ts";
 
-export interface CommandContext<S extends ArgsSchema> {
+export interface CommandContext<S extends ArgsSchema, Data = unknown> {
   command: CommandDef<S>;
   args: output<S>;
   input: {
@@ -28,11 +28,13 @@ export interface CommandContext<S extends ArgsSchema> {
   prompt: Prompter;
   exec: Exec;
   signal: AbortSignal;
+  data: Data;
 }
 
 export interface CommandDef<
   S extends ArgsSchema = EmptyArgs,
   Children extends Record<string, AnyCommandDef> = Record<string, AnyCommandDef>,
+  in Data = unknown,
 > {
   name?: string;
   version?: string;
@@ -42,15 +44,44 @@ export interface CommandDef<
   allowUnknownArgs?: boolean;
   args?: S;
   subCommands?: Children;
-  run?(context: CommandContext<S>): number | void | Promise<number | void>;
+  run?(context: CommandContext<S, Data>): number | void | Promise<number | void>;
 }
 
-export type AnyCommandDef = CommandDef<ArgsSchema>;
+export type AnyCommandDef = CommandDef<ArgsSchema, Record<string, any>, any>;
 
-export function defineCommand<
-  S extends ArgsSchema = EmptyArgs,
-  Children extends Record<string, AnyCommandDef> = {},
->(def: CommandDef<S, Children>): NoInfer<CommandDef<S, Children>> {
+type ChildCommand<Data> = CommandDef<ArgsSchema, Record<string, AnyCommandDef>, Data>;
+
+export interface DefineCommand<Data> {
+  <S extends ArgsSchema = EmptyArgs, Children extends Record<string, ChildCommand<Data>> = {}>(
+    def: CommandDef<S, Children, Data>,
+  ): NoInfer<CommandDef<S, Children, Data>>;
+}
+
+const COMMAND_NAME_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+
+export function assertValidCommandName(name: unknown, label = "Command name"): string {
+  if (typeof name !== "string" || !COMMAND_NAME_PATTERN.test(name)) {
+    const display = typeof name === "string" ? `\`${name}\`` : String(name);
+    throw new TypeError(
+      `${label} ${display} must be kebab-case (lowercase letters, digits, and single internal hyphens, starting with a letter)`,
+    );
+  }
+  return name;
+}
+
+function validateCommand<
+  S extends ArgsSchema,
+  Children extends Record<string, AnyCommandDef>,
+  Data,
+>(def: CommandDef<S, Children, Data>): NoInfer<CommandDef<S, Children, Data>> {
+  if (def.name !== undefined) {
+    assertValidCommandName(def.name, "Command name");
+  }
+  if (def.subCommands !== undefined) {
+    for (const key of Object.keys(def.subCommands)) {
+      assertValidCommandName(key, "Subcommand name");
+    }
+  }
   if (def.allowUnknownArgs !== undefined && typeof def.allowUnknownArgs !== "boolean") {
     throw new TypeError("allowUnknownArgs must be a boolean");
   }
@@ -141,4 +172,21 @@ export function defineCommand<
   }
 
   return def;
+}
+
+export function defineCommand<
+  S extends ArgsSchema = EmptyArgs,
+  Children extends Record<string, ChildCommand<unknown>> = {},
+>(def: CommandDef<S, Children, unknown>): NoInfer<CommandDef<S, Children, unknown>> {
+  return validateCommand(def);
+}
+
+/**
+ * Return `defineCommand` bound to invocation data of type `Data`.
+ * Each `runCommand` or `runMain` call passes that value as `options.data`.
+ * The command definition does not store it.
+ * A parent accepts a child that expects `Data`, a supertype of `Data`, or `unknown`.
+ */
+export function defineCommandWith<Data>(): DefineCommand<Data> {
+  return (def) => validateCommand(def);
 }

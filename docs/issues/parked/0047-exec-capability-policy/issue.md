@@ -29,4 +29,4 @@ AI エージェントに CLI を実行させる場面や、安全側で動作確
 - `src/exec.ts` — `exec` 実行とオプション検証
 - `src/run.ts` — `runCommand` / `runMain` オプション
 - `src/errors.ts` — `HackshExecError`
-- `docs/issues/open/0009-structured-cli-errors/issue.md`
+- `docs/issues/closed/0009-structured-cli-errors/issue.md`

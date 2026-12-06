@@ -304,7 +304,7 @@ describe("file and directory log destinations", () => {
     });
   });
 
-  it("supports HACKSH_LOG_LEVEL, HACKSH_LOG_FILE, and HACKSH_LOG_DIR environment variables", async () => {
+  it("supports <PREFIX>_LOG_LEVEL, <PREFIX>_LOG_FILE, and <PREFIX>_LOG_DIR environment variables", async () => {
     const root = await makeTempDir();
     const envFile = join(root, "env.jsonl");
     const envDir = join(root, "env-dir");
@@ -324,9 +324,9 @@ describe("file and directory log destinations", () => {
       logLevel: "debug",
       log: { file: optFile },
       env: {
-        HACKSH_LOG_LEVEL: "error",
-        HACKSH_LOG_FILE: envFile,
-        HACKSH_LOG_DIR: envDir,
+        SVC_LOG_LEVEL: "error",
+        SVC_LOG_FILE: envFile,
+        SVC_LOG_DIR: envDir,
       },
       printer: {
         print(event) {
@@ -343,8 +343,48 @@ describe("file and directory log destinations", () => {
     expect((await readFile(join(envDir, dirFiles[0]!), "utf8")).trim().split("\n")).toHaveLength(3);
   });
 
-  it("ignores empty HACKSH_LOG_FILE and HACKSH_LOG_DIR values", async () => {
+  it("ignores HACKSH_LOG_FILE/DIR and ignores log env vars for unnamed commands", async () => {
+    const root = await makeTempDir();
+    const ignoredFile = join(root, "ignored.jsonl");
+    const ignoredDir = join(root, "ignored-dir");
+
+    await runCommand(
+      defineCommand({
+        name: "svc",
+        run({ logger }) {
+          logger.info("hello");
+        },
+      }),
+      [],
+      {
+        env: { HACKSH_LOG_FILE: ignoredFile, HACKSH_LOG_DIR: ignoredDir },
+        printer: { print: () => undefined },
+      },
+    );
+    await runCommand(
+      defineCommand({
+        run({ logger }) {
+          logger.info("hello");
+        },
+      }),
+      [],
+      {
+        env: {
+          HACKSH_LOG_FILE: ignoredFile,
+          HACKSH_LOG_DIR: ignoredDir,
+          SVC_LOG_FILE: ignoredFile,
+          SVC_LOG_DIR: ignoredDir,
+        },
+        printer: { print: () => undefined },
+      },
+    );
+
+    expect(await readdir(root)).toEqual([]);
+  });
+
+  it("ignores empty <PREFIX>_LOG_FILE and <PREFIX>_LOG_DIR values", async () => {
     const command = defineCommand({
+      name: "svc",
       run({ logger }) {
         logger.info("ok");
       },
@@ -352,7 +392,7 @@ describe("file and directory log destinations", () => {
 
     await expect(
       runCommand(command, [], {
-        env: { HACKSH_LOG_FILE: "", HACKSH_LOG_DIR: "   " },
+        env: { SVC_LOG_FILE: "", SVC_LOG_DIR: "   " },
         printer: { print: () => undefined },
       }),
     ).resolves.toBe(0);
@@ -375,8 +415,8 @@ describe("file and directory log destinations", () => {
     },
     { label: "nested filename", options: { log: { dir: "logs", filename: "sub/file.log" } } },
     { label: "invalid logLevel option", options: { logLevel: "verbose" as never } },
-    { label: "invalid HACKSH_LOG_LEVEL", options: { env: { HACKSH_LOG_LEVEL: "verbose" } } },
-    { label: "empty HACKSH_LOG_LEVEL", options: { env: { HACKSH_LOG_LEVEL: "" } } },
+    { label: "invalid SVC_LOG_LEVEL", options: { env: { SVC_LOG_LEVEL: "verbose" } } },
+    { label: "empty SVC_LOG_LEVEL", options: { env: { SVC_LOG_LEVEL: "" } } },
   ])("rejects invalid configuration before execution: $label", async ({ options }) => {
     const run = vi.fn();
     const onError = vi.fn();
@@ -385,7 +425,7 @@ describe("file and directory log destinations", () => {
     }) as never);
 
     await expect(
-      runMain(defineCommand({ run }), {
+      runMain(defineCommand({ name: "svc", run }), {
         argv: [],
         env: {},
         ...options,

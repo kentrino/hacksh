@@ -2,9 +2,50 @@ import type { $ZodIssue } from "zod/v4/core";
 import type { AnyCommandDef } from "./command.ts";
 import type { ExecFailure } from "./exec.ts";
 
+export type HackshUsageErrorReason = "unknown-command" | "missing-command" | "invalid-arguments";
+
+export interface HackshUsageErrorOptions extends ErrorOptions {
+  reason?: HackshUsageErrorReason | (string & {});
+  commandPath?: readonly string[];
+  token?: string;
+  candidates?: readonly string[];
+}
+
+/**
+ * Where a usage failure happened.
+ * hacksh sets these fields. They do not include the command object.
+ */
+export interface UsageErrorDetails {
+  commandPath: readonly string[];
+  /** Unknown command token. Set for `unknown-command` only. */
+  token?: string;
+  /** Visible subcommand keys. Hidden commands are omitted. */
+  candidates?: readonly string[];
+}
+
+export type ValidationIssueReason =
+  | "missing-value"
+  | "unexpected-value"
+  | "invalid-boolean"
+  | "unexpected-argument"
+  | "missing-argument"
+  | "invalid-value";
+
+/**
+ * One argument failure before it is summarized.
+ * `reason`, `option`, `positional`, and `env` are hacksh fields.
+ * `issue` is the Zod issue, when the failure came from Zod, and is not part of the stable summary contract.
+ */
 export interface HackshIssue {
   arg: string;
   message: string;
+  reason?: ValidationIssueReason;
+  /** Kebab-case option name. Matches `options[].name` from `summarizeUsage`. */
+  option?: string;
+  /** Zero-based index into `arguments` from `summarizeUsage`. */
+  positional?: number;
+  /** Environment variable that supplied the value. */
+  env?: string;
   issue?: $ZodIssue;
 }
 
@@ -18,20 +59,36 @@ export class HackshError extends Error {
 
 export class HackshUsageError extends HackshError {
   readonly command: AnyCommandDef;
+  readonly reason?: HackshUsageErrorReason | (string & {});
+  /** Present when the caller passed `commandPath`. */
+  readonly usage?: UsageErrorDetails;
 
-  constructor(message: string, command: AnyCommandDef, options?: ErrorOptions) {
+  constructor(message: string, command: AnyCommandDef, options?: HackshUsageErrorOptions) {
     super(message, options);
     this.command = command;
+    if (options?.reason !== undefined) this.reason = options.reason;
+    if (options?.commandPath !== undefined) {
+      this.usage = {
+        commandPath: options.commandPath,
+        ...(options.token === undefined ? {} : { token: options.token }),
+        ...(options.candidates === undefined ? {} : { candidates: options.candidates }),
+      };
+    }
   }
 }
 
 export class HackshValidationError extends HackshUsageError {
   readonly issues: ReadonlyArray<HackshIssue>;
 
-  constructor(command: AnyCommandDef, issues: ReadonlyArray<HackshIssue>) {
+  constructor(
+    command: AnyCommandDef,
+    issues: ReadonlyArray<HackshIssue>,
+    options?: Omit<HackshUsageErrorOptions, "reason">,
+  ) {
     super(
       `Invalid arguments:\n${issues.map(({ arg, message }) => `  ${arg}: ${message}`).join("\n")}`,
       command,
+      { ...options, reason: "invalid-arguments" },
     );
     this.issues = issues;
   }
@@ -101,18 +158,36 @@ export class HackshExitError extends HackshError {
 
 export type HackshErrorKind = "error" | "prompt" | "usage" | "validation" | "thrown";
 
+/**
+ * One validation failure in an error summary.
+ * hacksh guarantees `reason`, `arg`, `message`, `option`, `positional`, and `env`.
+ * `code`, `path`, and `details` are copied from Zod and can change with the Zod version.
+ * `details` omits Zod `input` values, including values nested under `errors` or `issues`.
+ */
 export interface ValidationIssueSummary {
+  reason: ValidationIssueReason;
   arg: string;
   message: string;
+  option?: string;
+  positional?: number;
+  env?: string;
   code?: string;
   path?: readonly PropertyKey[];
   details?: Readonly<Record<string, unknown>>;
 }
 
+/**
+ * Schema-free description of a thrown value.
+ * hacksh puts `reason` and `usage` here for `HackshUsageError`, and `reason` and `prompt` here for `HackshPromptError`.
+ * The same property names on any other error, including a `cause`, stay in `properties`.
+ */
 export interface HackshErrorSummary {
   kind: HackshErrorKind;
+  reason?: string;
   name: string;
   message: string;
+  usage?: UsageErrorDetails;
+  prompt?: PromptErrorDetails;
   stack?: string;
   cause?: unknown;
   issues?: readonly ValidationIssueSummary[];
@@ -161,21 +236,53 @@ function isPlainObject(value: object): boolean {
   }
 }
 
+function stripInputKeys(
+  value: unknown,
+  summarizeSeen: WeakMap<object, unknown>,
+  stripSeen: WeakMap<object, unknown>,
+): unknown {
+  if (typeof value !== "object" || value === null) return summarizeErrors(value, summarizeSeen);
+  const existing = stripSeen.get(value);
+  if (existing !== undefined) return existing;
+  if (Array.isArray(value)) {
+    const result: unknown[] = [];
+    stripSeen.set(value, result);
+    for (const item of value) result.push(stripInputKeys(item, summarizeSeen, stripSeen));
+    return result;
+  }
+  if (!isPlainObject(value)) return summarizeErrors(value, summarizeSeen);
+  const result: Record<string, unknown> = {};
+  stripSeen.set(value, result);
+  for (const key of enumerableKeys(value)) {
+    if (key === "input") continue;
+    result[key] = stripInputKeys(readProperty(value, key), summarizeSeen, stripSeen);
+  }
+  return result;
+}
+
 function summarizeIssue(
-  { arg, message, issue }: HackshIssue,
+  issue: HackshIssue,
   seen: WeakMap<object, unknown>,
 ): ValidationIssueSummary {
-  if (!issue) return { arg, message };
+  const summary: ValidationIssueSummary = {
+    reason: issue.reason ?? "invalid-value",
+    arg: issue.arg,
+    message: issue.message,
+    ...(issue.option === undefined ? {} : { option: issue.option }),
+    ...(issue.positional === undefined ? {} : { positional: issue.positional }),
+    ...(issue.env === undefined ? {} : { env: issue.env }),
+  };
+  if (!issue.issue) return summary;
   const details: Record<string, unknown> = {};
-  for (const key of enumerableKeys(issue)) {
-    if (["code", "path", "message", "inst"].includes(key)) continue;
-    details[key] = summarizeErrors(readProperty(issue, key), seen);
+  const stripSeen = new WeakMap<object, unknown>();
+  for (const key of enumerableKeys(issue.issue)) {
+    if (["code", "path", "message", "inst", "input"].includes(key)) continue;
+    details[key] = stripInputKeys(readProperty(issue.issue, key), seen, stripSeen);
   }
-  const code = readProperty(issue, "code");
-  const path = readProperty(issue, "path");
+  const code = readProperty(issue.issue, "code");
+  const path = readProperty(issue.issue, "path");
   return {
-    arg,
-    message,
+    ...summary,
     ...(typeof code === "string" ? { code } : {}),
     ...(Array.isArray(path) ? { path } : {}),
     ...(Object.keys(details).length === 0 ? {} : { details }),
@@ -201,11 +308,34 @@ function summarizeErrorWithSeen(error: Error, seen: WeakMap<object, unknown>): H
   const cause = readProperty(error, "cause");
   if (typeof stack === "string") summary.stack = stack;
   if (cause !== undefined) summary.cause = summarizeErrors(cause, seen);
+  if (error instanceof HackshPromptError) {
+    summary.reason = error.reason;
+    summary.prompt = summarizeErrors(error.prompt, seen) as PromptErrorDetails;
+  } else if (error instanceof HackshUsageError) {
+    if (error.reason !== undefined) summary.reason = error.reason;
+    if (error.usage !== undefined) {
+      summary.usage = {
+        commandPath: [...error.usage.commandPath],
+        ...(error.usage.token === undefined ? {} : { token: error.usage.token }),
+        ...(error.usage.candidates === undefined
+          ? {}
+          : { candidates: [...error.usage.candidates] }),
+      };
+    }
+  }
   if (error instanceof HackshValidationError) {
     summary.issues = error.issues.map((issue) => summarizeIssue(issue, seen));
   }
 
   const reserved = new Set(["name", "message", "stack", "cause", "command", "issues"]);
+  if (error instanceof HackshUsageError) {
+    reserved.add("reason");
+    reserved.add("usage");
+  }
+  if (error instanceof HackshPromptError) {
+    reserved.add("reason");
+    reserved.add("prompt");
+  }
   const properties: Record<string, unknown> = {};
   for (const key of enumerableKeys(error)) {
     if (reserved.has(key)) continue;

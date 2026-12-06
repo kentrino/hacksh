@@ -30,5 +30,5 @@ hacksh では `argv`・`env`・`stdin`・`prompt`・`exec`・`output`・`logger`
 - `src/exec.ts` — `exec` 呼び出しと `redact`
 - `src/prompts.ts` — 対話入力
 - `src/printer.ts` — 単一 `Printer` と `PrintEvent`
-- `docs/issues/open/0029-command-testing/issue.md`
+- `docs/issues/closed/0029-command-testing/issue.md`
 - `docs/issues/open/0036-context-stdin/issue.md`

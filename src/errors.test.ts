@@ -1,0 +1,510 @@
+import { describe, expect, expectTypeOf, it } from "vite-plus/test";
+import { z } from "zod";
+import { summarizeError, type HackshValidationError as ValidationError } from "./errors.ts";
+import {
+  defineCommand,
+  HackshError,
+  HackshPromptError,
+  HackshUsageError,
+  HackshValidationError,
+  parseArgs,
+  runCommand,
+  type HackshUsageErrorOptions,
+  type HackshUsageErrorReason,
+  type UsageErrorDetails,
+  type ValidationIssueReason,
+} from "./index.ts";
+import { createPrettyPrinter } from "./pretty.ts";
+import type {
+  HackshPromptErrorReason,
+  HackshUsageErrorReason as PrinterUsageReason,
+  PromptErrorDetails,
+  UsageErrorDetails as PrinterUsageDetails,
+  ValidationIssueReason as PrinterValidationReason,
+} from "./printer-api.ts";
+
+const printer = { print: () => undefined };
+
+async function rejection(invocation: Promise<unknown>): Promise<ValidationError> {
+  try {
+    await invocation;
+  } catch (error) {
+    expect(error).toBeInstanceOf(HackshValidationError);
+    return error as ValidationError;
+  }
+  throw new Error("expected a validation error");
+}
+
+describe("structured error exports", () => {
+  it("exports the usage and validation contracts from the command and printer entries", () => {
+    expectTypeOf<HackshUsageErrorReason>().toEqualTypeOf<PrinterUsageReason>();
+    expectTypeOf<UsageErrorDetails>().toEqualTypeOf<PrinterUsageDetails>();
+    expectTypeOf<ValidationIssueReason>().toEqualTypeOf<PrinterValidationReason>();
+    expectTypeOf<HackshUsageErrorOptions>().toMatchTypeOf<ErrorOptions>();
+    const promptReason = "cancelled" as const satisfies HackshPromptErrorReason;
+    const prompt = { kind: "text", message: "Name" } as const satisfies PromptErrorDetails;
+    expect(promptReason).toBe("cancelled");
+    expect(prompt.kind).toBe("text");
+  });
+});
+
+describe("usage error reasons", () => {
+  const leaf = defineCommand({
+    args: z.object({ child: z.number() }),
+    run: () => 0,
+  });
+  const mid = defineCommand({
+    args: z.object({ token: z.string() }),
+    subCommands: {
+      leaf,
+      secret: defineCommand({ hidden: true, run: () => 0 }),
+    },
+  });
+  const root = defineCommand({
+    name: "tool",
+    args: z.object({ verbose: z.boolean().default(false) }),
+    subCommands: {
+      mid,
+      hidden: defineCommand({ hidden: true, run: () => 0 }),
+    },
+    run: () => 0,
+  });
+
+  it("reports an unknown command with its path, token, and visible candidates", async () => {
+    await expect(runCommand(root, ["nope"], { printer })).rejects.toMatchObject({
+      reason: "unknown-command",
+      usage: { commandPath: [], token: "nope", candidates: ["mid"] },
+    });
+    await expect(runCommand(root, ["mid", "nope"], { printer })).rejects.toMatchObject({
+      reason: "unknown-command",
+      usage: { commandPath: ["mid"], token: "nope", candidates: ["leaf"] },
+    });
+  });
+
+  it("reports a missing command with visible candidates and no token", async () => {
+    const open = defineCommand({
+      subCommands: {
+        leaf: defineCommand({ run: () => 0 }),
+        secret: defineCommand({ hidden: true, run: () => 0 }),
+      },
+    });
+    const error = await runCommand(defineCommand({ subCommands: { open } }), ["open"], {
+      printer,
+    }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(HackshUsageError);
+    expect(error).toMatchObject({
+      reason: "missing-command",
+      usage: { commandPath: ["open"], candidates: ["leaf"] },
+    });
+    expect((error as HackshUsageError).usage).not.toHaveProperty("token");
+
+    await expect(runCommand(open, [], { printer })).rejects.toMatchObject({
+      reason: "missing-command",
+      usage: { commandPath: [], candidates: ["leaf"] },
+    });
+  });
+
+  it("uses the failing segment path for parent and leaf validation", async () => {
+    const parent = await rejection(runCommand(root, ["--verbose=maybe", "mid"], { printer }));
+    expect(parent.reason).toBe("invalid-arguments");
+    expect(parent.usage).toEqual({ commandPath: [] });
+    expect(parent.issues[0]).toMatchObject({
+      reason: "invalid-boolean",
+      option: "verbose",
+      arg: "--verbose",
+    });
+
+    const middle = await rejection(runCommand(root, ["mid", "leaf"], { printer }));
+    expect(middle.usage).toEqual({ commandPath: ["mid"] });
+    expect(middle.issues[0]).toMatchObject({
+      reason: "missing-argument",
+      option: "token",
+      arg: "--token",
+    });
+
+    const nested = await rejection(
+      runCommand(root, ["mid", "--token", "t", "leaf", "--child", "nope"], { printer }),
+    );
+    expect(nested.usage).toEqual({ commandPath: ["mid", "leaf"] });
+    expect(nested.issues[0]).toMatchObject({ reason: "invalid-value", option: "child" });
+  });
+});
+
+describe("validation issue reasons", () => {
+  const flags = defineCommand({
+    name: "tool",
+    args: z.object({
+      dryRun: z.boolean().default(false).meta({ env: "DRY_RUN" }),
+      port: z.number().optional().meta({ env: "PORT" }),
+    }),
+    run: () => 0,
+  });
+
+  it("classifies parser failures and keeps option, env, and clamped positional targets", async () => {
+    const missingValue = await rejection(runCommand(flags, ["--port"], { printer, env: {} }));
+    expect(missingValue.issues[0]).toMatchObject({
+      reason: "missing-value",
+      option: "port",
+      arg: "--port",
+    });
+
+    const unexpectedValue = await rejection(
+      runCommand(flags, ["--no-dry-run=secret"], { printer, env: {} }),
+    );
+    expect(unexpectedValue.issues[0]).toMatchObject({
+      reason: "unexpected-value",
+      option: "dry-run",
+      arg: "--no-dry-run",
+    });
+    expect(JSON.stringify(unexpectedValue.issues)).not.toContain("secret");
+
+    const invalidBoolean = await rejection(
+      runCommand(flags, ["--dry-run=maybe"], { printer, env: {} }),
+    );
+    expect(invalidBoolean.issues[0]).toMatchObject({
+      reason: "invalid-boolean",
+      option: "dry-run",
+      arg: "--dry-run",
+    });
+
+    const fromEnv = await rejection(runCommand(flags, [], { printer, env: { DRY_RUN: "maybe" } }));
+    expect(fromEnv.issues[0]).toMatchObject({
+      reason: "invalid-boolean",
+      option: "dry-run",
+      env: "DRY_RUN",
+      arg: "DRY_RUN",
+    });
+
+    const schemaEnv = await rejection(runCommand(flags, [], { printer, env: { PORT: "nope" } }));
+    expect(schemaEnv.issues[0]).toMatchObject({
+      reason: "invalid-value",
+      option: "port",
+      env: "PORT",
+      arg: "PORT",
+    });
+    expect(summarizeError(schemaEnv).issues?.[0]).toMatchObject({
+      reason: "invalid-value",
+      option: "port",
+      env: "PORT",
+      code: "invalid_type",
+    });
+    expect(JSON.stringify(summarizeError(schemaEnv))).not.toContain("nope");
+
+    const fixed = defineCommand({
+      args: z.object({ positionals: z.tuple([z.string().meta({ title: "SRC" })]) }),
+      run: () => 0,
+    });
+    const unexpected = await rejection(
+      runCommand(fixed, ["src", "--token=secret", "overflow"], { printer }),
+    );
+    expect(unexpected.issues).toMatchObject([
+      { reason: "unexpected-argument", arg: "--token" },
+      { reason: "unexpected-argument", arg: "overflow" },
+    ]);
+    expect(unexpected.message).not.toContain("secret");
+
+    const variadicCommand = defineCommand({
+      args: z.object({
+        positionals: z.tuple(
+          [z.string().meta({ title: "SRC" })],
+          z.string().regex(/^ok$/).meta({ title: "FILE" }),
+        ),
+      }),
+      run: () => 0,
+    });
+    const variadic = await rejection(
+      runCommand(variadicCommand, ["src", "bad", "also"], { printer }),
+    );
+    expect(variadic.issues).toMatchObject([
+      { reason: "invalid-value", positional: 1, arg: "<FILE...>" },
+      { reason: "invalid-value", positional: 1, arg: "<FILE...>" },
+    ]);
+    expect(variadic.issues.map((issue) => issue.issue?.path)).toEqual([
+      ["positionals", 1],
+      ["positionals", 2],
+    ]);
+  });
+
+  it("treats an absent invalid_type index as a missing positional", async () => {
+    const required = defineCommand({
+      args: z.object({
+        positionals: z.tuple([z.string().meta({ title: "NAME" })], z.string()),
+      }),
+    });
+    const error = await rejection(parseArgs(required, []).then(() => undefined));
+    expect(error.usage).toBeUndefined();
+    expect(error.reason).toBe("invalid-arguments");
+    expect(error.issues[0]).toMatchObject({
+      reason: "missing-argument",
+      positional: 0,
+      arg: "<NAME>",
+    });
+  });
+
+  it("reports an omitted option as missing even when Zod does not use invalid_type", async () => {
+    const omitted = async (schema: z.ZodType) =>
+      rejection(
+        parseArgs(defineCommand({ args: z.object({ mode: schema }) }), []).then(() => undefined),
+      );
+
+    const enumOption = await omitted(z.enum(["a", "b"]));
+    expect(enumOption.issues[0]).toMatchObject({
+      reason: "missing-argument",
+      option: "mode",
+      arg: "--mode",
+    });
+    const literal = await omitted(z.literal("a"));
+    expect(literal.issues[0]).toMatchObject({
+      reason: "missing-argument",
+      option: "mode",
+      arg: "--mode",
+    });
+    const union = await omitted(z.union([z.string(), z.number()]));
+    expect(union.issues[0]).toMatchObject({
+      reason: "missing-argument",
+      option: "mode",
+      arg: "--mode",
+    });
+
+    const present = await rejection(
+      parseArgs(defineCommand({ args: z.object({ mode: z.enum(["a", "b"]) }) }), [
+        "--mode",
+        "c",
+      ]).then(() => undefined),
+    );
+    expect(present.issues[0]).toMatchObject({
+      reason: "invalid-value",
+      option: "mode",
+      arg: "--mode",
+    });
+  });
+
+  it("reports each absent fixed-tuple slot as a missing positional", async () => {
+    const pair = defineCommand({
+      args: z.object({
+        positionals: z.tuple([
+          z.string().meta({ title: "SRC" }),
+          z.string().meta({ title: "DST" }),
+        ]),
+      }),
+    });
+    const one = await rejection(parseArgs(pair, ["a"]).then(() => undefined));
+    expect(one.issues).toMatchObject([{ reason: "missing-argument", positional: 1, arg: "<DST>" }]);
+    const none = await rejection(parseArgs(pair, []).then(() => undefined));
+    expect(none.issues).toMatchObject([
+      { reason: "missing-argument", positional: 0, arg: "<SRC>" },
+      { reason: "missing-argument", positional: 1, arg: "<DST>" },
+    ]);
+
+    const single = defineCommand({
+      args: z.object({ positionals: z.tuple([z.string().meta({ title: "SRC" })]) }),
+    });
+    const empty = await rejection(parseArgs(single, []).then(() => undefined));
+    expect(empty.issues).toMatchObject([
+      { reason: "missing-argument", positional: 0, arg: "<SRC>" },
+    ]);
+
+    const optionalTail = defineCommand({
+      args: z.object({
+        positionals: z.tuple([
+          z.string().meta({ title: "SRC" }),
+          z.string().meta({ title: "DST" }).optional(),
+        ]),
+      }),
+    });
+    const requiredOnly = await rejection(parseArgs(optionalTail, []).then(() => undefined));
+    expect(requiredOnly.issues).toMatchObject([
+      { reason: "missing-argument", positional: 0, arg: "<SRC>" },
+    ]);
+
+    const enumSlot = defineCommand({
+      args: z.object({
+        positionals: z.tuple([z.enum(["a", "b"]).meta({ title: "MODE" })], z.string()),
+      }),
+    });
+    const missingEnum = await rejection(parseArgs(enumSlot, []).then(() => undefined));
+    expect(missingEnum.issues[0]).toMatchObject({
+      reason: "missing-argument",
+      positional: 0,
+      arg: "<MODE>",
+    });
+    const badEnum = await rejection(parseArgs(enumSlot, ["nope"]).then(() => undefined));
+    expect(badEnum.issues[0]).toMatchObject({
+      reason: "invalid-value",
+      positional: 0,
+      arg: "<MODE>",
+    });
+  });
+
+  it("keeps an unknown long option value out of the issue and in allowUnknownArgs", async () => {
+    const permissive = defineCommand({
+      allowUnknownArgs: true,
+      run: ({ input }) => {
+        expect(input.unknown).toEqual(["--token=secret"]);
+        return 0;
+      },
+    });
+    await expect(runCommand(permissive, ["--token=secret"], { printer })).resolves.toBe(0);
+  });
+});
+
+describe("error summaries", () => {
+  const command = defineCommand({ name: "tool" });
+
+  it("keeps constructors compatible when no command path is supplied", () => {
+    const bare = new HackshUsageError("usage", command);
+    expect(bare.reason).toBeUndefined();
+    expect(bare.usage).toBeUndefined();
+    const caused = new HackshUsageError("usage", command, { cause: new Error("root") });
+    expect(caused.cause).toMatchObject({ message: "root" });
+    expect(caused.usage).toBeUndefined();
+    const validation = new HackshValidationError(command, [{ arg: "--count", message: "bad" }]);
+    expect(validation.reason).toBe("invalid-arguments");
+    expect(validation.usage).toBeUndefined();
+    expect(summarizeError(validation).issues?.[0]).toEqual({
+      reason: "invalid-value",
+      arg: "--count",
+      message: "bad",
+    });
+    const custom = new HackshUsageError("usage", command, {
+      reason: "app-specific",
+      commandPath: ["tool"],
+    });
+    expect(summarizeError(custom)).toMatchObject({
+      reason: "app-specific",
+      usage: { commandPath: ["tool"] },
+    });
+  });
+
+  it("promotes prompt reason and prompt, and leaves the same names on other errors", () => {
+    const prompt = new HackshPromptError(
+      "cancelled",
+      { kind: "text", message: "Name", choices: ["a"] },
+      "stopped",
+    );
+    const promptSummary = summarizeError(prompt);
+    expect(promptSummary.reason).toBe("cancelled");
+    expect(promptSummary.prompt).toEqual({ kind: "text", message: "Name", choices: ["a"] });
+    expect(promptSummary.properties).toBeUndefined();
+
+    const usage = new HackshUsageError("missing", command, {
+      reason: "missing-command",
+      commandPath: [],
+      candidates: ["migrate"],
+    });
+    Object.assign(usage, { prompt: { kind: "text", message: "Name" }, note: "keep" });
+    expect(summarizeError(usage)).toMatchObject({
+      reason: "missing-command",
+      usage: { commandPath: [], candidates: ["migrate"] },
+      properties: { prompt: { kind: "text", message: "Name" }, note: "keep" },
+    });
+
+    const app = Object.assign(new Error("boom"), {
+      reason: "app",
+      input: "secret-input",
+      usage: { commandPath: [] },
+      prompt: { kind: "text" },
+    });
+    const appSummary = summarizeError(app);
+    expect(appSummary).not.toHaveProperty("reason");
+    expect(appSummary).not.toHaveProperty("usage");
+    expect(appSummary).not.toHaveProperty("prompt");
+    expect(appSummary.properties).toMatchObject({
+      reason: "app",
+      input: "secret-input",
+      usage: { commandPath: [] },
+      prompt: { kind: "text" },
+    });
+
+    const wrapped = new HackshError("wrap", { cause: app });
+    const cause = summarizeError(wrapped).cause as {
+      properties: { reason: string; input: string };
+    };
+    expect(cause).not.toHaveProperty("reason");
+    expect(cause.properties).toMatchObject({ reason: "app", input: "secret-input" });
+  });
+
+  it("strips nested Zod input values from issue details", () => {
+    const cycle: Record<string, unknown> = { input: "cycle-secret", kept: "yes" };
+    cycle.self = cycle;
+    const error = new HackshValidationError(command, [
+      {
+        arg: "--token",
+        message: "bad",
+        reason: "invalid-value",
+        option: "token",
+        issue: {
+          code: "invalid_type",
+          path: ["token"],
+          message: "bad",
+          input: "top-secret",
+          expected: "string",
+          errors: [
+            [
+              {
+                input: "nested-secret",
+                note: "keep",
+                errors: [{ input: "deep-secret", kept: true }],
+              },
+            ],
+          ],
+          issues: { input: "object-secret", kept: 1, cycle },
+        } as never,
+      },
+    ]);
+    const summary = summarizeError(error);
+    const details = summary.issues?.[0]?.details as {
+      expected: string;
+      errors: { note: string; errors: { kept: boolean }[] }[][];
+      issues: { kept: number; cycle: { kept: string; self: unknown } };
+    };
+    expect(JSON.stringify(details.errors)).not.toContain("secret");
+    expect(JSON.stringify({ expected: details.expected, kept: details.issues.kept })).not.toContain(
+      "secret",
+    );
+    expect(details).toMatchObject({
+      expected: "string",
+      errors: [[{ note: "keep", errors: [{ kept: true }] }]],
+      issues: { kept: 1, cycle: { kept: "yes" } },
+    });
+    expect(details.issues.cycle).not.toHaveProperty("input");
+    expect(details.issues.cycle.self).toBe(details.issues.cycle);
+    expect(details).not.toHaveProperty("input");
+    expect(JSON.stringify(details.errors)).not.toContain("top-secret");
+    expect(summary.issues?.[0]).not.toHaveProperty("input");
+  });
+});
+
+describe("pretty error details", () => {
+  it("prints promoted reason, usage, and prompt without dropping the message", () => {
+    const stderr: string[] = [];
+    const pretty = createPrettyPrinter({
+      color: false,
+      unicode: true,
+      stdout: { write: () => undefined },
+      stderr: { write: (value) => void stderr.push(String(value)) },
+    });
+    const command = defineCommand({ name: "tool", subCommands: { migrate: defineCommand({}) } });
+    const usage = new HackshUsageError("Unknown command `nope`", command, {
+      reason: "unknown-command",
+      commandPath: [],
+      token: "nope",
+      candidates: ["migrate"],
+    });
+    void pretty.print({ type: "error", error: summarizeError(usage) });
+    const prompt = new HackshPromptError(
+      "non-interactive",
+      { kind: "select", message: "Environment", choices: ["staging"] },
+      "Cannot request select input in non-interactive mode: Environment",
+    );
+    void pretty.print({ type: "error", error: summarizeError(prompt) });
+    const text = stderr.join("\n");
+    expect(text).toContain("■  Unknown command `nope`");
+    expect(text).toContain("reason: unknown-command");
+    expect(text).toContain("token: 'nope'");
+    expect(text).toContain("migrate");
+    expect(text).toContain("reason: non-interactive");
+    expect(text).toContain("Environment");
+    expect(text).toContain("staging");
+  });
+});

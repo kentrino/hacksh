@@ -21,4 +21,4 @@ parked: low-priority
 - `src/command.ts` — `CommandDef`
 - `src/usage.ts` — `summarizeUsage` と `UsageSummary`
 - `src/pretty.ts` — ヘルプ描画
-- `docs/issues/open/0008-machine-readable-definition/issue.md`
+- `docs/issues/closed/0008-machine-readable-definition/issue.md`
