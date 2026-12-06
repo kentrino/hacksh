@@ -213,9 +213,9 @@ describe("terminal output integration", () => {
       throw new Error(`exit:${code}`);
     }) as never);
     try {
-      await expect(runMain(root, { argv: ["deploy"], printer, env: {} })).rejects.toThrow("exit:1");
+      await expect(runMain(root, { argv: ["deploy"], printer, env: {} })).rejects.toThrow("exit:2");
       await expect(runMain(root, { argv: ["missing"], printer, env: {} })).rejects.toThrow(
-        "exit:1",
+        "exit:2",
       );
       await expect(runMain(root, { argv: ["crash"], printer, env: {} })).rejects.toThrow("exit:1");
       await expect(

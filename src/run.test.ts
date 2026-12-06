@@ -822,7 +822,7 @@ describe("runMain", () => {
     expect([process.listenerCount("SIGINT"), process.listenerCount("SIGTERM")]).toEqual(baseline);
   });
 
-  it("routes usage errors through one printer and drains it before exit", async () => {
+  it("routes usage errors through one printer and drains it before exiting two", async () => {
     const sequence: string[] = [];
     const events: PrintEvent[] = [];
     const printer: Printer = {
@@ -839,13 +839,13 @@ describe("runMain", () => {
     }) as never);
 
     await expect(runMain(defineCommand({ name: "tool" }), { argv: [], printer })).rejects.toThrow(
-      "exit:1",
+      "exit:2",
     );
     expect(events).toMatchObject([
       { type: "error", error: { name: "HackshUsageError", message: "No command specified" } },
       { type: "usage", stream: "stderr", usage: { name: "tool" } },
     ]);
-    expect(sequence).toEqual(["start:error", "end:error", "start:usage", "end:usage", "exit:1"]);
+    expect(sequence).toEqual(["start:error", "end:error", "start:usage", "end:usage", "exit:2"]);
   });
 
   it.each([
@@ -1049,8 +1049,8 @@ describe("runMain", () => {
       },
     });
 
-    await expect(runMain(command, { argv: ["unknown"] })).rejects.toThrow("exit:1");
-    expect(exit).toHaveBeenCalledWith(1);
+    await expect(runMain(command, { argv: ["unknown"] })).rejects.toThrow("exit:2");
+    expect(exit).toHaveBeenCalledWith(2);
     const output = error.mock.calls.map(([value]) => String(value)).join("\n");
     expect(output).toContain("Unknown command `unknown`");
     expect(output).toContain("public  Public command");
@@ -1247,20 +1247,24 @@ describe("HackshExitError", () => {
     }
   });
 
-  it("preserves an explicit forced exit for HackshExitError zero", async () => {
+  it("lets runMain resolve without forcing exit whether zero is returned or thrown", async () => {
     const stopped = new Error("process exited");
     const exit = vi.spyOn(process, "exit").mockImplementation((() => {
       throw stopped;
     }) as never);
     const printer = { print: vi.fn() };
-    const command = defineCommand({
-      name: "command",
-      run() {
+    for (const run of [
+      () => 0,
+      () => {
         throw new HackshExitError(0);
       },
-    });
-    await expect(runMain(command, { argv: [], printer })).rejects.toBe(stopped);
-    expect(exit).toHaveBeenCalledExactlyOnceWith(0);
+    ]) {
+      process.exitCode = 19;
+      const command = defineCommand({ name: "command", run });
+      await expect(runMain(command, { argv: [], printer })).resolves.toBeUndefined();
+      expect(process.exitCode).toBe(0);
+    }
+    expect(exit).not.toHaveBeenCalled();
     expect(printer.print).not.toHaveBeenCalled();
   });
 

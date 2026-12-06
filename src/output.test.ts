@@ -238,7 +238,7 @@ describe("invocation output selection", () => {
           stderr: { isTTY: false, write: (value) => void stderr.push(value) },
         },
       ),
-    ).rejects.toThrow("exit:1");
+    ).rejects.toThrow("exit:2");
 
     const errorText = stderr.join("");
     expect(run).not.toHaveBeenCalled();

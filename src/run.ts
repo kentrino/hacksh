@@ -635,10 +635,10 @@ export async function runMain<
 ): Promise<void> {
   const output = prepareOutput(command, options ?? {}, options?.env ?? process.env);
   const signals = listenForExitSignals();
-  let exitCode: number | undefined;
+  let exitCode: number;
   try {
     try {
-      const result = await executeCommand(
+      exitCode = await executeCommand(
         command,
         options?.argv ?? process.argv.slice(2),
         output,
@@ -649,7 +649,6 @@ export async function runMain<
         options,
         () => findPackageVersion(process.argv[1]),
       );
-      if (result !== 0) exitCode = result;
     } catch (error) {
       const signalExitCode = signals.exitCode();
       if (signalExitCode !== undefined && error === signals.signal.reason) {
@@ -669,6 +668,6 @@ export async function runMain<
     }
   }
   const code = signals.exitCode() ?? exitCode;
-  if (code !== undefined) process.exit(code);
+  if (code !== 0) process.exit(code);
   else process.exitCode = 0;
 }

@@ -12,11 +12,11 @@ const command = defineCommand({
   }),
   async run({ args }) {
     if (args.fail) throw new HackshError("fixture failed");
-    if (args.throwExitCode !== undefined) throw new HackshExitError(args.throwExitCode);
-    console.log(String(args.count));
     if (args.deferredOutput) {
       setTimeout(() => console.log("completed"), 10);
     }
+    if (args.throwExitCode !== undefined) throw new HackshExitError(args.throwExitCode);
+    console.log(String(args.count));
     return args.exitCode;
   },
 });

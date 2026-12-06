@@ -838,9 +838,10 @@ const health = defineCommand({
 const exitCode = await runCommand(health, []); // number
 ```
 
-`runMain` drains output before applying the returned exit code. For 0 it sets
-`process.exitCode = 0` and lets the process finish naturally; for a nonzero code it calls
-`process.exit(code)`. Returning a nonzero code does not report an error or call `onError`.
+`runMain` drains output before applying the exit code. For 0 it sets `process.exitCode = 0`
+and lets the process finish naturally, whether the handler returns 0 or throws
+`HackshExitError(0)`. For a nonzero code it calls `process.exit(code)`.
+Returning a nonzero code does not report an error or call `onError`.
 Invalid returns reject with `TypeError`, without CLI error reporting or a forced exit.
 
 Every `run` context has a `signal`, an `AbortSignal` for that invocation. `exec` calls and prompts
@@ -875,9 +876,11 @@ A second signal while the invocation is pending exits immediately with that sign
 
 Alternatively, throw `HackshExitError(exitCode, message?)` to choose an exit status from 0 to 255.
 `runMain` prints a non-empty message as an ordinary CLI error and prints nothing when the message
-is omitted; `onError` still receives the error. This error path calls `process.exit` even for 0.
+is omitted. If provided, `onError` receives the error instead of the default reporting.
 `runCommand` rejects with the error unchanged.
-Other `HackshError` instances exit with 1, or 130 for a cancelled prompt.
+
+`runMain` exits with 2 for `HackshUsageError` and `HackshValidationError`, 130 for a cancelled
+prompt, and 1 for other `HackshError` instances.
 
 ## Output
 

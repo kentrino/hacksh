@@ -377,7 +377,7 @@ const invalid = await runTestCommand(
   }),
   [],
 );
-if (invalid.exitCode !== 1 || !(invalid.error instanceof HackshValidationError)) {
+if (invalid.exitCode !== 2 || !(invalid.error instanceof HackshValidationError)) {
   throw new Error("testing validation was not reported: " + invalid.exitCode);
 }
 console.log("testing-consumer-ok");

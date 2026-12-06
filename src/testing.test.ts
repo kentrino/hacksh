@@ -64,7 +64,7 @@ describe("runTestCommand", () => {
       [],
     );
 
-    expect(result.exitCode).toBe(1);
+    expect(result.exitCode).toBe(2);
     expect(result.error).toBeInstanceOf(HackshValidationError);
     expect(result.error?.message).toContain("--name");
     expect(result.events.map((event) => event.type)).toEqual(["error", "usage"]);
@@ -76,7 +76,7 @@ describe("runTestCommand", () => {
       ["missing"],
     );
 
-    expect(result.exitCode).toBe(1);
+    expect(result.exitCode).toBe(2);
     expect(result.error).toBeInstanceOf(HackshUsageError);
     expect(result.error).toMatchObject({ message: "Unknown command `missing`" });
     expect(result.events.map((event) => event.type)).toEqual(["error", "usage"]);

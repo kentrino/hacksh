@@ -117,12 +117,12 @@ async function verifyConsumer(label, execute) {
 
   const invalidInlineBoolean = await execute(["visible", "--no-enabled=false"]);
   assert(
-    invalidInlineBoolean.code === 1 && invalidInlineBoolean.stderr.includes("--no-enabled:"),
+    invalidInlineBoolean.code === 2 && invalidInlineBoolean.stderr.includes("--no-enabled:"),
     `${label}: valued negation was not rejected`,
   );
 
   const missing = await execute(["visible", "--repo"]);
-  assert(missing.code === 1, `${label}: missing value exited ${missing.code}`);
+  assert(missing.code === 2, `${label}: missing value exited ${missing.code}`);
   assert(missing.stderr.includes("--repo: requires a value"), `${label}: missing error absent`);
   assert(
     missing.stderr.includes("◆  Public command (visible)") &&
@@ -174,7 +174,7 @@ async function verifyConsumer(label, execute) {
   }
 
   const unknown = await execute(["missing"]);
-  assert(unknown.code === 1, `${label}: unknown command exited ${unknown.code}`);
+  assert(unknown.code === 2, `${label}: unknown command exited ${unknown.code}`);
   assert(
     unknown.stderr.includes("Unknown command `missing`") &&
       unknown.stderr.includes("◆  packed-consumer v1.2.3") &&
@@ -260,7 +260,7 @@ async function verifyConsumer(label, execute) {
 
     const validation = await execute([commandName], { CI: "1" });
     assert(
-      validation.code === 1 &&
+      validation.code === 2 &&
         validation.stdout === "" &&
         validation.stderr.includes("--target") &&
         validation.stderr.includes("USAGE") &&
@@ -301,7 +301,7 @@ async function verifyConsumer(label, execute) {
 
   const ciUnknown = await execute(["missing"], { CI: "1" });
   assert(
-    ciUnknown.code === 1 &&
+    ciUnknown.code === 2 &&
       ciUnknown.stderr.includes("Unknown command `missing`") &&
       !ciUnknown.stderr.includes('{"type":'),
     `${label}: CI unknown-command error was not text: ${ciUnknown.stderr}`,
