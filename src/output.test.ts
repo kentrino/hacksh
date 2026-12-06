@@ -340,13 +340,7 @@ describe("invocation output selection", () => {
       {},
       {
         get(_target, key) {
-          if (
-            key === "CI" ||
-            key === "NO_COLOR" ||
-            (typeof key === "string" && key.startsWith("MY_CLI_LOG_"))
-          ) {
-            reads.set(key, (reads.get(key) ?? 0) + 1);
-          }
+          reads.set(key, (reads.get(key) ?? 0) + 1);
           return;
         },
       },
