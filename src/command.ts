@@ -2,7 +2,9 @@ import type { output } from "zod/v4/core";
 import type { Output } from "./command-output.ts";
 import type { Exec } from "./exec.ts";
 import type { Logger } from "./logger.ts";
+import type { AppPaths } from "./paths.ts";
 import type { Prompter } from "./prompts.ts";
+import type { Stdin } from "./stdin.ts";
 import { aliasList, kebabCase } from "./options.ts";
 import {
   isArrayInput,
@@ -30,8 +32,11 @@ export interface CommandContext<S extends ArgsSchema, Data = unknown, Root = unk
   logger: Logger;
   prompt: Prompter;
   exec: Exec;
+  stdin: Stdin;
   signal: AbortSignal;
   data: Data;
+  /** OS config, cache, data, and state directories, or `undefined` if the root command is unnamed. */
+  readonly paths: AppPaths | undefined;
 }
 
 /**
@@ -158,9 +163,14 @@ function validateArgsSchema(
     let sawOptional = false;
     for (const { schema: item, label } of positionals.items) {
       const info = readArgInfo(item);
-      if (info.alias !== undefined || info.env !== undefined || info.valueName !== undefined) {
+      if (
+        info.alias !== undefined ||
+        info.env !== undefined ||
+        info.config !== undefined ||
+        info.valueName !== undefined
+      ) {
         throw new TypeError(
-          `Positional argument \`${label}\` cannot have alias, env, or valueName metadata`,
+          `Positional argument \`${label}\` cannot have alias, env, config, or valueName metadata`,
         );
       }
       if (isArrayInput(item)) {
@@ -180,9 +190,14 @@ function validateArgsSchema(
     }
     if (positionals.rest) {
       const info = readArgInfo(positionals.rest.schema);
-      if (info.alias !== undefined || info.env !== undefined || info.valueName !== undefined) {
+      if (
+        info.alias !== undefined ||
+        info.env !== undefined ||
+        info.config !== undefined ||
+        info.valueName !== undefined
+      ) {
         throw new TypeError(
-          `Positional argument \`${positionals.rest.label}\` cannot have alias, env, or valueName metadata`,
+          `Positional argument \`${positionals.rest.label}\` cannot have alias, env, config, or valueName metadata`,
         );
       }
     }
@@ -195,9 +210,12 @@ function validateArgsSchema(
       if (
         options.alias !== undefined ||
         options.env !== undefined ||
+        options.config !== undefined ||
         options.valueName !== undefined
       ) {
-        throw new TypeError("Positional arguments cannot have alias, env, or valueName metadata");
+        throw new TypeError(
+          "Positional arguments cannot have alias, env, config, or valueName metadata",
+        );
       }
       continue;
     }

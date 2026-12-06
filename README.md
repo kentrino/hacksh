@@ -12,6 +12,7 @@ interactive input with `prompt`.
   - [Positional arguments](#positional-arguments)
   - [Argument metadata](#argument-metadata)
   - [Environment variables](#environment-variables)
+  - [Config files](#config-files)
   - [Unknown arguments and forwarding](#unknown-arguments-and-forwarding)
 - [Subcommands](#subcommands)
 - [The run context](#the-run-context)
@@ -196,6 +197,7 @@ OPTIONS
   the default `-v` version shorthand, so `convert -v` sets `verbose`.
 - `valueName` sets the value label of a named option.
 - `env` overrides an option's automatic environment variable name, or disables it with `false`.
+- `config` maps a named option to a config key such as `auth.token`, or disables it with `false`.
 - `title` labels a positional argument; `description` supplies its help text.
 
 Place metadata on the outer schema to override metadata inherited through wrappers. Zod's native
@@ -203,7 +205,7 @@ Place metadata on the outer schema to override metadata inherited through wrappe
 With `zod/mini`, use `.check(mini.meta({ ... }))`.
 
 `defineCommand` validates metadata types and throws a `TypeError` for empty or multi-character
-aliases, duplicate aliases, and option-only metadata (`alias`, `env`, `valueName`) on positional
+aliases, duplicate aliases, and option-only metadata (`alias`, `env`, `config`, `valueName`) on positional
 schemas.
 
 For repeatable named options, use a scalar array. For example, `tag: z.array(z.string())` collects
@@ -234,8 +236,8 @@ MY_CLI_DEPLOY_TARGET=prod MY_CLI_DEPLOY_DRY_RUN=true GITHUB_TOKEN=t my-cli deplo
 # { target: "prod", dryRun: true, token: "t" }
 ```
 
-- A command-line argument wins over the environment, and the environment wins over the schema
-  default. `--no-dry-run` overrides `MY_CLI_DEPLOY_DRY_RUN=true`.
+- A command-line argument wins over the environment, and the environment wins over a config file
+  and the schema default. `--no-dry-run` overrides `MY_CLI_DEPLOY_DRY_RUN=true`.
 - Values go through the same schema as command-line values. Boolean options accept only `true`
   and `false`. An empty value is a value, not an unset variable.
 - `env: "NAME"` replaces the derived name and `env: false` turns it off. Array and object options,
@@ -250,6 +252,52 @@ MY_CLI_DEPLOY_TARGET=prod MY_CLI_DEPLOY_DRY_RUN=true GITHUB_TOKEN=t my-cli deplo
   `<CLI_NAME>_LOG_FILE`, and `<CLI_NAME>_LOG_DIR` (for example `MY_CLI_OUTPUT`) are reserved; an
   option that resolves to one of them also throws a `TypeError` unless it sets `env: false` or an
   explicit non-conflicting `env` name.
+
+### Config files
+
+`runCommand`, `runMain`, and `runTestCommand` only load config files when you opt in.
+Pass `config: { cwd: repoRoot }` to start the project config search at a specific directory.
+With `config: true` or `config: {}`, the search starts at `process.cwd()` except in `runTestCommand`,
+which uses an isolated `cwd`. To load a project config file in a test, pass an explicit `{ cwd }`.
+
+Omit `config` or pass `config: false` to disable loading. Pass a `LoadedConfig` to use preloaded
+layers without file I/O. `parseArgs` accepts only `LoadedConfig` and does not read files. When
+running a command, help and version return before any config file is read.
+
+```ts
+await runCommand(main, process.argv.slice(2), { config: { cwd: repoRoot } });
+```
+
+With a root command named `my-cli`, hacksh looks for `my-cli.config.json` in `cwd` and walks up
+through its parent directories. The walk stops at the home directory when `cwd` is
+inside it, and otherwise continues to the filesystem root. The first matching file wins. Ancestor
+files are not merged. The user file is `config.json` in the app config directory from
+`resolveAppPaths` (`~/.config/my-cli` on Linux and macOS, `%APPDATA%\my-cli` on Windows). Absolute
+`XDG_*_HOME` values win on every platform. Relative XDG values are ignored.
+
+`resolveAppPaths({ name })` and `loadConfig({ name })` use `process.env` for app paths and
+`os.homedir()` for the default home directory. An explicit `env` replaces `process.env` for
+app path variables. Pass `env: {}` to ignore XDG and Windows app-data variables.
+
+Set `homeDir`, `platform`, and `env` on the invocation options to override the defaults.
+When calling `loadConfig` directly, pass `cwd` as `loadConfig({ name, cwd })`.
+
+Layers come back as `{ scope, file, data }` with the project layer before the user layer. hacksh
+does not merge those objects. Each named option takes the first layer that has its key. The default
+key is the subcommand path without the root name, then the option key: `--profile` is `profile`,
+and `my-cli deploy --dry-run` is `deploy.dryRun`. `.meta({ config: "auth.token" })` replaces that
+path. `.meta({ config: false })` skips the option. Arrays and objects are replaced as a whole.
+Unknown keys are ignored. Positional arguments are not filled from config.
+
+The same option key, or a key that occupies a subcommand name, throws `TypeError` when config is
+enabled. A broken file, a non-object document, or a file that cannot be read throws
+`HackshConfigError`. The error names the file and a `reason` of `parse`, `invalid-shape`, or `read`.
+It does not include the file contents or the parser's own message, and reporting it does not print
+usage.
+
+`ctx.paths` contains `{ config, cache, data, state }` for the root command name without reading
+those directories. If the root command has no `name`, `ctx.paths` is `undefined`.
+Spreading the context with `{ ...ctx }` preserves `paths`.
 
 ### Unknown arguments and forwarding
 
@@ -356,6 +404,7 @@ Every `run` handler receives a `CommandContext` with:
 - `logger` — emits structured log records to stderr through the invocation's printer.
 - `prompt` — requests interactive `select`, `confirm`, or `text` input.
 - `signal` — an `AbortSignal` for the invocation.
+- `paths` — config, cache, data, and state directories, or `undefined` if the root command is unnamed.
 - `data` — the value for this call. `defineCommand` types it as `unknown`.
   `defineCommandWith<Data>()` types it as `Data`. Pass it to `runCommand` or `runMain`. The
   command definition does not store it, so repeated and overlapping calls can pass different values.
@@ -721,6 +770,41 @@ Custom printers receive `WaitPromptState` through ordinary prompt events. `frame
 present for animated waits (including their closing event), and absent for static
 waits.
 
+### Standard input
+
+`context.stdin` reads the invocation's stdin stream. `runCommand` and `runMain` use the `stdin`
+option when you pass one, and `process.stdin` otherwise. `isTTY` is `Boolean(stdin.isTTY)` on that
+stream.
+
+```ts
+const payload = await stdin.readJson(z.object({ name: z.string() }));
+```
+
+```ts
+const records = [];
+for await (const record of stdin.readJsonLines(z.object({ name: z.string() }))) {
+  records.push(record);
+}
+```
+
+`readText()` returns the decoded text, including `""` when the stream is empty or has already
+ended. If the stream is destroyed or closes before it ends, the read rejects with `input-error`.
+`readLines()` splits on
+`\n` or `\r\n` and does not yield an extra empty line after a final newline. `readJson()` rejects
+empty or whitespace-only input. `readJsonLines()` skips blank lines. JSON is parsed as-is, with no
+event envelope removed. A schema failure rejects with `invalid-value` and `issues`. A JSON Lines
+failure includes the 1-based `line`.
+
+A terminal rejects every read unless you pass `{ allowTTY: true }`. The first read consumes stdin.
+A later read rejects with `consumed`. A second read that starts while the first is still running
+rejects with `overlapping`, as does a read while a prompt or a terminal command holds the terminal.
+
+`prompt` and `exec(..., { stdin: "inherit" })` do not wait. They reject while a read holds the
+terminal. After a read that reaches EOF, an inherited stdin command can run. After a read that
+stops early, or is aborted, inherited stdin stays rejected. The invocation `signal` aborts a read
+with `aborted` and `cause` set to `signal.reason`. Listeners are removed and the stream is paused.
+It is not destroyed.
+
 ### Cancellation and exit status
 
 Handlers return `number | void | Promise<number | void>`. A returned integer from 0 through 255
@@ -1059,6 +1143,12 @@ await showUsage(main, {
   `code`, `path`, and `details` are not a stable contract.
 - `HackshPromptError` — interactive prompt failures. Summaries place `reason` and `prompt` on the
   summary itself.
+- `HackshStdinError` — standard input failures (`tty`, `empty`, `invalid-json`, `invalid-value`,
+  `consumed`, `overlapping`, `aborted`, `input-error`). Summaries place `reason` on the summary,
+  plus `line` and `issues` when a JSON value names them. This error does not print usage.
+- `HackshConfigError` — config file failures (`read`, `parse`, `invalid-shape`). Summaries place
+  `reason`, `file`, and, when known, `line` and `column` on the summary. The message does not
+  include file contents. This error does not print usage.
 - `HackshExecError` — external command failures when `reject` is not `false`, with the full failure
   in `error.result`.
 - `HackshExitError` — thrown by a command handler to exit with a specific status code (`0`–`255`)
@@ -1066,10 +1156,15 @@ await showUsage(main, {
 
 ### Test a command
 
-Import `runTestCommand`, `createStubExec`, and `createStubPrompter` from `hacksh/testing`.
+Import `runTestCommand`, `createStubExec`, `createStubPrompter`, and `createStubStdin` from
+`hacksh/testing`.
 `runTestCommand` calls `runCommand` and resolves with the exit code, any `HackshError`, and the
 `PrintEvent` values from that call. The default environment is empty, and the default streams are
 not a terminal. The module does not import a test runner.
+
+Pass `stdin` as a string or a `TerminalInput` stream. Omit it for immediate EOF. Use
+`JSON.stringify(value)` for JSON, `["a", "b"].join("\n")` for text lines, or
+`values.map((value) => JSON.stringify(value)).join("\n")` for JSON Lines.
 
 `prompt` and `exec` default to stubs that throw when the command asks for an answer or runs a
 command you did not describe. The test still fails when the command catches that error.
@@ -1091,7 +1186,11 @@ const deploy = defineCommand({
 
 const prompt = createStubPrompter([{ kind: "confirm", value: true }]);
 const exec = createStubExec(() => ({ stdout: "built\n" }));
-const result = await runTestCommand(deploy, [], { prompt, exec });
+const result = await runTestCommand(deploy, [], {
+  prompt,
+  exec,
+  stdin: JSON.stringify({ name: "demo" }),
+});
 
 result.exitCode; // 0
 result.events; // includes { type: "output", kind: "text", text: "built\n" }

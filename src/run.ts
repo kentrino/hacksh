@@ -6,6 +6,8 @@ import {
   type CommandDef,
   type ResolvedRootNamedArgs,
 } from "./command.ts";
+import { assertUniqueConfigKeys, loadConfig, type LoadedConfig } from "./config.ts";
+import { resolveAppPaths } from "./paths.ts";
 import {
   assertUniqueEnvNames,
   commandEnvPath,
@@ -40,6 +42,7 @@ import {
 } from "./printer.ts";
 import { PromptController, type Prompter } from "./prompts.ts";
 import { POSITIONALS_KEY } from "./schema.ts";
+import { createStdin } from "./stdin.ts";
 import { TerminalLock } from "./terminal.ts";
 import { selectOutputPrinter, type OutputOptions } from "./output.ts";
 import { showUsage } from "./usage.ts";
@@ -238,6 +241,7 @@ async function executeCommand<Data>(
   signal: AbortSignal,
   data: Data,
   hooks?: { prompt?: Prompter; exec?: Exec },
+  location: ConfigRunOptions = {},
   fallbackVersion: () => Promise<string | undefined> = async () => undefined,
 ): Promise<number> {
   const { printer } = output;
@@ -253,6 +257,7 @@ async function executeCommand<Data>(
     return 0;
   }
 
+  const loadedConfig = await invocationConfig(root, argEnv, location);
   const parseSegment = (
     segment: CommandSegment,
     path: readonly string[],
@@ -264,6 +269,7 @@ async function executeCommand<Data>(
       argEnv,
       commandEnvPath(segment.command),
       path,
+      loadedConfig,
     );
   const rootSegment = resolved.parents[0];
   let rootArgs: Record<string, unknown>;
@@ -292,39 +298,57 @@ async function executeCommand<Data>(
     command.name === undefined ? [] : [command.name],
   );
   output.setCategory(category);
+  const stdin = createStdin(output.input, output.terminal, signal);
   const execContext: ExecContext = {
     env,
     mode: { format: output.format, interactive: output.interactive },
     print: (event) => printer.print(event),
     terminal: output.terminal,
+    blocksInheritedStdin: () => stdin.blocksInheritedStdin,
     signal,
   };
-  const result = await runWithExecContext(execContext, () =>
-    resolved.command.run?.({
-      command: resolved.command,
-      args: parsed.args,
-      rootArgs,
-      input: {
-        argv: resolved.rawArgs,
-        unknown: parsed.extraArgs,
-        passthrough: parsed.passthrough,
-      },
-      output: createOutput(printer),
-      logger: createLogger(printer, category),
-      prompt:
-        hooks?.prompt ??
-        new PromptController({
-          interactive: output.interactive,
-          input: output.input,
-          print: (event) => output.printChecked(event),
-          terminal: output.terminal,
-          signal,
-        }),
-      exec: hooks?.exec ?? createExec(execContext),
-      signal,
-      data,
-    }),
-  );
+  let resolvedPaths: ReturnType<typeof resolveAppPaths> | undefined;
+  let pathsResolved = false;
+  const context = {
+    command: resolved.command,
+    args: parsed.args,
+    rootArgs,
+    input: {
+      argv: resolved.rawArgs,
+      unknown: parsed.extraArgs,
+      passthrough: parsed.passthrough,
+    },
+    output: createOutput(printer),
+    logger: createLogger(printer, category),
+    prompt:
+      hooks?.prompt ??
+      new PromptController({
+        interactive: output.interactive,
+        input: output.input,
+        print: (event) => output.printChecked(event),
+        terminal: output.terminal,
+        signal,
+      }),
+    exec: hooks?.exec ?? createExec(execContext),
+    stdin,
+    signal,
+    data,
+    get paths() {
+      if (pathsResolved) return resolvedPaths;
+      resolvedPaths =
+        root.name === undefined
+          ? undefined
+          : resolveAppPaths({
+              name: root.name,
+              env: argEnv,
+              homeDir: location.homeDir,
+              platform: location.platform,
+            });
+      pathsResolved = true;
+      return resolvedPaths;
+    },
+  };
+  const result = await runWithExecContext(execContext, () => resolved.command.run?.(context));
   if (result === undefined) return 0;
   if (typeof result !== "number" || !Number.isInteger(result) || result < 0 || result > 255) {
     throw new TypeError("Exit code must be an integer from 0 to 255");
@@ -347,7 +371,57 @@ type RunCommandFields = {
   exec?: Exec;
 };
 
-export type RunCommandOptions<Data = unknown> = OutputOptions & RunCommandFields & DataOption<Data>;
+export interface ConfigRunOptions {
+  /** Home directory used for config search and `ctx.paths`. Defaults to `os.homedir()`. */
+  homeDir?: string;
+  /** Path style for app directories and config search. Defaults to `process.platform`. */
+  platform?: NodeJS.Platform;
+  /**
+   * Omit or pass `false` to disable config file loading.
+   * Pass `true` or `{ cwd }` to load files. The search starts at `process.cwd()` by default.
+   * Pass `LoadedConfig` to use preloaded layers without file I/O.
+   */
+  config?: boolean | LoadedConfig | { cwd?: string };
+}
+
+export type RunCommandOptions<Data = unknown> = OutputOptions &
+  RunCommandFields &
+  ConfigRunOptions &
+  DataOption<Data>;
+
+async function invocationConfig(
+  root: AnyCommandDef,
+  env: Readonly<Record<string, string | undefined>>,
+  location: ConfigRunOptions,
+): Promise<LoadedConfig | undefined> {
+  const config = location.config;
+  if (config === undefined || config === false) return undefined;
+  assertUniqueConfigKeys(root);
+  if (config !== true) {
+    if (typeof config !== "object" || config === null || Array.isArray(config)) {
+      throw new TypeError("Expected a config search options object or loaded config");
+    }
+    if ("layers" in config) {
+      if (!Array.isArray(config.layers)) {
+        throw new TypeError("Loaded config must contain a layers array");
+      }
+      return config;
+    }
+    if (config.cwd !== undefined && typeof config.cwd !== "string") {
+      throw new TypeError("Config option `cwd` must be a string");
+    }
+  }
+  if (root.name === undefined) {
+    throw new TypeError("Cannot load config without a root command name");
+  }
+  return loadConfig({
+    name: root.name,
+    cwd: config === true ? undefined : config.cwd,
+    env,
+    homeDir: location.homeDir,
+    platform: location.platform,
+  });
+}
 
 interface PreparedOutput extends PrintQueue {
   format: OutputFormat;
@@ -446,17 +520,19 @@ export async function runCommand<
       options?.signal ?? new AbortController().signal,
       invocationData(options),
       { prompt: options?.prompt, exec: options?.exec },
+      options,
     );
   } finally {
     await output.drain();
   }
 }
 
-export type RunMainOptions<Data = unknown> = OutputOptions & {
-  onError?: (error: HackshError) => void | Promise<void>;
-  argv?: string[];
-  printer?: Printer;
-} & DataOption<Data>;
+export type RunMainOptions<Data = unknown> = OutputOptions &
+  ConfigRunOptions & {
+    onError?: (error: HackshError) => void | Promise<void>;
+    argv?: string[];
+    printer?: Printer;
+  } & DataOption<Data>;
 
 const SIGNAL_EXIT_CODES = { SIGINT: 130, SIGTERM: 143 } as const;
 
@@ -503,6 +579,7 @@ export async function runMain<
         signals.signal,
         invocationData(options),
         undefined,
+        options,
         () => findPackageVersion(process.argv[1]),
       );
       if (result !== 0) exitCode = result;

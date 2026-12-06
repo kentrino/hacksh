@@ -237,14 +237,62 @@ export interface TestCommandResult {
 
 type OptionsArg<O> = {} extends O ? [options?: O] : [options: O];
 
-function inputStream(): TerminalInput {
-  return {
-    isTTY: false,
-    resume() {},
-    pause() {},
-    on() {},
-    removeListener() {},
+type TestInvocationOptions<Data> = Omit<RunCommandOptions<Data>, "config" | "stdin"> & {
+  /** Omit or pass `false` to disable loading. Pass `{ cwd }` to search a real project directory. */
+  config?: RunCommandOptions["config"];
+  /** Text or a supplied input stream. Omit for immediate EOF. */
+  stdin?: TerminalInput | string;
+};
+
+function chunkedInput(chunks: readonly Uint8Array[], isTTY: boolean): TerminalInput {
+  type Listener = (...args: unknown[]) => void;
+  const listeners = new Map<string, Set<Listener>>();
+  let started = false;
+  let paused = true;
+
+  const emit = (event: string, ...args: unknown[]): void => {
+    for (const listener of listeners.get(event) ?? []) listener(...args);
   };
+
+  return {
+    isTTY,
+    resume() {
+      paused = false;
+      if (started) return;
+      started = true;
+      queueMicrotask(() => {
+        if (paused) return;
+        for (const chunk of chunks) {
+          if (chunk.byteLength > 0) emit("data", chunk);
+        }
+        emit("end");
+      });
+    },
+    pause() {
+      paused = true;
+    },
+    on(event, listener) {
+      let group = listeners.get(event);
+      if (!group) {
+        group = new Set();
+        listeners.set(event, group);
+      }
+      group.add(listener as Listener);
+    },
+    removeListener(event, listener) {
+      listeners.get(event)?.delete(listener as Listener);
+    },
+  };
+}
+
+/** Create a test input stream that emits the supplied text followed by EOF. */
+export function createStubStdin(source?: string, options?: { isTTY?: boolean }): TerminalInput {
+  const bytes = new TextEncoder().encode(source);
+  return chunkedInput(bytes.byteLength === 0 ? [] : [bytes], options?.isTTY === true);
+}
+
+function inputStream(stdin?: TerminalInput | string): TerminalInput {
+  return stdin === undefined || typeof stdin === "string" ? createStubStdin(stdin) : stdin;
 }
 
 function outputStream(): TerminalOutput {
@@ -261,7 +309,7 @@ export async function runTestCommand<
 >(
   root: CommandDef<S, Children, Data, ResolvedRootNamedArgs<S>>,
   argv: string[],
-  ...[options]: OptionsArg<RunCommandOptions<NoInfer<Data>>>
+  ...[options]: OptionsArg<TestInvocationOptions<NoInfer<Data>>>
 ): Promise<TestCommandResult> {
   const events: PrintEvent[] = [];
   const prompt = options?.prompt ?? createStubPrompter([]);
@@ -273,12 +321,28 @@ export async function runTestCommand<
     },
   };
   const queue = createPrintQueue(printer);
+  const platform = options?.platform ?? process.platform;
+  const isolated =
+    platform === "win32" ? "C:\\hacksh-test-unavailable" : "/hacksh-test-unavailable";
+  let config: RunCommandOptions["config"] = options?.config;
+  if (
+    config === true ||
+    (typeof config === "object" &&
+      config !== null &&
+      !Array.isArray(config) &&
+      !("layers" in config) &&
+      config.cwd === undefined)
+  ) {
+    config = { cwd: isolated };
+  }
   // The public signature already requires `data` when Data requires it. Spreading that
   // generic parameter makes `data` look optional to the checker.
   const invocation = {
     ...options,
+    config,
     env: options?.env ?? {},
-    stdin: options?.stdin ?? inputStream(),
+    homeDir: options?.homeDir ?? isolated,
+    stdin: inputStream(options?.stdin),
     stdout: options?.stdout ?? outputStream(),
     stderr: options?.stderr ?? outputStream(),
     prompt,

@@ -1,11 +1,18 @@
 import { parseArgs as parseNodeArgs } from "node:util";
 import { safeParseAsync, type $ZodIssue, type output } from "zod/v4/core";
 import type { AnyCommandDef, CommandDef } from "./command.ts";
+import {
+  assertUniqueConfigKeys,
+  lookupConfigValue,
+  type ConfigScope,
+  type LoadedConfig,
+} from "./config.ts";
 import { assertUniqueEnvNames, optionEnvNames, readEnvValue } from "./environment.ts";
 import { HackshValidationError, type HackshIssue, type ValidationIssueReason } from "./errors.ts";
 import { aliasList, kebabCase } from "./options.ts";
 import {
   namedOptionForm,
+  optionConfigKey,
   POSITIONALS_KEY,
   readArgInfo,
   readPositionals,
@@ -14,6 +21,17 @@ import {
   type NamedOptionForm,
   type Positionals,
 } from "./schema.ts";
+
+type ValueSource =
+  | { readonly kind: "cli"; readonly flag: string }
+  | { readonly kind: "env"; readonly name: string }
+  | {
+      readonly kind: "config";
+      readonly scope: ConfigScope;
+      readonly file: string;
+      readonly keyPath: readonly string[];
+    }
+  | { readonly kind: "default" };
 
 export interface ParsedCommand<S extends ArgsSchema> {
   args: output<S>;
@@ -493,10 +511,16 @@ function missingFixedTuple(
   return missing;
 }
 
+function sourceLabel(source: ValueSource | undefined): { arg?: string; env?: string } {
+  if (source?.kind === "env") return { arg: source.name, env: source.name };
+  if (source?.kind === "config") return { arg: `${source.file}:${source.keyPath.join(".")}` };
+  return {};
+}
+
 function zodIssues(
   command: AnyCommandDef,
   issues: readonly $ZodIssue[],
-  envSources: ReadonlyMap<string, string>,
+  valueSources: ReadonlyMap<string, readonly ValueSource[]>,
   input: Readonly<Record<string, unknown>>,
 ): HackshIssue[] {
   const positionals = input[POSITIONALS_KEY];
@@ -505,17 +529,18 @@ function zodIssues(
     const missing = missingFixedTuple(command, issue, positionalCount);
     if (missing) return missing;
     const key = issue.path[0];
-    const envName = typeof key === "string" ? envSources.get(key) : undefined;
+    const source = typeof key === "string" ? valueSources.get(key)?.[0] : undefined;
+    const labeled = sourceLabel(source);
     const option = typeof key === "string" && key !== POSITIONALS_KEY ? kebabCase(key) : undefined;
     const positional = positionalIndex(command, issue.path);
     return [
       {
-        arg: envName ?? displayName(command, issue.path),
+        arg: labeled.arg ?? displayName(command, issue.path),
         message: issue.message,
         reason: zodReason(issue, input, positionalCount),
         ...(option === undefined ? {} : { option }),
         ...(positional === undefined ? {} : { positional }),
-        ...(envName === undefined ? {} : { env: envName }),
+        ...(labeled.env === undefined ? {} : { env: labeled.env }),
         issue,
       },
     ];
@@ -546,6 +571,7 @@ export async function parseCommandArgs<S extends ArgsSchema>(
   env?: Readonly<Record<string, string | undefined>>,
   envPath?: readonly string[],
   commandPath?: readonly string[],
+  config?: LoadedConfig,
 ): Promise<ParsedCommand<S>> {
   if (tokenized.issues.length > 0) {
     throw invalidArguments(
@@ -609,31 +635,71 @@ export async function parseCommandArgs<S extends ArgsSchema>(
     throw invalidArguments(command, extraArgs.map(unexpectedArgumentIssue), commandPath);
   }
 
-  const envSources = new Map<string, string>();
-  if (env && command.args) {
+  const valueSources = new Map<string, ValueSource[]>();
+  const addSource = (key: string, source: ValueSource): void => {
+    const existing = valueSources.get(key);
+    if (existing) existing.push(source);
+    else valueSources.set(key, [source]);
+  };
+  if (command.args) {
     const shape = schemaShape(command.args);
-    const envIssues: HackshIssue[] = [];
-    for (const [key, envName] of optionEnvNames(command, envPath)) {
-      if (input[key] !== undefined) continue;
-      const value = readEnvValue(env, envName);
-      if (value === undefined) continue;
-      if (readArgInfo(shape[key]!).takesValue) {
-        input[key] = value;
-      } else if (value === "true" || value === "false") {
-        input[key] = value === "true";
-      } else {
-        envIssues.push({
-          arg: envName,
-          message: "expects true or false",
-          reason: "invalid-boolean",
-          option: kebabCase(key),
-          env: envName,
-        });
+    const cliSeen = new Set<string>();
+    for (const token of tokenized.tokens) {
+      if (
+        token.kind !== "known-option" ||
+        token.owner !== undefined ||
+        cliSeen.has(token.definition.key)
+      ) {
         continue;
       }
-      envSources.set(key, envName);
+      cliSeen.add(token.definition.key);
+      addSource(token.definition.key, { kind: "cli", flag: token.rawName });
     }
-    if (envIssues.length > 0) throw invalidArguments(command, envIssues, commandPath);
+    if (env) {
+      const envIssues: HackshIssue[] = [];
+      for (const [key, envName] of optionEnvNames(command, envPath)) {
+        const value = readEnvValue(env, envName);
+        if (value === undefined) continue;
+        addSource(key, { kind: "env", name: envName });
+        if (input[key] !== undefined) continue;
+        if (readArgInfo(shape[key]!).takesValue) {
+          input[key] = value;
+        } else if (value === "true" || value === "false") {
+          input[key] = value === "true";
+        } else {
+          envIssues.push({
+            arg: envName,
+            message: "expects true or false",
+            reason: "invalid-boolean",
+            option: kebabCase(key),
+            env: envName,
+          });
+        }
+      }
+      if (envIssues.length > 0) throw invalidArguments(command, envIssues, commandPath);
+    }
+    if (config) {
+      for (const [key, schema] of Object.entries(shape)) {
+        if (key === POSITIONALS_KEY) continue;
+        const keyPath = optionConfigKey(key, schema, envPath);
+        if (keyPath === undefined) continue;
+        for (const layer of config.layers) {
+          const found = lookupConfigValue(layer.data, keyPath);
+          if (!found.found) continue;
+          addSource(key, {
+            kind: "config",
+            scope: layer.scope,
+            file: layer.file,
+            keyPath,
+          });
+          if (input[key] === undefined) input[key] = found.value;
+        }
+      }
+    }
+    for (const [key, schema] of Object.entries(shape)) {
+      if (key === POSITIONALS_KEY) continue;
+      if (readArgInfo(schema).defaultValue !== undefined) addSource(key, { kind: "default" });
+    }
   }
 
   if (!command.args)
@@ -642,7 +708,7 @@ export async function parseCommandArgs<S extends ArgsSchema>(
   if (!result.success) {
     throw invalidArguments(
       command,
-      zodIssues(command, result.error.issues, envSources, input),
+      zodIssues(command, result.error.issues, valueSources, input),
       commandPath,
     );
   }
@@ -652,17 +718,30 @@ export async function parseCommandArgs<S extends ArgsSchema>(
 /**
  * Parse and validate one command segment without routing, builtin handling, or output.
  * Environment variables are read only when `options.env` is provided.
+ * Config values are read only from `options.config`. This function does not load files.
  */
 export async function parseArgs<S extends ArgsSchema>(
   command: CommandDef<S, Record<string, AnyCommandDef>, any>,
   argv: string[],
-  options?: { readonly env?: Readonly<Record<string, string | undefined>> },
+  options?: {
+    readonly env?: Readonly<Record<string, string | undefined>>;
+    readonly config?: LoadedConfig;
+  },
 ): Promise<output<S>> {
   const envPath = command.name ? [command.name] : undefined;
   if (options?.env !== undefined) {
     assertUniqueEnvNames([{ command, path: envPath }], { reserveRuntimeEnv: false });
   }
+  if (options?.config !== undefined) assertUniqueConfigKeys(command);
   return (
-    await parseCommandArgs(command, argv, tokenizeCommandArgs(command, argv), options?.env, envPath)
+    await parseCommandArgs(
+      command,
+      argv,
+      tokenizeCommandArgs(command, argv),
+      options?.env,
+      envPath,
+      undefined,
+      options?.config,
+    )
   ).args;
 }

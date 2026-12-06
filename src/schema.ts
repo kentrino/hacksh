@@ -5,6 +5,7 @@ import type {} from "zod/v4";
 interface ArgumentMeta extends JSONSchemaMeta {
   alias?: string | readonly string[];
   env?: string | false;
+  config?: string | false;
   valueName?: string;
 }
 
@@ -30,6 +31,7 @@ export interface ArgInfo {
   readonly alias: string | readonly string[] | undefined;
   readonly valueName: string | undefined;
   readonly env: string | false | undefined;
+  readonly config: string | false | undefined;
   readonly choices: readonly string[] | undefined;
 }
 
@@ -76,6 +78,7 @@ export function readArgInfo(schema: $ZodType): ArgInfo {
   let alias: string | readonly string[] | undefined;
   let valueName: string | undefined;
   let env: string | false | undefined;
+  let config: string | false | undefined;
 
   while (current) {
     const metadata = globalRegistry.get(current);
@@ -97,6 +100,14 @@ export function readArgInfo(schema: $ZodType): ArgInfo {
       ) {
         throw new TypeError("Argument metadata `env` must be a string or false");
       }
+      if (
+        metadata.config !== undefined &&
+        typeof metadata.config !== "string" &&
+        metadata.config !== false
+      ) {
+        throw new TypeError("Argument metadata `config` must be a string or false");
+      }
+      if (typeof metadata.config === "string") parseConfigKey(metadata.config);
       for (const key of ["valueName", "title", "description"] as const) {
         if (metadata[key] !== undefined && typeof metadata[key] !== "string") {
           throw new TypeError(`Argument metadata \`${key}\` must be a string`);
@@ -105,6 +116,7 @@ export function readArgInfo(schema: $ZodType): ArgInfo {
       alias ??= metadata.alias;
       valueName ??= metadata.valueName;
       env ??= metadata.env;
+      config ??= metadata.config;
     }
     description ??= metadata?.description;
     title ??= metadata?.title;
@@ -127,8 +139,45 @@ export function readArgInfo(schema: $ZodType): ArgInfo {
     alias,
     valueName,
     env,
+    config,
     choices: enumChoices(base),
   };
+}
+
+/** Split a `.meta({ config })` key into path segments. */
+export function parseConfigKey(key: string): readonly string[] {
+  const segments = key.split(".");
+  if (
+    key === "" ||
+    segments.some(
+      (segment) =>
+        segment === "" ||
+        /\s/.test(segment) ||
+        segment.includes("/") ||
+        segment.includes("\\") ||
+        segment === "." ||
+        segment === "..",
+    )
+  ) {
+    throw new TypeError(`Config key \`${key}\` must use dot-separated non-empty segments`);
+  }
+  return segments;
+}
+
+/**
+ * Config key for a named option.
+ * `false` and a missing result mean the option is not read from config.
+ * The default path is the subcommand keys under the root name, then the option key.
+ */
+export function optionConfigKey(
+  key: string,
+  schema: $ZodType,
+  commandPath: readonly string[] | undefined,
+): readonly string[] | undefined {
+  const configured = readArgInfo(schema).config;
+  if (configured === false) return undefined;
+  if (typeof configured === "string") return parseConfigKey(configured);
+  return [...(commandPath ?? []).slice(1), key];
 }
 
 /** Read the `positionals` tuple or array schema that declares positional arguments. */

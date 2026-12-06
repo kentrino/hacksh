@@ -35,6 +35,7 @@ import {
   type RunMainOptions,
   type CommandDef,
   type CommandContext,
+  type LoadedConfig,
   type ShowUsageOptions,
 } from "./index.ts";
 import type { AutocompleteOptions, Prompter, SelectOption, SelectOptions } from "./index.ts";
@@ -384,7 +385,11 @@ describe("public parsing API", () => {
 
   it("types an optional environment bag on parseArgs", () => {
     expectTypeOf<Parameters<typeof parseArgs>[2]>().toEqualTypeOf<
-      { readonly env?: Readonly<Record<string, string | undefined>> } | undefined
+      | {
+          readonly env?: Readonly<Record<string, string | undefined>>;
+          readonly config?: LoadedConfig;
+        }
+      | undefined
     >();
     expectTypeOf<UsageOptionSummary["env"]>().toEqualTypeOf<string | undefined>();
   });
@@ -473,7 +478,7 @@ describe("public logger API", () => {
     void bothDest;
     expectTypeOf<LogKind>().toEqualTypeOf<"message" | "step" | "success">();
     expectTypeOf<HackshErrorKind>().toEqualTypeOf<
-      "error" | "prompt" | "usage" | "validation" | "thrown"
+      "config" | "error" | "prompt" | "stdin" | "usage" | "validation" | "thrown"
     >();
     expectTypeOf<LogPrintEvent["record"]>().toEqualTypeOf<LogRecord>();
     expectTypeOf<PromptPrintEvent>().toMatchTypeOf<PrintEvent>();
