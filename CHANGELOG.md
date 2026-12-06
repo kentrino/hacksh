@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.28.0](https://github.com/kentrino/hacksh/compare/v0.27.0...v0.28.0) (2026-12-06)
+
+
+### ⚠ BREAKING CHANGES
+
+* **output,prompts,exec:** hacksh/printer no longer exports createJsonPrinter, JsonPrinterOptions, OutputFormat, OutputPreference, OutputMode, ResolveOutputModeOptions, or resolveOutputMode. TerminalMode replaces OutputMode and has interactive and color only. resolveTerminalMode replaces resolveOutputMode, no longer accepts output or envPrefix, and takes stdinIsTTY, stdoutIsTTY, and stderrIsTTY instead of inputIsTTY, outputIsTTY, and errorOutputIsTTY. OutputOptions is no longer exported from hacksh or hacksh/printer. runMain and runCommand no longer accept output. ExecFailureReason no longer includes "json-output". <NAME>_OUTPUT is no longer read, so a value such as json is ignored and output stays text. A non-empty CI value no longer selects newline-delimited JSON, and CI also disables color, including on a TTY. prompt.wait requires a message option. hacksh/printer no longer re-exports LogDestination, LogDestinationBase, LogDirDestination, LogFileDestination, LogFileFormat, LogRunInfo, LogLevel, HackshPromptErrorReason, HackshUsageErrorReason, PromptErrorDetails, UsageErrorDetails, ValidationIssueReason, ValidationIssueSummary, InputValueType, UsageArgumentSummary, UsageCommandSummary, UsageOptionSummary, or UsageSummary; import those types from hacksh.
+
+### Refactoring
+
+* **output,prompts,exec:** drop json output mode, rename TerminalMode, add prompt.wait settlement and exec print mode ([#86](https://github.com/kentrino/hacksh/issues/86)) ([dc21ede](https://github.com/kentrino/hacksh/commit/dc21ede260c27093f3189f1f2cca799ee938f1ce))
+
 ## [0.27.0](https://github.com/kentrino/hacksh/compare/v0.26.0...v0.27.0) (2026-12-06)
 
 
