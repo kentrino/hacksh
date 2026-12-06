@@ -948,8 +948,8 @@ messages. The renderer presents only the semantic events that the command emits.
 ### Entry points
 
 - `hacksh` exports command definition and execution, logging configuration (`LogDestination` and
-  `LogLevel`), errors and their details (`ValidationIssue`), and usage inspection (`summarizeUsage`
-  and its summary types).
+  `LogLevel`), errors and their details (such as `ValidationIssue` and `StdinIssueSummary`), and
+  usage inspection (`summarizeUsage` and its summary types).
 - `hacksh/printer` exports printer factories, terminal-mode helpers, `Printer`, `PrintEvent`, and
   renderer payload types such as `LogRecord` and `HackshErrorSummary`.
 - `hacksh/testing` exports helpers for testing commands.
@@ -1148,11 +1148,12 @@ value still has a source, but its `value` is `undefined`.
 exposing a supplied value in provenance. Help omits secret defaults. The environment variable name
 stays visible.
 
-`explainCommand().issues`, `HackshValidationError.issues`, and `summarizeError(error).issues`
-share the `ValidationIssue` type. Use its structured fields instead of parsing the human-readable
-`arg` label. `option` is the kebab-case option name, `positional` is the 1-based argument slot,
-and `index` is the 1-based element of a repeated option. `env` names the environment variable,
-and `config: { scope, file, keyPath }` identifies the config file and key that supplied the value.
+`explainCommand().issues`, `HackshValidationError.issues`, and `issues` on error summaries with
+`kind: "validation"` share the `ValidationIssue` type. Use its structured fields instead of parsing
+the human-readable `arg` label. `option` is the kebab-case option name, `positional` is the 1-based
+argument slot, and `index` is the 1-based element of a repeated option. `env` names the environment
+variable, and `config: { scope, file, keyPath }` identifies the config file and key that supplied
+the value.
 For a Zod failure, `issue.zod` contains version-dependent Zod details outside the stable contract.
 CLI-only issues and error summaries omit `zod`.
 
@@ -1215,9 +1216,9 @@ code first, followed by an optional message and options.
 - `HackshStdinError` — standard input failures (`tty`, `empty`, `invalid-json`, `invalid-value`,
   `consumed`, `overlapping`, `aborted`, `input-error`). The error carries `reason`, a 1-based `line`
   for JSON Lines failures, and `issues` for schema failures. Each `StdinIssue` has a `message`
-  and optional `path` and `code`. Error summaries report these failures as `ValidationIssue`
-  entries with `reason: "invalid-value"` and the path as the `arg` label, or `stdin` if there is
-  no path. This error does not print usage.
+  and optional `path` and `code`. In an error summary with `kind: "stdin"`, each `StdinIssueSummary`
+  preserves those fields. String keys and numeric indices stay unchanged. Symbol path segments
+  become strings (for example, `"Symbol(key)"`) for JSON output. This error does not print usage.
 - `HackshConfigError` — config file failures (`read`, `parse`, `invalid-shape`). Summaries place
   `reason`, `file`, and, when known, `line` and `column` on the summary. The message does not
   include file contents. Summaries omit the cause. This error does not print usage.

@@ -23,6 +23,7 @@ export {
   type HackshStdinErrorOptions,
   type StdinErrorReason,
   type StdinIssue,
+  type StdinIssueSummary,
   type HackshUsageErrorOptions,
   type HackshUsageErrorReason,
   type HackshValidationErrorOptions,

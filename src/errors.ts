@@ -155,6 +155,12 @@ export interface StdinIssue {
   code?: string;
 }
 
+export interface StdinIssueSummary {
+  readonly message: string;
+  readonly path?: readonly (string | number)[];
+  readonly code?: string;
+}
+
 export interface HackshStdinErrorOptions extends ErrorOptions {
   reason: StdinErrorReason;
   /** 1-based line number for a JSON Lines failure. */
@@ -259,6 +265,11 @@ export type HackshErrorKind =
   | "validation"
   | "thrown";
 
+type ErrorSummaryKind =
+  | { readonly kind: "stdin"; readonly issues?: readonly StdinIssueSummary[] }
+  | { readonly kind: "validation"; readonly issues?: readonly ValidationIssue[] }
+  | { readonly kind: Exclude<HackshErrorKind, "stdin" | "validation">; readonly issues?: never };
+
 /**
  * Schema-free description of a thrown value.
  * hacksh puts `reason` and `route` here for `HackshUsageError`, `reason` and `prompt` here for `HackshPromptError`,
@@ -266,8 +277,7 @@ export type HackshErrorKind =
  * here for `HackshConfigError`.
  * The same property names on any other error, including a `cause`, stay in `properties`.
  */
-export interface HackshErrorSummary {
-  kind: HackshErrorKind;
+export type HackshErrorSummary = ErrorSummaryKind & {
   reason?: string;
   name: string;
   message: string;
@@ -281,10 +291,9 @@ export interface HackshErrorSummary {
   column?: number;
   stack?: string;
   cause?: unknown;
-  issues?: readonly ValidationIssue[];
   properties?: Readonly<Record<string, unknown>>;
   value?: unknown;
-}
+};
 
 function safeString(value: unknown, fallback: string): string {
   try {
@@ -340,27 +349,35 @@ function summarizeIssue(issue: ValidationIssue): ValidationIssue {
   };
 }
 
-function errorKind(error: Error): HackshErrorKind {
-  if (error instanceof HackshConfigError) return "config";
-  if (error instanceof HackshPromptError) return "prompt";
-  if (error instanceof HackshStdinError) return "stdin";
-  if (error instanceof HackshValidationError) return "validation";
-  if (error instanceof HackshUsageError) return "usage";
-  return "error";
+function summarizeStdinIssues(issues: readonly StdinIssue[]): StdinIssueSummary[] {
+  return issues.map(({ message, path, code }) => ({
+    message,
+    ...(path === undefined
+      ? {}
+      : { path: path.map((segment) => (typeof segment === "symbol" ? String(segment) : segment)) }),
+    ...(code === undefined ? {} : { code }),
+  }));
 }
 
-function summarizeStdinIssues(issues: readonly StdinIssue[]): ValidationIssue[] {
-  return issues.map(({ message, path }) => ({
-    reason: "invalid-value",
-    arg: path?.length ? path.map(String).join(".") : "stdin",
-    message,
-  }));
+function summarizeErrorKind(error: Error): ErrorSummaryKind {
+  if (error instanceof HackshStdinError) {
+    return error.issues === undefined
+      ? { kind: "stdin" }
+      : { kind: "stdin", issues: summarizeStdinIssues(error.issues) };
+  }
+  if (error instanceof HackshValidationError) {
+    return { kind: "validation", issues: error.issues.map(summarizeIssue) };
+  }
+  if (error instanceof HackshConfigError) return { kind: "config" };
+  if (error instanceof HackshPromptError) return { kind: "prompt" };
+  if (error instanceof HackshUsageError) return { kind: "usage" };
+  return { kind: "error" };
 }
 
 function summarizeErrorWithSeen(error: Error, seen: WeakMap<object, unknown>): HackshErrorSummary {
   const route = error instanceof HackshUsageError ? error.route : undefined;
   const summary: HackshErrorSummary = {
-    kind: errorKind(error),
+    ...summarizeErrorKind(error),
     name: safeString(readProperty(error, "name"), "Error"),
     message: safeString(readProperty(error, "message"), "[Unserializable error message]"),
     ...(route === undefined
@@ -392,12 +409,8 @@ function summarizeErrorWithSeen(error: Error, seen: WeakMap<object, unknown>): H
   } else if (error instanceof HackshStdinError) {
     summary.reason = error.reason;
     if (error.line !== undefined) summary.line = error.line;
-    if (error.issues !== undefined) summary.issues = summarizeStdinIssues(error.issues);
   } else if (error instanceof HackshUsageError) {
     if (error.reason !== undefined) summary.reason = error.reason;
-  }
-  if (error instanceof HackshValidationError) {
-    summary.issues = error.issues.map(summarizeIssue);
   }
 
   const reserved = new Set(["name", "message", "stack", "cause", "command", "issues"]);
@@ -412,7 +425,6 @@ function summarizeErrorWithSeen(error: Error, seen: WeakMap<object, unknown>): H
   if (error instanceof HackshStdinError) {
     reserved.add("reason");
     reserved.add("line");
-    reserved.add("issues");
   }
   if (error instanceof HackshConfigError) {
     reserved.add("reason");

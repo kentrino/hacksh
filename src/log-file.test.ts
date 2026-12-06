@@ -2,7 +2,7 @@ import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { defineCommand, HackshError, runCommand, runMain } from "./index.ts";
+import { defineCommand, HackshError, HackshStdinError, runCommand, runMain } from "./index.ts";
 import {
   combinePrinters,
   createFileLogPrinter,
@@ -70,6 +70,41 @@ describe("file and directory log destinations", () => {
       category: ["deploy"],
       message: "Deployed web",
       properties: { app: "web", env: "prod" },
+    });
+  });
+
+  it("preserves stdin issues when writing errors as JSON output and JSONL log properties", async () => {
+    const root = await makeTempDir();
+    const logPath = join(root, "app.jsonl");
+    const stdout: string[] = [];
+    const command = defineCommand({
+      name: "command",
+      run({ logger, output }) {
+        const error = new HackshStdinError("Invalid input", {
+          reason: "invalid-value",
+          issues: [{ message: "Invalid item", path: ["items", 0, Symbol("key")], code: "custom" }],
+        });
+        output.json(error);
+        logger.error("Could not read stdin", { error });
+      },
+    });
+
+    await expect(
+      runCommand(command, [], {
+        env: { NO_COLOR: "1" },
+        stdout: { isTTY: false, write: (chunk) => void stdout.push(chunk) },
+        stderr: { isTTY: false, write: () => undefined },
+        log: { file: logPath },
+      }),
+    ).resolves.toBe(0);
+
+    const expected = {
+      kind: "stdin",
+      issues: [{ message: "Invalid item", path: ["items", 0, "Symbol(key)"], code: "custom" }],
+    };
+    expect(JSON.parse(stdout.join(""))).toMatchObject(expected);
+    expect(JSON.parse(await readFile(logPath, "utf8"))).toMatchObject({
+      properties: { error: expected },
     });
   });
 

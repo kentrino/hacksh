@@ -433,6 +433,7 @@ import {
   type HackshValidationErrorOptions,
   type LogDestination,
   type LogLevel,
+  type StdinIssueSummary,
   type UsageErrorRoute,
   type UsageSummary,
   type ValidationIssue,
@@ -454,6 +455,8 @@ import type { OutputOptions } from "hacksh";
 import type { OutputOptions as PrinterOutputOptions } from "hacksh/printer";
 // @ts-expect-error ValidationIssue belongs to the main entry point
 import type { ValidationIssue as PrinterValidationIssue } from "hacksh/printer";
+// @ts-expect-error StdinIssueSummary belongs to the main entry point
+import type { StdinIssueSummary as PrinterStdinIssueSummary } from "hacksh/printer";
 // @ts-expect-error HackshErrorSummary belongs to the printer entry point
 import type { HackshErrorSummary as MainErrorSummary } from "hacksh";
 type Equal<A, B> =
@@ -476,8 +479,14 @@ type ExplainedIssue = Awaited<ReturnType<typeof explainCommand>>["issues"][numbe
 const validationContracts: [
   Equal<ValidationIssue, ExplainedIssue>,
   Equal<HackshValidationError["issues"], readonly ValidationIssue[]>,
-  Equal<HackshErrorSummary["issues"], readonly ValidationIssue[] | undefined>,
-] = [true, true, true];
+  Equal<Extract<HackshErrorSummary, { kind: "validation" }>["issues"], readonly ValidationIssue[] | undefined>,
+  Equal<Extract<HackshErrorSummary, { kind: "stdin" }>["issues"], readonly StdinIssueSummary[] | undefined>,
+  Equal<StdinIssueSummary, {
+    readonly message: string;
+    readonly path?: readonly (string | number)[];
+    readonly code?: string;
+  }>,
+] = [true, true, true, true, true];
 // @ts-expect-error a validation issue must supply a reason
 const missingReason: ValidationIssue = { arg: "<MODE>", message: "Invalid mode" };
 void [validationContracts, missingReason];

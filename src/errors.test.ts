@@ -21,6 +21,7 @@ import {
   type HackshUsageErrorReason,
   type PromptErrorDetails,
   type StdinIssue,
+  type StdinIssueSummary,
   type UsageErrorRoute,
   type ValidationIssue,
   type ValidationIssueReason,
@@ -53,8 +54,11 @@ describe("structured error exports", () => {
     expectTypeOf<ValidationIssue["config"]>().toEqualTypeOf<ConfigValueOrigin | undefined>();
     expectTypeOf<ValidationIssue["reason"]>().toEqualTypeOf<ValidationIssueReason>();
     expectTypeOf<HackshValidationError["issues"]>().toEqualTypeOf<readonly ValidationIssue[]>();
-    expectTypeOf<HackshErrorSummary["issues"]>().toEqualTypeOf<
+    expectTypeOf<Extract<HackshErrorSummary, { kind: "validation" }>["issues"]>().toEqualTypeOf<
       readonly ValidationIssue[] | undefined
+    >();
+    expectTypeOf<Extract<HackshErrorSummary, { kind: "stdin" }>["issues"]>().toEqualTypeOf<
+      readonly StdinIssueSummary[] | undefined
     >();
     expectTypeOf<ConfigValueOrigin>().toEqualTypeOf<
       Omit<Extract<ValueSource, { kind: "config" }>, "kind">
@@ -573,6 +577,28 @@ describe("error constructors", () => {
 
 describe("error summaries", () => {
   const command = defineCommand({ name: "tool" });
+
+  it("preserves structured stdin issues and serializes symbol path segments", () => {
+    const error = new HackshStdinError("Invalid input", {
+      reason: "invalid-value",
+      line: 2,
+      issues: [
+        { message: "Invalid item", path: ["items.list", 0, Symbol("key")], code: "invalid_type" },
+        { message: "Missing path" },
+        { message: "Empty path", path: [], code: "custom" },
+      ],
+    });
+
+    const summary = summarizeError(error);
+    expect(summary).toMatchObject({ kind: "stdin", reason: "invalid-value", line: 2 });
+    const issues = [
+      { message: "Invalid item", path: ["items.list", 0, "Symbol(key)"], code: "invalid_type" },
+      { message: "Missing path" },
+      { message: "Empty path", path: [], code: "custom" },
+    ];
+    expect(summary.issues).toStrictEqual(issues);
+    expect(JSON.parse(JSON.stringify(summary))).toMatchObject({ issues });
+  });
 
   it("promotes prompt reason and prompt, and leaves the same names on other errors", () => {
     const prompt = new HackshPromptError("stopped", {

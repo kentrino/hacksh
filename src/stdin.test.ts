@@ -10,7 +10,6 @@ import {
   runCommand,
   type CommandContext,
   type Exec,
-  type StdinIssue,
 } from "./index.ts";
 import type { EmptyArgs } from "./schema.ts";
 import { createPrettyPrinter } from "./pretty.ts";
@@ -122,7 +121,7 @@ describe("context stdin", () => {
       expect(summary).toMatchObject({
         kind: "stdin",
         reason: "invalid-value",
-        issues: [{ reason: "invalid-value", arg: "count" }],
+        issues: [{ path: ["count"], code: "invalid_type" }],
       });
       expect(summary.properties).toBeUndefined();
       expect(JSON.stringify(summary)).not.toContain("secret-token");
@@ -137,19 +136,6 @@ describe("context stdin", () => {
       expect((error as HackshStdinError).line).toBeUndefined();
       await expect(inherited(exec)).resolves.toMatchObject({ status: "succeeded" });
     });
-  });
-
-  it("summarizes stdin issues without a path as stdin failures", () => {
-    expectTypeOf<HackshStdinError["issues"]>().toEqualTypeOf<readonly StdinIssue[] | undefined>();
-    const error = new HackshStdinError("Invalid value on standard input", {
-      reason: "invalid-value",
-      issues: [{ message: "Missing path" }, { message: "Empty path", path: [], code: "custom" }],
-    });
-
-    expect(summarizeError(error).issues).toEqual([
-      { reason: "invalid-value", arg: "stdin", message: "Missing path" },
-      { reason: "invalid-value", arg: "stdin", message: "Empty path" },
-    ]);
   });
 
   it("splits lines on LF and CRLF, including chunk and UTF-8 boundaries", async () => {
@@ -472,15 +458,17 @@ describe("context stdin", () => {
     );
   });
 
-  it("reports stdin failures without usage", async () => {
+  it("reports stdin validation failures with a readable path and without usage", async () => {
+    const schema = z.object({ items: z.array(z.number({ error: "Expected a number" })) });
     const result = await runTestCommand(
       defineCommand({
         name: "command",
         async run({ stdin }) {
-          await stdin.readJson();
+          await collect(stdin.readJsonLines(schema));
         },
       }),
       [],
+      { stdin: '{"items":[1]}\n{"items":["bad"]}\n' },
     );
     expect(result.exitCode).toBe(1);
     expect(result.error).toBeInstanceOf(HackshStdinError);
@@ -488,7 +476,13 @@ describe("context stdin", () => {
     expect(result.events.map((event) => event.type)).toEqual(["error"]);
     expect(result.events[0]).toMatchObject({
       type: "error",
-      error: { kind: "stdin", reason: "empty", name: "HackshStdinError" },
+      error: {
+        kind: "stdin",
+        reason: "invalid-value",
+        name: "HackshStdinError",
+        line: 2,
+        issues: [{ message: "Expected a number", path: ["items", 0], code: "invalid_type" }],
+      },
     });
 
     const stderr: string[] = [];
@@ -498,16 +492,12 @@ describe("context stdin", () => {
       stdout: { write: () => undefined },
       stderr: { write: (value) => void stderr.push(String(value)) },
     });
-    void pretty.print({
-      type: "error",
-      error: summarizeError(
-        new HackshStdinError("Invalid JSON on line 2", { reason: "invalid-json", line: 2 }),
-      ),
-    });
+    for (const event of result.events) await pretty.print(event);
     const text = stderr.join("");
-    expect(text).toContain("Invalid JSON on line 2");
-    expect(text).toContain("reason: invalid-json");
+    expect(text).toContain("Invalid value on line 2");
+    expect(text).toContain("reason: invalid-value");
     expect(text).toContain("line: 2");
+    expect(text).toContain("items.0: Expected a number");
     expect(text).not.toContain("Usage");
   });
 
