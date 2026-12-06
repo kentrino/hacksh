@@ -35,7 +35,7 @@ import {
 } from "./parser.ts";
 import {
   createPrintQueue,
-  resolveOutputMode,
+  resolveTerminalMode,
   type Printer,
   type PrintQueue,
   type TerminalInput,
@@ -54,8 +54,6 @@ import type {
   ValueExplanation,
 } from "./provenance.ts";
 import { showUsage } from "./usage.ts";
-
-export type { OutputOptions } from "./output.ts";
 
 interface CommandSegment {
   command: AnyCommandDef;
@@ -518,11 +516,11 @@ function prepareOutput(
 ): PreparedOutput {
   const envPrefix = commandEnvPrefix(root.name);
   const input = options.stdin ?? process.stdin;
-  const mode = resolveOutputMode({
+  const mode = resolveTerminalMode({
     env,
-    inputIsTTY: input.isTTY,
-    outputIsTTY: (options.stdout ?? process.stdout).isTTY,
-    errorOutputIsTTY: (options.stderr ?? process.stderr).isTTY,
+    stdinIsTTY: input.isTTY,
+    stdoutIsTTY: (options.stdout ?? process.stdout).isTTY,
+    stderrIsTTY: (options.stderr ?? process.stderr).isTTY,
   });
   const logLevel = resolveLogLevel(options.logLevel, env, envPrefix);
   const logDestinations = resolveLogDestinations(options.log, env, envPrefix);

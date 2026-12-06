@@ -1,6 +1,6 @@
 ---
 name: verify-hacksh
-description: Prove hacksh behavior the way a library user sees it, by writing a small consumer CLI against the working-tree source and running it as a real process (argv, env, exit code, stdout, stderr, and a PTY for interactive prompts). Use when verifying a change to parsing, help, subcommands, output modes, logging, prompts, or errors in hacksh, or when reproducing a reported CLI behavior.
+description: Prove hacksh behavior the way a library user sees it, by writing a small consumer CLI against the working-tree source and running it as a real process (argv, env, exit code, stdout, stderr, and a PTY for interactive prompts). Use when verifying a change to parsing, help, subcommands, terminal modes, logging, prompts, or errors in hacksh, or when reproducing a reported CLI behavior.
 ---
 
 # Verify hacksh

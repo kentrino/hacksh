@@ -3,7 +3,7 @@ import xterm from "@xterm/headless";
 import { describe, expect, it } from "vite-plus/test";
 import {
   createPrettyPrinter,
-  resolveOutputMode,
+  resolveTerminalMode,
   type AutocompletePromptState,
   type PrintEvent,
   type WaitPromptState,
@@ -76,7 +76,7 @@ function sharedTerminal() {
 const noColor = { stdout: false, stderr: false };
 const allColor = { stdout: true, stderr: true };
 
-describe("output mode", () => {
+describe("terminal mode", () => {
   it.each([
     ["outside CI on terminals", {}, [true, true, true], [true, allColor]],
     ["in CI", { CI: "1" }, [true, true, true], [false, noColor]],
@@ -98,8 +98,8 @@ describe("output mode", () => {
       [false, noColor],
     ],
   ] as const)("resolves %s", (_name, env, ttys, expected) => {
-    const [inputIsTTY, outputIsTTY, errorOutputIsTTY] = ttys;
-    expect(resolveOutputMode({ env, inputIsTTY, outputIsTTY, errorOutputIsTTY })).toEqual({
+    const [stdinIsTTY, stdoutIsTTY, stderrIsTTY] = ttys;
+    expect(resolveTerminalMode({ env, stdinIsTTY, stdoutIsTTY, stderrIsTTY })).toEqual({
       interactive: expected[0],
       color: expected[1],
     });
@@ -116,11 +116,11 @@ describe("output mode", () => {
     );
 
     expect(
-      resolveOutputMode({
+      resolveTerminalMode({
         env,
-        inputIsTTY: true,
-        outputIsTTY: true,
-        errorOutputIsTTY: true,
+        stdinIsTTY: true,
+        stdoutIsTTY: true,
+        stderrIsTTY: true,
       }),
     ).toEqual({ interactive: true, color: allColor });
   });

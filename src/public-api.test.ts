@@ -42,6 +42,7 @@ import type { AutocompleteOptions, Prompter, SelectOption, SelectOptions } from 
 import type { EmptyArgs } from "./schema.ts";
 import {
   createPrettyPrinter,
+  resolveTerminalMode,
   type AutocompletePromptState,
   type ExecPrintEvent,
   type Printer,
@@ -51,12 +52,13 @@ import {
   type LogPrintEvent,
   type LogProperties,
   type LogRecord,
-  type OutputMode,
   type PrettyPrinterOptions,
   type PrintEvent,
   type PromptPrintEvent,
   type PromptState,
+  type ResolveTerminalModeOptions,
   type TerminalInput,
+  type TerminalMode,
   type TerminalOutput,
   type UsageOptionSummary,
 } from "./printer-api.ts";
@@ -816,12 +818,31 @@ describe("public usage API", () => {
     }
   });
 
-  it("exposes stable output selection contracts", () => {
-    expectTypeOf<OutputMode>().toEqualTypeOf<{
+  it("exposes terminal mode separately from printer and run options", () => {
+    expectTypeOf<TerminalMode>().toEqualTypeOf<{
       readonly interactive: boolean;
       readonly color: { stdout: boolean; stderr: boolean };
     }>();
-    expectTypeOf<RunCommandOptions["unicode"]>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<ResolveTerminalModeOptions>().toEqualTypeOf<{
+      readonly env?: Readonly<Record<string, string | undefined>>;
+      readonly stdinIsTTY?: boolean;
+      readonly stdoutIsTTY?: boolean;
+      readonly stderrIsTTY?: boolean;
+    }>();
+    expectTypeOf(resolveTerminalMode).toEqualTypeOf<
+      (options?: ResolveTerminalModeOptions) => TerminalMode
+    >();
+    type RunOutputFields = {
+      env?: Readonly<Record<string, string | undefined>>;
+      log?: LogDestination | readonly LogDestination[];
+      logLevel?: MainLogLevel;
+      stdin?: TerminalInput;
+      stdout?: TerminalOutput;
+      stderr?: TerminalOutput;
+      unicode?: boolean;
+    };
+    expectTypeOf<Pick<RunCommandOptions, keyof RunOutputFields>>().toEqualTypeOf<RunOutputFields>();
+    expectTypeOf<Pick<RunMainOptions, keyof RunOutputFields>>().toEqualTypeOf<RunOutputFields>();
     expectTypeOf<PrettyPrinterOptions>().toEqualTypeOf<{
       color: boolean | { stdout: boolean; stderr: boolean };
       unicode: boolean;

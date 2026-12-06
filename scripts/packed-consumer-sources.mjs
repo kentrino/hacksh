@@ -12,7 +12,7 @@ import {
   HackshError,
   HackshValidationError,
 } from ${JSON.stringify(packageSpecifier)};
-import { createPrettyPrinter } from ${JSON.stringify(packageSpecifier + "/printer")};
+import { createPrettyPrinter, resolveTerminalMode } from ${JSON.stringify(packageSpecifier + "/printer")};
 class AppError extends HackshError {}
 async function verifyPhaseTwo(label, phaseCommand) {
   const usage = renderUsage(phaseCommand);
@@ -280,7 +280,8 @@ await showUsage(legacyCommand, {
 if (writes.length !== 1 || writes[0] !== usage) throw new Error("usage APIs diverged");
 const main = (argv = process.argv.slice(2)) => runMain(command, { argv });
 if (process.argv.slice(2)[0] === "__standalone-help__") {
-  await showUsage(command, { printer: createPrettyPrinter({ color: false }) });
+  const { color } = resolveTerminalMode({ stdoutIsTTY: false, stderrIsTTY: false });
+  await showUsage(command, { printer: createPrettyPrinter({ color }) });
 } else if (process.argv.slice(2)[0] === "__custom-printer__") {
   const events = [];
   await runMain(defineCommand({
@@ -417,10 +418,17 @@ import {
 } from "hacksh";
 import {
   createPrettyPrinter,
+  resolveTerminalMode,
   type ExecPrintEvent,
   type PrintEvent,
   type Printer,
+  type ResolveTerminalModeOptions,
+  type TerminalMode,
 } from "hacksh/printer";
+// @ts-expect-error OutputOptions is not exported from the main entry point
+import type { OutputOptions } from "hacksh";
+// @ts-expect-error OutputOptions is not exported from the printer entry point
+import type { OutputOptions as PrinterOutputOptions } from "hacksh/printer";
 type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 const schema = z.object({
@@ -675,8 +683,14 @@ const execCommand = defineCommand({
 const execFailure = (error: unknown): ExecFailure | undefined =>
   error instanceof HackshExecError ? error.result : undefined;
 const promptReason: HackshPromptErrorReason = "non-interactive";
+const terminalOptions: ResolveTerminalModeOptions = {
+  stdinIsTTY: false,
+  stdoutIsTTY: true,
+  stderrIsTTY: false,
+};
+const terminalMode: TerminalMode = resolveTerminalMode(terminalOptions);
 const pretty: Printer = createPrettyPrinter({
-  color: false,
+  color: terminalMode.color,
   unicode: true,
   stdout: { write: (_text) => undefined },
   stderr: { write: (_text) => undefined },

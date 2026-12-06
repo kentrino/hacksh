@@ -2,10 +2,10 @@ import type { LogDestination } from "./log-file.ts";
 import type { LogLevel } from "./logger.ts";
 import { createPrettyPrinter } from "./pretty.ts";
 import {
-  resolveOutputMode,
-  type OutputMode,
+  resolveTerminalMode,
   type Printer,
   type TerminalInput,
+  type TerminalMode,
   type TerminalOutput,
 } from "./printer.ts";
 
@@ -41,18 +41,18 @@ function consoleWriter(method: "log" | "error", stream: TerminalOutput): Termina
 export function selectOutputPrinter(
   options: OutputOptions,
   override?: Printer,
-  resolvedMode?: OutputMode,
+  resolvedMode?: TerminalMode,
 ): Printer {
   const stdin = options.stdin ?? process.stdin;
   const stdout = options.stdout ?? process.stdout;
   const stderr = options.stderr ?? process.stderr;
   const mode =
     resolvedMode ??
-    resolveOutputMode({
+    resolveTerminalMode({
       env: options.env,
-      inputIsTTY: stdin.isTTY,
-      outputIsTTY: stdout.isTTY,
-      errorOutputIsTTY: stderr.isTTY,
+      stdinIsTTY: stdin.isTTY,
+      stdoutIsTTY: stdout.isTTY,
+      stderrIsTTY: stderr.isTTY,
     });
   if (override) return override;
 

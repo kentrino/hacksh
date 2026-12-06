@@ -1,6 +1,8 @@
 # Output
 
-Each invocation resolves one output mode before routing. A non-empty `CI` value turns color and interaction off without changing the renderer. The built-in renderer writes help, version, and command results to stdout. It writes logs, errors, and `exec` events to stderr.
+Each invocation resolves one terminal mode before routing. A non-empty `CI` value turns color and interaction off without changing the renderer. The built-in renderer writes help, version, and command results to stdout. It writes logs, errors, and `exec` events to stderr.
+
+For wrappers, `resolveTerminalMode({ env, stdinIsTTY, stdoutIsTTY, stderrIsTTY })` from `hacksh/printer` returns the `TerminalMode` with `interactive` and per-stream `color` flags.
 
 `output.json(value)` sends an `output` event with `kind: "json"` to the invocation's `Printer`. The built-in renderer writes the indented value to stdout without an event envelope, including under `CI` and when stdout is not a TTY.
 

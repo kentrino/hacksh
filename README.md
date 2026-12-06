@@ -587,7 +587,7 @@ domain functions separate from the handler. `runMain` reports thrown `HackshErro
 stderr and rethrows other exceptions.
 Output that was written before a failure stays written. Like logger calls,
 `output` calls do not need to be awaited and are drained before execution finishes. Writing to
-`process.stdout` or `console.log` directly bypasses the printer, the output mode, and any `stdout`
+`process.stdout` or `console.log` directly bypasses the printer, the terminal mode, and any `stdout`
 writer given to `runMain` or `runCommand`.
 
 ### Structured logging
@@ -651,7 +651,7 @@ finishes. A printer failure rejects the invocation without changing a successful
 
 Every `run` context has a `prompt` with `select`, `autocomplete`, `confirm`, and `text` methods. Interactive input
 is separate from `logger`: prompts share the invocation's selected printer, serialized output queue,
-terminal lock, output mode, and abort signal.
+terminal lock, terminal mode, and abort signal.
 
 ```ts
 const deploy = defineCommand({
@@ -879,20 +879,20 @@ Other `HackshError` instances exit with 1, or 130 for a cancelled prompt.
 
 ## Output
 
-`runMain` and `runCommand` resolve one output mode before command routing, parsing, or execution.
-The output mode controls color and interaction. Neither setting `CI` nor piping stdout changes
+`runMain` and `runCommand` resolve one terminal mode before command routing, parsing, or execution.
+The terminal mode controls color and interaction. Neither setting `CI` nor piping stdout changes
 the renderer.
 
 The built-in renderer writes command results, help, and version to stdout. It writes logs, errors,
 and `exec` events to stderr, so a pipe such as `my-cli | jq` receives command results while logs
 remain visible on the terminal. Direct writes such as `console.log` bypass the printer.
 
-The resolved `OutputMode` has `interactive` and `color` fields. Interaction is enabled only when
+The resolved `TerminalMode` has `interactive` and `color` fields. Interaction is enabled only when
 `CI` is unset or empty and both stdin and stdout are TTYs. `color` has a `stdout` flag and a
 `stderr` flag. Each flag is enabled only when `CI` is unset or empty, `NO_COLOR` is unset or empty,
 and that stream is a TTY. Logs stay colored on the terminal when stdout is redirected and `CI` is
-unset. `env`, `stdin`, `stdout`, and `stderr` can be supplied in execution options for embedded or
-tested invocations.
+unset. `RunMainOptions` and `RunCommandOptions` accept `env`, `stdin`, `stdout`, and `stderr` for
+embedded or tested invocations.
 Custom `stdin` values implement the readable-stream operations `on`, `removeListener`, `resume`,
 and `pause`. `isTTY`, `isRaw`, `readableFlowing`, and `setRawMode` describe optional terminal
 capabilities. A stream without those readable operations fails with an `input-error` if prompting
@@ -924,7 +924,7 @@ block. All six log levels are displayed by default.
 ```
 
 Text output uses Unicode symbols by default. Set `unicode: false` on `runMain` or `runCommand` for
-ASCII marks and bars. Color follows the output mode. Each event is colored only when its stream
+ASCII marks and bars. Color follows the terminal mode. Each event is colored only when its stream
 flag is on. Any non-empty `NO_COLOR` disables color, and so does a non-empty `CI`. Unicode
 selection does not change `output.json`. An invocation does not add automatic start or end
 messages. The renderer presents only the semantic events that the command emits.
@@ -1090,8 +1090,9 @@ drained before `runCommand` or `runMain` completes or exits. A printer rejection
 Use `createPrettyPrinter({ color, unicode, stdout, stderr })` to reuse the built-in text
 renderer with custom writable targets. `color` is one boolean or a `{ stdout, stderr }` pair.
 The renderer has no public theme API. Replacing the fixed presentation requires a custom `Printer`.
-`resolveOutputMode({ env, inputIsTTY, outputIsTTY, errorOutputIsTTY })` exposes the selection
-contract for wrappers. It honors `CI` and `NO_COLOR`.
+Wrappers can import `resolveTerminalMode` from `hacksh/printer`. It accepts
+`ResolveTerminalModeOptions` (`env`, `stdinIsTTY`, `stdoutIsTTY`, and `stderrIsTTY`) and returns a
+`TerminalMode`. It honors `CI` and `NO_COLOR`.
 
 ### Standalone parsing and help
 

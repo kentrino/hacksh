@@ -1,4 +1,4 @@
-export { eventStream, resolveOutputMode } from "./printer.ts";
+export { eventStream, resolveTerminalMode } from "./printer.ts";
 export { createPrettyPrinter } from "./pretty.ts";
 export { filterLogPrinter } from "./logger.ts";
 export {
@@ -24,7 +24,6 @@ export type {
   ExecOutputPrintEvent,
   ExecPrintEvent,
   LogPrintEvent,
-  OutputMode,
   OutputPrintEvent,
   OutputWriter,
   Printer,
@@ -36,9 +35,10 @@ export type {
   SelectPromptState,
   PrintEvent,
   PrintStream,
-  ResolveOutputModeOptions,
+  ResolveTerminalModeOptions,
   StreamColors,
   TerminalInput,
+  TerminalMode,
   TerminalOutput,
   TextPromptState,
   UsagePrintEvent,

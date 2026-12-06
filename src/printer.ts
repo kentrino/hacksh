@@ -10,16 +10,16 @@ export interface StreamColors {
   stderr: boolean;
 }
 
-export interface OutputMode {
+export interface TerminalMode {
   readonly interactive: boolean;
   readonly color: StreamColors;
 }
 
-export interface ResolveOutputModeOptions {
+export interface ResolveTerminalModeOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
-  readonly inputIsTTY?: boolean;
-  readonly outputIsTTY?: boolean;
-  readonly errorOutputIsTTY?: boolean;
+  readonly stdinIsTTY?: boolean;
+  readonly stdoutIsTTY?: boolean;
+  readonly stderrIsTTY?: boolean;
 }
 
 function readEnvironment(
@@ -37,18 +37,18 @@ function isTruthyEnv(value: string | undefined): boolean {
   return value !== undefined && value !== "";
 }
 
-/** Resolve output behavior once, before command routing or argument parsing. */
-export function resolveOutputMode(options: ResolveOutputModeOptions = {}): OutputMode {
+/** Resolve terminal interactivity and color before command routing or argument parsing. */
+export function resolveTerminalMode(options: ResolveTerminalModeOptions = {}): TerminalMode {
   const env = options.env ?? process.env;
   const ci = isTruthyEnv(readEnvironment(env, "CI"));
   const noColor = isTruthyEnv(readEnvironment(env, "NO_COLOR"));
-  const inputIsTTY = options.inputIsTTY ?? process.stdin.isTTY === true;
-  const outputIsTTY = options.outputIsTTY ?? process.stdout.isTTY === true;
-  const errorOutputIsTTY = options.errorOutputIsTTY ?? process.stderr.isTTY === true;
+  const stdinIsTTY = options.stdinIsTTY ?? process.stdin.isTTY === true;
+  const stdoutIsTTY = options.stdoutIsTTY ?? process.stdout.isTTY === true;
+  const stderrIsTTY = options.stderrIsTTY ?? process.stderr.isTTY === true;
   const colorable = !ci && !noColor;
   return {
-    interactive: !ci && inputIsTTY && outputIsTTY,
-    color: { stdout: colorable && outputIsTTY, stderr: colorable && errorOutputIsTTY },
+    interactive: !ci && stdinIsTTY && stdoutIsTTY,
+    color: { stdout: colorable && stdoutIsTTY, stderr: colorable && stderrIsTTY },
   };
 }
 

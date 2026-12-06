@@ -264,7 +264,7 @@ describe("invocation output selection", () => {
     expect(stdout.join("")).toBe('{\n  "ready": true,\n  "count": "2"\n}\n');
   });
 
-  it("resolves output mode only once per invocation", async () => {
+  it("resolves terminal mode only once per invocation", async () => {
     const reads = new Map<PropertyKey, number>();
     const env = new Proxy<Record<string, string | undefined>>(
       {},
