@@ -10,9 +10,8 @@ import {
   parseArgs,
   resolveAppPaths,
   runCommand,
+  runMain,
   type LoadedConfig,
-  type RunCommandOptions,
-  type RunMainOptions,
 } from "./index.ts";
 import { summarizeError } from "./errors.ts";
 import { runTestCommand } from "./testing.ts";
@@ -473,13 +472,17 @@ describe("config precedence", () => {
 });
 
 describe("runCommand config", () => {
-  it("accepts only opt-in or preloaded layers across invocation APIs", () => {
-    type ConfigOption = true | LoadedConfig | undefined;
-    expectTypeOf<RunCommandOptions["config"]>().toEqualTypeOf<ConfigOption>();
-    expectTypeOf<RunMainOptions["config"]>().toEqualTypeOf<ConfigOption>();
-    expectTypeOf<
-      NonNullable<Parameters<typeof runTestCommand>[2]>["config"]
-    >().toEqualTypeOf<ConfigOption>();
+  it("accepts config search options without a top-level cwd across invocation APIs", () => {
+    type ConfigOption = boolean | LoadedConfig | { cwd?: string } | undefined;
+    type CommandOptions = NonNullable<Parameters<typeof runCommand>[2]>;
+    type MainOptions = NonNullable<Parameters<typeof runMain>[1]>;
+    type TestOptions = NonNullable<Parameters<typeof runTestCommand>[2]>;
+    expectTypeOf<CommandOptions["config"]>().toEqualTypeOf<ConfigOption>();
+    expectTypeOf<MainOptions["config"]>().toEqualTypeOf<ConfigOption>();
+    expectTypeOf<TestOptions["config"]>().toEqualTypeOf<ConfigOption>();
+    expectTypeOf<CommandOptions>().not.toHaveProperty("cwd");
+    expectTypeOf<MainOptions>().not.toHaveProperty("cwd");
+    expectTypeOf<TestOptions>().not.toHaveProperty("cwd");
   });
 
   it("keeps root options at the root and nests subcommand options", async () => {
@@ -531,17 +534,29 @@ describe("runCommand config", () => {
           profile = args.profile;
         },
       });
-      await runCommand(command, [], { cwd: project, homeDir: home, env: {} });
+      await runCommand(command, [], { homeDir: home, env: {} });
       expect(profile).toBe("fallback");
 
-      profile = "";
-      await runCommand(command, [], {
-        cwd: project,
-        homeDir: home,
-        env: {},
-        config: true,
-      });
+      const options = { homeDir: home, env: {}, config: { cwd: project } };
+      await runCommand(command, [], options);
       expect(profile).toBe(SECRET);
+
+      profile = "";
+      expect((await runTestCommand(command, [], options)).exitCode).toBe(0);
+      expect(profile).toBe(SECRET);
+
+      const previousExitCode = process.exitCode;
+      const exit = vi.spyOn(process, "exit").mockImplementation((code) => {
+        throw new Error(`Unexpected process exit: ${code}`);
+      });
+      try {
+        profile = "";
+        await runMain(command, { ...options, argv: [] });
+        expect(profile).toBe(SECRET);
+      } finally {
+        exit.mockRestore();
+        process.exitCode = previousExitCode;
+      }
 
       let ran = false;
       const helped = defineCommand({
@@ -553,18 +568,8 @@ describe("runCommand config", () => {
         },
       });
       await writeFile(join(project, "hacksh-cfg.config.json"), `{\n  "token": "${SECRET}"\n`);
-      const help = await runTestCommand(helped, ["--help"], {
-        cwd: project,
-        homeDir: home,
-        env: {},
-        config: true,
-      });
-      const version = await runTestCommand(helped, ["--version"], {
-        cwd: project,
-        homeDir: home,
-        env: {},
-        config: true,
-      });
+      const help = await runTestCommand(helped, ["--help"], options);
+      const version = await runTestCommand(helped, ["--version"], options);
       expect(ran).toBe(false);
       expect(help.exitCode).toBe(0);
       expect(help.error).toBeUndefined();
@@ -573,6 +578,47 @@ describe("runCommand config", () => {
       expect(JSON.stringify(version.events)).not.toContain(SECRET);
     });
   });
+
+  it("defaults config search to the process cwd and skips file I/O for preloaded or disabled config", async () => {
+    await withTemp(async (project) => {
+      const file = join(project, "hacksh-cfg.config.json");
+      await writeFile(file, JSON.stringify({ profile: "from-disk" }));
+      const profiles: string[] = [];
+      const command = defineCommand({
+        name: "hacksh-cfg",
+        args: z.object({ profile: z.string().default("fallback") }),
+        run: ({ args }) => {
+          profiles.push(args.profile);
+        },
+      });
+      const options = { homeDir: project, env: {} };
+      const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+      try {
+        await runCommand(command, [], { ...options, config: true });
+        await runTestCommand(command, [], { ...options, config: true });
+        await runCommand(command, [], { ...options, config: {} });
+        expect(profiles).toEqual(["from-disk", "from-disk", "from-disk"]);
+
+        const loaded = await loadConfig({ ...options, name: "hacksh-cfg" });
+        await writeFile(file, "{");
+        await runCommand(command, [], { ...options, config: loaded });
+        await runCommand(command, [], { ...options, config: false });
+        expect(profiles.slice(3)).toEqual(["from-disk", "fallback"]);
+      } finally {
+        cwd.mockRestore();
+      }
+    });
+  });
+
+  it.each<[unknown]>([[null], ["true"], [[]], [{ layers: undefined }], [{ cwd: null }]])(
+    "rejects invalid config options: %j",
+    async (config) => {
+      const command = defineCommand({ name: "hacksh-cfg", run() {} });
+      await expect(runCommand(command, [], { config: config as LoadedConfig })).rejects.toThrow(
+        TypeError,
+      );
+    },
+  );
 
   it("preserves root app paths when copying a child command's context", async () => {
     let configPath: string | undefined;
@@ -674,8 +720,7 @@ describe("runCommand config", () => {
       });
       await expect(
         runCommand(nameless, [], {
-          config: true,
-          cwd: project,
+          config: { cwd: project },
           homeDir: root,
           env: {},
         }),
@@ -695,8 +740,7 @@ describe("runCommand config", () => {
         run: () => 0,
       });
       const result = await runTestCommand(command, [], {
-        config: true,
-        cwd: project,
+        config: { cwd: project },
         homeDir: home,
         env: {},
       });

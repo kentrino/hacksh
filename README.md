@@ -255,13 +255,14 @@ MY_CLI_DEPLOY_TARGET=prod MY_CLI_DEPLOY_DRY_RUN=true GITHUB_TOKEN=t my-cli deplo
 
 ### Config files
 
-Config files are off until an invocation opts in. `runCommand` and `runMain`
-accept `config: true`, or a `LoadedConfig` when the caller already has the layers. `parseArgs`
-accepts only `LoadedConfig` and does not read files. When running a command, help and version
-return before any config file is read.
+`runCommand`, `runMain`, and `runTestCommand` only load config files when you opt in.
+Pass `config: true` to search from `process.cwd()` or `config: { cwd: repoRoot }` to start at a
+specific directory. Omit `config` or pass `config: false` to disable loading. Pass a `LoadedConfig`
+to use preloaded layers without file I/O. `parseArgs` accepts only `LoadedConfig` and does not read
+files. When running a command, help and version return before any config file is read.
 
 ```ts
-await runCommand(main, process.argv.slice(2), { config: true });
+await runCommand(main, process.argv.slice(2), { config: { cwd: repoRoot } });
 ```
 
 With a root command named `my-cli`, hacksh looks for `my-cli.config.json` in `cwd` and walks up
@@ -275,8 +276,8 @@ files are not merged. The user file is `config.json` in the app config directory
 `os.homedir()` for the default home directory. An explicit `env` replaces `process.env` for
 app path variables. Pass `env: {}` to ignore XDG and Windows app-data variables.
 
-With `config: true`, set `cwd`, `homeDir`, `platform`, and `env` on the invocation options to
-override the process defaults.
+Set `homeDir`, `platform`, and `env` on the invocation options to override the defaults.
+When calling `loadConfig` directly, pass `cwd` as `loadConfig({ name, cwd })`.
 
 Layers come back as `{ scope, file, data }` with the project layer before the user layer. hacksh
 does not merge those objects. Each named option takes the first layer that has its key. The default

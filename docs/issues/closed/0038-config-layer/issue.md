@@ -34,7 +34,7 @@ theme: new-feature
 
 `loadConfig` はプロジェクト設定を `cwd` から親へ辿り、最初の `<name>.config.json` で止まる。`cwd` が `homeDir` の中なら `homeDir` まで、外ならファイルシステムのルートまでである。ユーザー設定はアプリの config ディレクトリにある `config.json` である。対応形式は JSON のみ。`layers` はプロジェクト、ユーザーの順で、オブジェクトへはマージしない。
 
-`runCommand` / `runMain` で `config` を省略すると設定ファイルは読まない。`true` の場合はルートコマンドの `name` と呼び出しオプションの `cwd` / `homeDir` / `platform` / `env` で探索する。`LoadedConfig` を渡すと設定ファイルは読まない。読み込みはルーティング後、引数検証前に行う。`runCommand` と `runMain` は `--help` と `--version` のとき読み込まない。優先順位は CLI、環境変数、プロジェクト設定、ユーザー設定、スキーマ既定値で、配列とオブジェクトはオプション単位で置き換わる。未知のキーは無視する。位置引数は設定ファイルから埋めない。
+`runCommand` / `runMain` / `runTestCommand` で `config` を省略するか `false` を渡すと設定ファイルは読まない。`config: true` は `process.cwd()` から、`config: { cwd }` は指定したディレクトリから探索する。`homeDir` / `platform` / `env` は呼び出しオプションで指定する。`LoadedConfig` を渡すと設定ファイルは読まない。読み込みはルーティング後、引数検証前に行う。コマンド実行時は `--help` と `--version` のとき読み込まない。優先順位は CLI、環境変数、プロジェクト設定、ユーザー設定、スキーマ既定値で、配列とオブジェクトはオプション単位で置き換わる。未知のキーは無視する。位置引数は設定ファイルから埋めない。
 
 `.meta({ config: false })` は設定対象から外し、`.meta({ config: "auth.token" })` はキーパスを指定する。省略時はルート名を除いたサブコマンド名とオプションキーである。同じキーパス、またはサブコマンド名と衝突するキーは、config を有効にしたときに `TypeError` になる。
 

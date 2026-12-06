@@ -12,6 +12,7 @@ A hacksh CLI parses argv against its Zod object schema: named options (with keba
 - `version` prints the version.
 - `validation-error` reports issues by CLI name (`<TARGET>`, `--env`) and appends usage.
 - `args-environment` fills named options from `<ROOT>_<SUBCOMMAND...>_<OPTION>` variables (`DEMO_DEPLOY_ENV`, `DEMO_DEPLOY_DRY_RUN`); CLI arguments win, and help shows `(Env: NAME)`.
+- `args-config` fills named options from config files when the invocation opts in with `config: true` or `config: { cwd }`.
 
 ## How to get to it (user POV)
 
@@ -31,6 +32,7 @@ Preconditions:
 - **Boolean forms.** Run with `--dryRun`, `--dry-run=false`, and `--no-dry-run` under separate labels. `RESULT` shows `dryRun` `true`, `false`, `false`. Run with `--no-dry-run=false` and `--expect-code 1`; stderr names `--no-dry-run`.
 - **Help.** Run `D --label deploy-help --env NO_COLOR=1 --expect-code 0 -- CLI deploy --help`. stdout contains `USAGE deploy [OPTIONS] <TARGET> [FILES...]`, `TARGET  Target (Choices: web, api) (Required)`, `-e, --env=<ENV>  Environment (Choices: staging, production) (Default: staging) (Env: DEMO_DEPLOY_ENV)`, and `--[no-]dry-run  Skip side effects (Default: false) (Env: DEMO_DEPLOY_DRY_RUN)`. stderr is empty.
 - **Environment.** Run `D --label env-sets --env NO_COLOR=1 --env DEMO_DEPLOY_ENV=production --env DEMO_DEPLOY_DRY_RUN=true --expect-code 0 -- CLI deploy api`. `RESULT` shows `"env":"production","dryRun":true`. Add `-e staging --no-dry-run` and `RESULT` shows `"env":"staging","dryRun":false`. With `--env DEMO_DEPLOY_DRY_RUN=yes` and `--expect-code 1`, stderr shows `DEMO_DEPLOY_DRY_RUN: expects true or false` and never the value.
+- **Config.** Write `{"deploy":{"env":"production"}}` to `demo.config.json` in an isolated project directory. Pass `config: { cwd: project }` to `runMain` in the consumer, where `project` is that directory's absolute path. Run `D --label config-sets --expect-code 0 -- CLI deploy api` and check for `"env":"production"` in `RESULT`. Repeat with `config: false` and expect `"env":"staging"`. Replace the config file with invalid JSON, re-enable config, and run `CLI deploy --help` with `--expect-code 0` to check that help skips loading.
 - **Version.** Run `D --label version --env NO_COLOR=1 --expect-code 0 -- CLI --version`. stdout is `●  1.0.0`.
 - **Validation error.** Run `D --label deploy-bad-enum --env NO_COLOR=1 --expect-code 1 -- CLI deploy cli`. stdout is empty; stderr starts with `■  Invalid arguments:` and `<TARGET>: Invalid option: expected one of "web"|"api"`, followed by the `deploy` usage.
 

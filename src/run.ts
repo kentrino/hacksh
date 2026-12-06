@@ -372,18 +372,16 @@ type RunCommandFields = {
 };
 
 export interface ConfigRunOptions {
-  /** Project config search starts here. Defaults to `process.cwd()` when config is loaded. */
-  cwd?: string;
   /** Home directory used for config search and `ctx.paths`. Defaults to `os.homedir()`. */
   homeDir?: string;
   /** Path style for app directories and config search. Defaults to `process.platform`. */
   platform?: NodeJS.Platform;
   /**
-   * Opt in to config files.
-   * Omitted means no config file is read. `true` loads them.
-   * Pass `LoadedConfig` to supply layers without file I/O.
+   * Omit or pass `false` to disable config file loading.
+   * Pass `true` or `{ cwd }` to load files. The search starts at `process.cwd()` by default.
+   * Pass `LoadedConfig` to use preloaded layers without file I/O.
    */
-  config?: true | LoadedConfig;
+  config?: boolean | LoadedConfig | { cwd?: string };
 }
 
 export type RunCommandOptions<Data = unknown> = OutputOptions &
@@ -397,18 +395,28 @@ async function invocationConfig(
   location: ConfigRunOptions,
 ): Promise<LoadedConfig | undefined> {
   const config = location.config;
-  if (config === undefined) return undefined;
+  if (config === undefined || config === false) return undefined;
+  assertUniqueConfigKeys(root);
   if (config !== true) {
-    assertUniqueConfigKeys(root);
-    return config;
+    if (typeof config !== "object" || config === null || Array.isArray(config)) {
+      throw new TypeError("Expected a config search options object or loaded config");
+    }
+    if ("layers" in config) {
+      if (!Array.isArray(config.layers)) {
+        throw new TypeError("Loaded config must contain a layers array");
+      }
+      return config;
+    }
+    if (config.cwd !== undefined && typeof config.cwd !== "string") {
+      throw new TypeError("Config option `cwd` must be a string");
+    }
   }
   if (root.name === undefined) {
     throw new TypeError("Cannot load config without a root command name");
   }
-  assertUniqueConfigKeys(root);
   return loadConfig({
     name: root.name,
-    cwd: location.cwd,
+    cwd: config === true ? undefined : config.cwd,
     env,
     homeDir: location.homeDir,
     platform: location.platform,

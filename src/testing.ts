@@ -327,7 +327,6 @@ export async function runTestCommand<
   const invocation = {
     ...options,
     env: options?.env ?? {},
-    cwd: options?.cwd ?? (options?.config === true ? isolated : undefined),
     homeDir: options?.homeDir ?? isolated,
     stdin: inputStream(options?.stdin),
     stdout: options?.stdout ?? outputStream(),
