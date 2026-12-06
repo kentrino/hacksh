@@ -1081,11 +1081,10 @@ it("filters sorted autocomplete choices without reevaluating keys as the query c
 });
 
 it("HackshPromptError exposes stable prompt details", () => {
-  const error = new HackshPromptError(
-    "non-interactive",
-    { kind: "select", message: "Environment", choices: ["staging", "production"] },
-    "Input required",
-  );
+  const error = new HackshPromptError("Input required", {
+    reason: "non-interactive",
+    prompt: { kind: "select", message: "Environment", choices: ["staging", "production"] },
+  });
   expect(error).toMatchObject({
     name: "HackshPromptError",
     reason: "non-interactive",

@@ -10,6 +10,7 @@ export type HackshUsageErrorReason =
   | "invalid-environment";
 
 export interface HackshUsageErrorOptions extends ErrorOptions {
+  command: AnyCommandDef;
   reason?: HackshUsageErrorReason | (string & {});
   commandPath?: readonly string[];
   token?: string;
@@ -58,6 +59,10 @@ export interface ValidationIssue {
   readonly zod?: $ZodIssue;
 }
 
+export interface HackshValidationErrorOptions extends Omit<HackshUsageErrorOptions, "reason"> {
+  issues: readonly ValidationIssue[];
+}
+
 /** An expected CLI failure that runMain reports; application errors can extend this class. */
 export class HackshError extends Error {
   constructor(message?: string, options?: ErrorOptions) {
@@ -72,11 +77,11 @@ export class HackshUsageError extends HackshError {
   /** Present when the command path is known. */
   readonly usage?: UsageErrorDetails;
 
-  constructor(message: string, command: AnyCommandDef, options?: HackshUsageErrorOptions) {
+  constructor(message: string, options: HackshUsageErrorOptions) {
     super(message, options);
-    this.command = command;
-    if (options?.reason !== undefined) this.reason = options.reason;
-    if (options?.commandPath !== undefined) {
+    this.command = options.command;
+    if (options.reason !== undefined) this.reason = options.reason;
+    if (options.commandPath !== undefined) {
       this.usage = {
         commandPath: options.commandPath,
         ...(options.token === undefined ? {} : { token: options.token }),
@@ -89,16 +94,9 @@ export class HackshUsageError extends HackshError {
 export class HackshValidationError extends HackshUsageError {
   readonly issues: readonly ValidationIssue[];
 
-  constructor(
-    command: AnyCommandDef,
-    issues: readonly ValidationIssue[],
-    options?: Omit<HackshUsageErrorOptions, "reason">,
-  ) {
-    super(
-      `Invalid arguments:\n${issues.map(({ arg, message }) => `  ${arg}: ${message}`).join("\n")}`,
-      command,
-      { ...options, reason: "invalid-arguments" },
-    );
+  constructor(message: string, options: HackshValidationErrorOptions) {
+    const { issues, ...usageOptions } = options;
+    super(message, { ...usageOptions, reason: "invalid-arguments" });
     this.issues = issues;
   }
 }
@@ -130,6 +128,11 @@ export interface PromptErrorDetails {
   choices?: readonly string[];
 }
 
+export interface HackshPromptErrorOptions extends ErrorOptions {
+  reason: HackshPromptErrorReason;
+  prompt: PromptErrorDetails;
+}
+
 export type StdinErrorReason =
   | "tty"
   | "empty"
@@ -148,6 +151,7 @@ export interface StdinIssue {
 }
 
 export interface HackshStdinErrorOptions extends ErrorOptions {
+  reason: StdinErrorReason;
   /** 1-based line number for a JSON Lines failure. */
   line?: number;
   issues?: readonly StdinIssue[];
@@ -155,7 +159,9 @@ export interface HackshStdinErrorOptions extends ErrorOptions {
 
 export type ConfigErrorReason = "read" | "parse" | "invalid-shape";
 
-export interface HackshConfigErrorOptions {
+export interface HackshConfigErrorOptions extends ErrorOptions {
+  file: string;
+  reason: ConfigErrorReason;
   /** 1-based line, when it can be derived without quoting the file. */
   line?: number;
   /** 1-based column, when it can be derived without quoting the file. */
@@ -173,17 +179,12 @@ export class HackshConfigError extends HackshError {
   readonly line?: number;
   readonly column?: number;
 
-  constructor(
-    file: string,
-    reason: ConfigErrorReason,
-    message: string,
-    options?: HackshConfigErrorOptions,
-  ) {
-    super(message);
-    this.file = file;
-    this.reason = reason;
-    if (options?.line !== undefined) this.line = options.line;
-    if (options?.column !== undefined) this.column = options.column;
+  constructor(message: string, options: HackshConfigErrorOptions) {
+    super(message, options);
+    this.file = options.file;
+    this.reason = options.reason;
+    if (options.line !== undefined) this.line = options.line;
+    if (options.column !== undefined) this.column = options.column;
   }
 }
 
@@ -193,12 +194,11 @@ export class HackshStdinError extends HackshError {
   readonly line?: number;
   readonly issues?: readonly StdinIssue[];
 
-  constructor(reason: StdinErrorReason, message: string, options?: HackshStdinErrorOptions) {
-    const { line, issues, ...errorOptions } = options ?? {};
-    super(message, errorOptions);
-    this.reason = reason;
-    if (line !== undefined) this.line = line;
-    if (issues !== undefined) this.issues = issues;
+  constructor(message: string, options: HackshStdinErrorOptions) {
+    super(message, options);
+    this.reason = options.reason;
+    if (options.line !== undefined) this.line = options.line;
+    if (options.issues !== undefined) this.issues = options.issues;
   }
 }
 
@@ -207,25 +207,24 @@ export class HackshPromptError extends HackshError {
   readonly reason: HackshPromptErrorReason;
   readonly prompt: PromptErrorDetails;
 
-  constructor(
-    reason: HackshPromptErrorReason,
-    prompt: PromptErrorDetails,
-    message: string,
-    options?: ErrorOptions,
-  ) {
+  constructor(message: string, options: HackshPromptErrorOptions) {
     super(message, options);
-    this.reason = reason;
-    this.prompt = prompt;
+    this.reason = options.reason;
+    this.prompt = options.prompt;
   }
+}
+
+export interface HackshExecErrorOptions extends ErrorOptions {
+  result: ExecFailure;
 }
 
 /** An external command that did not succeed; `result` is not enumerable so error summaries omit child output. */
 export class HackshExecError extends HackshError {
   readonly #result: ExecFailure;
 
-  constructor(message: string, result: ExecFailure, options?: ErrorOptions) {
+  constructor(message: string, options: HackshExecErrorOptions) {
     super(message, options);
-    this.#result = result;
+    this.#result = options.result;
   }
 
   get result(): ExecFailure {

@@ -511,7 +511,10 @@ describe("public logger API", () => {
     };
     expectTypeOf(inspectPrompt).toBeFunction();
     expectTypeOf(
-      new HackshPromptError("cancelled", { kind: "text", message: "Name" }, "no"),
+      new HackshPromptError("no", {
+        reason: "cancelled",
+        prompt: { kind: "text", message: "Name" },
+      }),
     ).toMatchTypeOf<Error>();
   });
 });

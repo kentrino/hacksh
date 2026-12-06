@@ -519,7 +519,7 @@ describe("root args", () => {
       description: "Deploy",
       args: z.object({ env: z.string().default("staging") }),
       run(ctx) {
-        throw new HackshUsageError("pick a target", ctx.command);
+        throw new HackshUsageError("pick a target", { command: ctx.command });
       },
     });
     const demo = defineCommand({
@@ -547,12 +547,12 @@ describe("root args", () => {
     const other = defineCommand({ name: "other", description: "Other" });
     const foreign = defineCommand({
       run() {
-        throw new HackshUsageError("use other", other);
+        throw new HackshUsageError("use other", { command: other });
       },
     });
     const explicit = defineCommand({
       run(ctx) {
-        throw new HackshUsageError("stay here", ctx.command, { commandPath: [] });
+        throw new HackshUsageError("stay here", { command: ctx.command, commandPath: [] });
       },
     });
     const demo = defineCommand({

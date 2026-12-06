@@ -462,7 +462,7 @@ const check = defineCommand({
         return;
       }
       // Missing executables, cancellation, and other failures must still fail the command.
-      throw new HackshExecError("Could not inspect HEAD", head);
+      throw new HackshExecError("Could not inspect HEAD", { result: head });
     }
     logger.info("HEAD is {commit}", { commit: head.stdout });
   },
@@ -1164,8 +1164,8 @@ which help prints under `ROOT OPTIONS` after `OPTIONS`. An unknown key or empty 
 `TypeError`. If you omit `commandPath` or pass `[]`, the supplied command is the root. This also
 applies when you pass `ctx.command` from a subcommand handler. `ctx.commandPath` is the path of the
 running command. `ctx.usage()` returns the same text as `renderUsage` for that path, and
-`await ctx.showUsage()` prints it. A `HackshUsageError` thrown with the routed `ctx.command` and no
-`commandPath` receives that path, so the reported help is the full invocation.
+`await ctx.showUsage()` prints it. Throw `new HackshUsageError(message, { command: ctx.command })`
+to report help for the full invocation. If you omit `commandPath`, hacksh uses the routed path.
 
 `describeCommandTree` does not reject colliding option names. Its nodes omit `rootOptions`.
 
@@ -1193,6 +1193,10 @@ await showUsage(main, {
 
 ### Errors
 
+The error classes take a message followed by an options object. The options can include a `cause`.
+`HackshError` allows you to omit the options. `HackshExitError` takes the exit code first, followed
+by an optional message and options.
+
 - `HackshError` — base class for expected CLI failures. Extend it for application-specific errors;
   all error classes below inherit from it.
 - `HackshUsageError` — routing, argument, and runtime environment failures. `reason` is
@@ -1214,7 +1218,7 @@ await showUsage(main, {
   no path. This error does not print usage.
 - `HackshConfigError` — config file failures (`read`, `parse`, `invalid-shape`). Summaries place
   `reason`, `file`, and, when known, `line` and `column` on the summary. The message does not
-  include file contents. This error does not print usage.
+  include file contents. Summaries omit the cause. This error does not print usage.
 - `HackshExecError` — external command failures when `reject` is not `false`, with the full failure
   in `error.result`.
 - `HackshExitError` — thrown by a command handler to exit with a specific status code (`0`–`255`)

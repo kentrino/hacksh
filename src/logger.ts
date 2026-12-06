@@ -76,7 +76,8 @@ export function resolveLogLevel(
       if (parsed === undefined) {
         const display =
           typeof value === "string" ? JSON.stringify(value) : formatInvalidValue(value);
-        throw new HackshUsageError(invalidLogLevelMessage(name, display), command, {
+        throw new HackshUsageError(invalidLogLevelMessage(name, display), {
+          command,
           reason: "invalid-environment",
           commandPath: [],
         });

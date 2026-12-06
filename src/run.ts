@@ -233,7 +233,8 @@ function resolveCommand(root: AnyCommandDef, rawArgs: string[]): CommandRoute {
   assertRootCommandTree(root);
   const route = resolveCommandRoute(root, rawArgs);
   if (route.unknownToken !== undefined) {
-    throw new HackshUsageError(`Unknown command \`${route.unknownToken}\``, route.command, {
+    throw new HackshUsageError(`Unknown command \`${route.unknownToken}\``, {
+      command: route.command,
       reason: "unknown-command",
       commandPath: route.commandPath,
       token: route.unknownToken,
@@ -310,7 +311,8 @@ async function executeCommand<Data>(
     parsed = await parseSegment(resolved, resolved.commandPath);
   }
   if (!resolved.command.run) {
-    throw new HackshUsageError("No command specified", resolved.command, {
+    throw new HackshUsageError("No command specified", {
+      command: resolved.command,
       reason: "missing-command",
       commandPath: resolved.commandPath,
       candidates: visibleCommandKeys(resolved.command),

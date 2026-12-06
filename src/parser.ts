@@ -580,11 +580,12 @@ function invalidArguments(
   issues: readonly ValidationIssue[],
   commandPath: readonly string[] | undefined,
 ): HackshValidationError {
-  return new HackshValidationError(
+  const message = `Invalid arguments:\n${issues.map(({ arg, message }) => `  ${arg}: ${message}`).join("\n")}`;
+  return new HackshValidationError(message, {
     command,
     issues,
-    commandPath === undefined ? undefined : { commandPath },
-  );
+    ...(commandPath === undefined ? {} : { commandPath }),
+  });
 }
 
 interface CliAttempt {

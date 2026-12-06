@@ -401,8 +401,12 @@ import {
   runMain,
   defineCommand,
   explainCommand,
+  HackshConfigError,
   HackshError,
   HackshExecError,
+  HackshPromptError,
+  HackshStdinError,
+  HackshUsageError,
   HackshValidationError,
   parseArgs,
   renderUsage,
@@ -420,7 +424,13 @@ import {
   type ExecReturn,
   type ExecSkipped,
   type ExecSuccess,
+  type HackshConfigErrorOptions,
+  type HackshExecErrorOptions,
+  type HackshPromptErrorOptions,
   type HackshPromptErrorReason,
+  type HackshStdinErrorOptions,
+  type HackshUsageErrorOptions,
+  type HackshValidationErrorOptions,
   type LogDestination,
   type LogLevel,
   type UsageSummary,
@@ -447,6 +457,15 @@ import type { ValidationIssue as PrinterValidationIssue } from "hacksh/printer";
 import type { HackshErrorSummary as MainErrorSummary } from "hacksh";
 type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
+const errorConstructorContracts: [
+  Equal<ConstructorParameters<typeof HackshConfigError>, [string, HackshConfigErrorOptions]>,
+  Equal<ConstructorParameters<typeof HackshExecError>, [string, HackshExecErrorOptions]>,
+  Equal<ConstructorParameters<typeof HackshPromptError>, [string, HackshPromptErrorOptions]>,
+  Equal<ConstructorParameters<typeof HackshStdinError>, [string, HackshStdinErrorOptions]>,
+  Equal<ConstructorParameters<typeof HackshUsageError>, [string, HackshUsageErrorOptions]>,
+  Equal<ConstructorParameters<typeof HackshValidationError>, [string, HackshValidationErrorOptions]>,
+] = [true, true, true, true, true, true];
+void errorConstructorContracts;
 type ExplainedIssue = Awaited<ReturnType<typeof explainCommand>>["issues"][number];
 const validationContracts: [
   Equal<ValidationIssue, ExplainedIssue>,

@@ -128,7 +128,10 @@ describe("runTestCommand", () => {
       defineCommand({
         name: "command",
         run() {
-          throw new HackshPromptError("cancelled", { kind: "text", message: "Name" }, "cancelled");
+          throw new HackshPromptError("cancelled", {
+            reason: "cancelled",
+            prompt: { kind: "text", message: "Name" },
+          });
         },
       }),
       [],

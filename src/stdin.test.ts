@@ -141,7 +141,8 @@ describe("context stdin", () => {
 
   it("summarizes stdin issues without a path as stdin failures", () => {
     expectTypeOf<HackshStdinError["issues"]>().toEqualTypeOf<readonly StdinIssue[] | undefined>();
-    const error = new HackshStdinError("invalid-value", "Invalid value on standard input", {
+    const error = new HackshStdinError("Invalid value on standard input", {
+      reason: "invalid-value",
       issues: [{ message: "Missing path" }, { message: "Empty path", path: [], code: "custom" }],
     });
 
@@ -500,7 +501,7 @@ describe("context stdin", () => {
     void pretty.print({
       type: "error",
       error: summarizeError(
-        new HackshStdinError("invalid-json", "Invalid JSON on line 2", { line: 2 }),
+        new HackshStdinError("Invalid JSON on line 2", { reason: "invalid-json", line: 2 }),
       ),
     });
     const text = stderr.join("");

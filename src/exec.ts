@@ -663,11 +663,10 @@ function stripResultStreams(result: ExecResult): ExecResult {
 
 function complete(plan: ExecPlan, result: ExecResult): ExecResult {
   if (result.status === "failed" && plan.reject) {
-    throw new HackshExecError(
-      failureMessage(plan, result),
+    throw new HackshExecError(failureMessage(plan, result), {
       result,
-      result.reason === "spawn" ? { cause: result.error } : undefined,
-    );
+      ...(result.reason === "spawn" ? { cause: result.error } : {}),
+    });
   }
   return result;
 }

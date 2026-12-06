@@ -88,27 +88,25 @@ async function readConfigDocument(file: string): Promise<Record<string, unknown>
     text = await readFile(file, "utf8");
   } catch (error) {
     if (isMissingFile(error)) return undefined;
-    throw new HackshConfigError(file, "read", `Cannot read config file: ${file}`);
+    throw new HackshConfigError(`Cannot read config file: ${file}`, { file, reason: "read" });
   }
 
   let value: unknown;
   try {
     value = JSON.parse(text);
   } catch (error) {
-    throw new HackshConfigError(
+    throw new HackshConfigError(`Invalid config file: ${file}`, {
       file,
-      "parse",
-      `Invalid config file: ${file}`,
-      jsonLocation(text, error),
-    );
+      reason: "parse",
+      ...jsonLocation(text, error),
+    });
   }
 
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new HackshConfigError(
+    throw new HackshConfigError(`Config file must contain an object: ${file}`, {
       file,
-      "invalid-shape",
-      `Config file must contain an object: ${file}`,
-    );
+      reason: "invalid-shape",
+    });
   }
   return { ...value };
 }

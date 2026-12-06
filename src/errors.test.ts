@@ -4,17 +4,23 @@ import { summarizeError, type HackshValidationError as ValidationError } from ".
 import {
   defineCommand,
   explainCommand,
+  HackshConfigError,
   HackshError,
+  HackshExecError,
+  HackshExitError,
   HackshPromptError,
+  HackshStdinError,
   HackshUsageError,
   HackshValidationError,
   parseArgs,
   runCommand,
   type ConfigValueOrigin,
+  type ExecFailure,
   type HackshPromptErrorReason,
   type HackshUsageErrorOptions,
   type HackshUsageErrorReason,
   type PromptErrorDetails,
+  type StdinIssue,
   type UsageErrorDetails,
   type ValidationIssue,
   type ValidationIssueReason,
@@ -445,48 +451,141 @@ describe("validation issue reasons", () => {
   });
 });
 
+describe("error constructors", () => {
+  const command = defineCommand({ name: "tool" });
+  const cause = new Error("root");
+
+  it("preserves the base error message and cause", () => {
+    const error = new HackshError("failed", { cause });
+    expect(error.message).toBe("failed");
+    expect(error.cause).toBe(cause);
+  });
+
+  it("keeps usage details optional", () => {
+    const bare = new HackshUsageError("usage", { command });
+    expect(bare.reason).toBeUndefined();
+    expect(bare.usage).toBeUndefined();
+  });
+
+  it("preserves usage metadata and the cause", () => {
+    const error = new HackshUsageError("usage", {
+      command,
+      cause,
+      reason: "app-specific",
+      commandPath: ["tool"],
+      token: "unknown",
+      candidates: ["known"],
+    });
+    expect(error.message).toBe("usage");
+    expect(error.cause).toBe(cause);
+    expect(error.command).toBe(command);
+    expect(error.reason).toBe("app-specific");
+    expect(error.usage).toEqual({ commandPath: ["tool"], token: "unknown", candidates: ["known"] });
+  });
+
+  it("preserves the supplied validation message, issues, and usage metadata", () => {
+    const issues: readonly ValidationIssue[] = [
+      { arg: "--count", message: "bad", reason: "invalid-value" },
+    ];
+    const error = new HackshValidationError("Check your input", {
+      command,
+      commandPath: ["tool"],
+      issues,
+      cause,
+    });
+    expect(error).toBeInstanceOf(HackshUsageError);
+    expect(error.message).toBe("Check your input");
+    expect(error.cause).toBe(cause);
+    expect(error.command).toBe(command);
+    expect(error.reason).toBe("invalid-arguments");
+    expect(error.usage).toEqual({ commandPath: ["tool"] });
+    expect(error.issues).toBe(issues);
+  });
+
+  it("exposes the exec result without putting it in summaries", () => {
+    const result: ExecFailure = {
+      status: "failed",
+      reason: "exit-code",
+      exitCode: 1,
+      command: { file: "git", args: ["status"], cwd: undefined },
+      stdout: "child output",
+      stderr: "",
+    };
+    const error = new HackshExecError("Command failed", { result, cause });
+    expect(error.message).toBe("Command failed");
+    expect(error.cause).toBe(cause);
+    expect(error.result).toBe(result);
+    expect(Object.keys(error)).not.toContain("result");
+    expect(JSON.stringify(summarizeError(error))).not.toContain("child output");
+  });
+
+  it("preserves stdin issues, line, and cause", () => {
+    const issues: readonly StdinIssue[] = [{ message: "Expected a number", path: ["count"] }];
+    const error = new HackshStdinError("Invalid input", {
+      reason: "invalid-value",
+      line: 2,
+      issues,
+      cause,
+    });
+    expect(error.message).toBe("Invalid input");
+    expect(error.cause).toBe(cause);
+    expect(error.reason).toBe("invalid-value");
+    expect(error.line).toBe(2);
+    expect(error.issues).toBe(issues);
+  });
+
+  it("preserves prompt details and cause", () => {
+    const prompt = { kind: "text", message: "Name" } as const;
+    const error = new HackshPromptError("Stopped", { reason: "cancelled", prompt, cause });
+    expect(error.message).toBe("Stopped");
+    expect(error.cause).toBe(cause);
+    expect(error.reason).toBe("cancelled");
+    expect(error.prompt).toBe(prompt);
+  });
+
+  it("preserves the config file, location, and cause without summarizing the cause", () => {
+    const error = new HackshConfigError("Invalid config file", {
+      file: "tool.config.json",
+      reason: "parse",
+      line: 2,
+      column: 3,
+      cause,
+    });
+    expect(error.message).toBe("Invalid config file");
+    expect(error.cause).toBe(cause);
+    expect(error.file).toBe("tool.config.json");
+    expect(error.reason).toBe("parse");
+    expect(error.line).toBe(2);
+    expect(error.column).toBe(3);
+    expect(summarizeError(error)).not.toHaveProperty("cause");
+  });
+
+  it("keeps the exit code first and the message optional", () => {
+    const silent = new HackshExitError(0);
+    expect(silent.exitCode).toBe(0);
+    expect(silent.message).toBe("");
+    const error = new HackshExitError(2, "stopped", { cause });
+    expect(error.exitCode).toBe(2);
+    expect(error.message).toBe("stopped");
+    expect(error.cause).toBe(cause);
+  });
+});
+
 describe("error summaries", () => {
   const command = defineCommand({ name: "tool" });
 
-  it("keeps constructors compatible when no command path is supplied", () => {
-    const bare = new HackshUsageError("usage", command);
-    expect(bare.reason).toBeUndefined();
-    expect(bare.usage).toBeUndefined();
-    const caused = new HackshUsageError("usage", command, { cause: new Error("root") });
-    expect(caused.cause).toMatchObject({ message: "root" });
-    expect(caused.usage).toBeUndefined();
-    const validation = new HackshValidationError(command, [
-      { arg: "--count", message: "bad", reason: "invalid-value" },
-    ]);
-    expect(validation.reason).toBe("invalid-arguments");
-    expect(validation.usage).toBeUndefined();
-    expect(summarizeError(validation).issues?.[0]).toEqual({
-      reason: "invalid-value",
-      arg: "--count",
-      message: "bad",
-    });
-    const custom = new HackshUsageError("usage", command, {
-      reason: "app-specific",
-      commandPath: ["tool"],
-    });
-    expect(summarizeError(custom)).toMatchObject({
-      reason: "app-specific",
-      usage: { commandPath: ["tool"] },
-    });
-  });
-
   it("promotes prompt reason and prompt, and leaves the same names on other errors", () => {
-    const prompt = new HackshPromptError(
-      "cancelled",
-      { kind: "text", message: "Name", choices: ["a"] },
-      "stopped",
-    );
+    const prompt = new HackshPromptError("stopped", {
+      reason: "cancelled",
+      prompt: { kind: "text", message: "Name", choices: ["a"] },
+    });
     const promptSummary = summarizeError(prompt);
     expect(promptSummary.reason).toBe("cancelled");
     expect(promptSummary.prompt).toEqual({ kind: "text", message: "Name", choices: ["a"] });
     expect(promptSummary.properties).toBeUndefined();
 
-    const usage = new HackshUsageError("missing", command, {
+    const usage = new HackshUsageError("missing", {
+      command,
       reason: "missing-command",
       commandPath: [],
       candidates: ["migrate"],
@@ -524,21 +623,24 @@ describe("error summaries", () => {
   });
 
   it("excludes Zod metadata and input values from issue summaries", () => {
-    const error = new HackshValidationError(command, [
-      {
-        arg: "--token",
-        message: "bad",
-        reason: "invalid-value",
-        option: "token",
-        zod: {
-          code: "invalid_type",
-          path: ["token"],
+    const error = new HackshValidationError("Invalid token", {
+      command,
+      issues: [
+        {
+          arg: "--token",
           message: "bad",
-          input: "top-secret",
-          expected: "string",
+          reason: "invalid-value",
+          option: "token",
+          zod: {
+            code: "invalid_type",
+            path: ["token"],
+            message: "bad",
+            input: "top-secret",
+            expected: "string",
+          },
         },
-      },
-    ]);
+      ],
+    });
     const summary = summarizeError(error);
     expect(summary.issues).toStrictEqual([
       { reason: "invalid-value", arg: "--token", message: "bad", option: "token" },
@@ -557,7 +659,8 @@ describe("pretty error details", () => {
       stderr: { write: (value) => void stderr.push(String(value)) },
     });
     const command = defineCommand({ name: "tool", subCommands: { migrate: defineCommand({}) } });
-    const usage = new HackshUsageError("Unknown command `nope`", command, {
+    const usage = new HackshUsageError("Unknown command `nope`", {
+      command,
       reason: "unknown-command",
       commandPath: [],
       token: "nope",
@@ -565,9 +668,11 @@ describe("pretty error details", () => {
     });
     void pretty.print({ type: "error", error: summarizeError(usage) });
     const prompt = new HackshPromptError(
-      "non-interactive",
-      { kind: "select", message: "Environment", choices: ["staging"] },
       "Cannot request select input in non-interactive mode: Environment",
+      {
+        reason: "non-interactive",
+        prompt: { kind: "select", message: "Environment", choices: ["staging"] },
+      },
     );
     void pretty.print({ type: "error", error: summarizeError(prompt) });
     const text = stderr.join("\n");

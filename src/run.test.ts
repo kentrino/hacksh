@@ -1192,7 +1192,7 @@ describe("runMain", () => {
         defineCommand({
           name: "command",
           run() {
-            throw new RenamedUsageError("usage failed", usageCommand);
+            throw new RenamedUsageError("usage failed", { command: usageCommand });
           },
         }),
         { argv: [], env: {} },
