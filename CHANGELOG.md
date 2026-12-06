@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.26.0](https://github.com/kentrino/hacksh/compare/v0.25.0...v0.26.0) (2026-12-06)
+
+
+### ⚠ BREAKING CHANGES
+
+* **stdin,config,paths:** HackshErrorKind includes "config" and "stdin".
+
+### Features
+
+* **stdin,config,paths:** add CommandContext.stdin reader, JSON config layer, and OS app paths ([b9b0e49](https://github.com/kentrino/hacksh/commit/b9b0e490123fd7d6617bb269137a34327d98e656))
+
 ## [0.25.0](https://github.com/kentrino/hacksh/compare/v0.24.0...v0.25.0) (2026-12-06)
 
 
