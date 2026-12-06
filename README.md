@@ -598,10 +598,14 @@ Every `run` context has a `logger`. Its `trace`, `debug`, `info`, `warn`, `error
 methods emit structured records through the invocation's printer. `step` and `success` are
 info-level records with a distinct semantic kind for presentation. Placeholders in braces use the
 record's properties. By default every level is emitted (`"trace"`); pass `logLevel` on `runMain`
-or `runCommand`, or set `<CLI_NAME>_LOG_LEVEL` (for example `MY_CLI_LOG_LEVEL` when the root
-command has `name: "my-cli"`, which takes precedence), to filter the primary output's minimum log
-level. Thrown
-command errors are not log records and are always reported regardless of `logLevel`.
+or `runCommand` to set the primary output's minimum log level. `<CLI_NAME>_LOG_LEVEL` overrides
+that option. For a root named `my-cli`, set `MY_CLI_LOG_LEVEL`. Log levels are case-sensitive
+and accept `warn` as an alias for `warning`. Thrown command errors are not log records and
+the log threshold does not filter them.
+
+An invalid `<CLI_NAME>_LOG_LEVEL` makes `runCommand` reject with a `HackshUsageError` whose
+`reason` is `invalid-environment`. `runMain` reports the error and usage through the printer
+(stderr by default), calls `onError` if provided, and exits with code 2.
 
 ```ts
 const deploy = defineCommand({
@@ -978,10 +982,11 @@ await mainEntry(); // uses the local default
 await mainEntry([]); // explicitly supplies no arguments
 ```
 
-Help and the usage appended to validation or routing errors use the invocation's printer.
+Help and the usage appended to usage errors use the invocation's printer.
 Usage events target stdout for help and stderr for errors. Pass `onError` to replace the entire
-default display of a `HackshError`, including usage. It receives the original error instance;
-output written by this application callback remains its own responsibility. If the callback
+default display of a `HackshError`, including usage. An invalid runtime environment variable is
+the exception: `runMain` reports the error through the printer before calling `onError`.
+The callback receives the original error instance and controls its own output. If it
 throws or rejects, `runMain` drains output, removes its listeners, and rejects without exiting:
 
 ```ts
@@ -1173,10 +1178,9 @@ await showUsage(main, {
 
 - `HackshError` — base class for expected CLI failures. Extend it for application-specific errors;
   all error classes below inherit from it.
-- `HackshUsageError` — routing and usage failures (such as an unknown subcommand). `reason` is
-  `unknown-command`, `missing-command`, or `invalid-arguments`. `usage` is set when a command path
-  is supplied, and then carries `commandPath`, plus `token` and visible `candidates` for an unknown
-  command.
+- `HackshUsageError` — routing, argument, and runtime environment failures. `reason` is
+  `unknown-command`, `missing-command`, `invalid-arguments`, or `invalid-environment`. `usage`
+  carries `commandPath` when supplied, plus `token` and visible `candidates` for an unknown command.
 - `HackshValidationError` — argument and option validation failures, whose `issues` identify CLI
   names such as `--repo` or `<PR>` and rejected unknown tokens in `issues[].arg`. Each issue has a
   hacksh `reason` (`missing-value`, `unexpected-value`, `invalid-boolean`, `unexpected-argument`,

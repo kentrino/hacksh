@@ -514,7 +514,7 @@ function prepareOutput(
     stdoutIsTTY: (options.stdout ?? process.stdout).isTTY,
     stderrIsTTY: (options.stderr ?? process.stderr).isTTY,
   });
-  const logLevel = resolveLogLevel(options.logLevel, env, envPrefix);
+  const logLevel = resolveLogLevel(root, options.logLevel, env, envPrefix);
   const logDestinations = resolveLogDestinations(options.log, env, envPrefix);
   let runInfo: LogRunInfo = {
     category: [],
@@ -633,11 +633,12 @@ export async function runMain<
   command: NamedCommandDef<S, Children, Data, ResolvedRootNamedArgs<S>>,
   ...[options]: OptionsArg<RunMainOptions<NoInfer<Data>>>
 ): Promise<void> {
-  const output = prepareOutput(command, options ?? {}, options?.env ?? process.env);
+  let output: PreparedOutput | undefined;
   const signals = listenForExitSignals();
   let exitCode: number;
   try {
     try {
+      output = prepareOutput(command, options ?? {}, options?.env ?? process.env);
       exitCode = await executeCommand(
         command,
         options?.argv ?? process.argv.slice(2),
@@ -655,14 +656,20 @@ export async function runMain<
         exitCode = signalExitCode;
       } else {
         if (!(error instanceof HackshError)) throw error;
-        if (options?.onError) await options.onError(error);
-        else await reportCommandError(error, output);
+        if (output === undefined) {
+          await reportCommandError(error, selectOutputPrinter(options ?? {}, options?.printer));
+          await options?.onError?.(error);
+        } else if (options?.onError) {
+          await options.onError(error);
+        } else {
+          await reportCommandError(error, output.printer);
+        }
         exitCode = commandErrorExitCode(error);
       }
     }
   } finally {
     try {
-      await output.drain();
+      await output?.drain();
     } finally {
       signals.release();
     }

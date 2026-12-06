@@ -3,7 +3,11 @@ import type { AnyCommandDef } from "./command.ts";
 import type { ExecFailure } from "./exec.ts";
 import type { ConfigValueOrigin } from "./provenance.ts";
 
-export type HackshUsageErrorReason = "unknown-command" | "missing-command" | "invalid-arguments";
+export type HackshUsageErrorReason =
+  | "unknown-command"
+  | "missing-command"
+  | "invalid-arguments"
+  | "invalid-environment";
 
 export interface HackshUsageErrorOptions extends ErrorOptions {
   reason?: HackshUsageErrorReason | (string & {});

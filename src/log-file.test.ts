@@ -415,8 +415,6 @@ describe("file and directory log destinations", () => {
     },
     { label: "nested filename", options: { log: { dir: "logs", filename: "sub/file.log" } } },
     { label: "invalid logLevel option", options: { logLevel: "verbose" as never } },
-    { label: "invalid SVC_LOG_LEVEL", options: { env: { SVC_LOG_LEVEL: "verbose" } } },
-    { label: "empty SVC_LOG_LEVEL", options: { env: { SVC_LOG_LEVEL: "" } } },
   ])("rejects invalid configuration before execution: $label", async ({ options }) => {
     const run = vi.fn();
     const onError = vi.fn();

@@ -6,7 +6,7 @@ import {
   summarizeError,
   type HackshError,
 } from "./errors.ts";
-import type { PrintQueue } from "./printer.ts";
+import type { Printer } from "./printer.ts";
 import { showUsage } from "./usage.ts";
 
 export function commandErrorExitCode(error: HackshError): number {
@@ -16,10 +16,10 @@ export function commandErrorExitCode(error: HackshError): number {
   return 1;
 }
 
-export async function reportCommandError(error: HackshError, output: PrintQueue): Promise<void> {
+export async function reportCommandError(error: HackshError, printer: Printer): Promise<void> {
   if (error instanceof HackshExitError && error.message === "") return;
-  await output.printer.print({ type: "error", error: summarizeError(error) });
+  await printer.print({ type: "error", error: summarizeError(error) });
   if (error instanceof HackshUsageError) {
-    await showUsage(error.command, { printer: output.printer, stream: "stderr" });
+    await showUsage(error.command, { printer, stream: "stderr" });
   }
 }

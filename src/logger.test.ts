@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   defineCommand,
   HackshError,
+  HackshUsageError,
   parseArgs,
   runCommand,
   runMain,
@@ -414,11 +415,75 @@ describe("run logger", () => {
     expect(levels).toEqual(["debug", "debug"]);
   });
 
-  it.each([
-    { label: "invalid logLevel option", options: { logLevel: "verbose" as never, env: {} } },
-    { label: "invalid MY_CLI_LOG_LEVEL", options: { env: { MY_CLI_LOG_LEVEL: "verbose" } } },
-    { label: "empty MY_CLI_LOG_LEVEL", options: { env: { MY_CLI_LOG_LEVEL: "" } } },
-  ])("rejects $label before execution", async ({ options }) => {
+  it("uses warn as a warning threshold that overrides the logLevel option", async () => {
+    const records: LogRecord[] = [];
+    const command = defineCommand({
+      name: "my-cli",
+      run({ logger }) {
+        logger.info("hidden");
+        logger.warn("visible");
+        logger.error("also visible");
+      },
+    });
+
+    await runCommand(command, [], {
+      logLevel: "error",
+      env: { MY_CLI_LOG_LEVEL: "warn" },
+      printer: {
+        print(event) {
+          if (event.type === "log") records.push(event.record);
+        },
+      },
+    });
+
+    expect(records.map(({ level }) => level)).toEqual(["warning", "error"]);
+  });
+
+  it.each(["bogus", "", "WARN"])("rejects a runtime log level of %j", async (value) => {
+    const run = vi.fn();
+    const command = defineCommand({ name: "my-cli", run });
+    const result = runCommand(command, [], { env: { MY_CLI_LOG_LEVEL: value } });
+
+    await expect(result).rejects.toBeInstanceOf(HackshUsageError);
+    await expect(result).rejects.toMatchObject({
+      reason: "invalid-environment",
+      command,
+      message: `Invalid MY_CLI_LOG_LEVEL value ${JSON.stringify(value)}; expected trace, debug, info, warning, error, fatal (or warn)`,
+    });
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])(
+    "reports an invalid runtime log level with onError=%s",
+    async (withHook) => {
+      const run = vi.fn();
+      const onError = vi.fn();
+      const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+      const stderr: string[] = [];
+      const stdout = vi.fn();
+      const command = defineCommand({ name: "my-cli", run });
+
+      await runMain(command, {
+        argv: [],
+        env: { MY_CLI_LOG_LEVEL: "bogus" },
+        stdout: { isTTY: false, write: stdout },
+        stderr: { isTTY: false, write: (chunk) => void stderr.push(chunk) },
+        ...(withHook ? { onError } : {}),
+      });
+
+      expect(exit).toHaveBeenCalledExactlyOnceWith(2);
+      expect(stdout).not.toHaveBeenCalled();
+      expect(stderr.join("")).toContain('Invalid MY_CLI_LOG_LEVEL value "bogus"');
+      expect(stderr.join("")).toContain("USAGE my-cli");
+      if (withHook) {
+        expect(onError).toHaveBeenCalledExactlyOnceWith(expect.any(HackshUsageError));
+        expect(onError.mock.calls[0]?.[0]).toMatchObject({ reason: "invalid-environment" });
+      }
+      expect(run).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects an invalid programmatic logLevel before execution", async () => {
     const run = vi.fn();
     const onError = vi.fn();
     const exit = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
@@ -428,7 +493,8 @@ describe("run logger", () => {
     await expect(
       runMain(defineCommand({ name: "my-cli", run }), {
         argv: [],
-        ...options,
+        logLevel: "verbose" as never,
+        env: { MY_CLI_LOG_LEVEL: "warning" },
         onError,
         printer: { print: () => undefined },
       }),
