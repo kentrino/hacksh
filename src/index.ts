@@ -25,10 +25,9 @@ export {
   type HackshUsageErrorReason,
   type PromptErrorDetails,
   type PromptKind,
-  type HackshIssue,
   type UsageErrorDetails,
+  type ValidationIssue,
   type ValidationIssueReason,
-  type ValidationIssueSummary,
 } from "./errors.ts";
 export type {
   Exec,
@@ -73,7 +72,6 @@ export type {
   CommandSegmentExplanation,
   ConfigValueOrigin,
   ShadowedValue,
-  ValidationIssue,
   ValueExplanation,
   ValueSource,
 } from "./provenance.ts";

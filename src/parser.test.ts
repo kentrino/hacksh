@@ -154,15 +154,15 @@ describe("argument parsing and validation", () => {
       expect.arrayContaining([
         expect.objectContaining({
           arg: "<COUNT>",
-          issue: expect.objectContaining({ path: ["positionals", 0] }),
+          zod: expect.objectContaining({ path: ["positionals", 0] }),
         }),
         expect.objectContaining({
           arg: "<VALUE...>",
-          issue: expect.objectContaining({ path: ["positionals", 2] }),
+          zod: expect.objectContaining({ path: ["positionals", 2] }),
         }),
         expect.objectContaining({
           arg: "<VALUE...>",
-          issue: expect.objectContaining({ path: ["positionals", 3] }),
+          zod: expect.objectContaining({ path: ["positionals", 3] }),
         }),
       ]),
     );
@@ -285,7 +285,7 @@ describe("argument parsing and validation", () => {
       (caught: unknown) => caught,
     );
     expect(error).toMatchObject({ issues: [{ arg: "--repo", message: "requires a value" }] });
-    expect((error as HackshValidationError).issues[0]).not.toHaveProperty("issue");
+    expect((error as HackshValidationError).issues[0]).not.toHaveProperty("zod");
     await expect(parseCommandArgs(command, ["--repo"])).rejects.toMatchObject({
       issues: [{ arg: "--repo", message: "requires a value" }],
     });
@@ -395,13 +395,13 @@ describe("argument parsing and validation", () => {
         expect.objectContaining({
           arg: "--plain (1st value)",
           reason: "invalid-value",
-          issue: expect.objectContaining({ path: ["plain", 0] }),
+          zod: expect.objectContaining({ path: ["plain", 0] }),
         }),
         expect.objectContaining({
           arg: "--plain (2nd value)",
           reason: "invalid-value",
           option: "plain",
-          issue: expect.objectContaining({ path: ["plain", 1] }),
+          zod: expect.objectContaining({ path: ["plain", 1] }),
         }),
       ],
     });
@@ -482,7 +482,7 @@ describe("argument parsing and validation", () => {
         message: "expects a JSON object",
       }),
     ]);
-    expect(invalidError.issues[0]).not.toHaveProperty("issue");
+    expect(invalidError.issues[0]).not.toHaveProperty("zod");
 
     const duplicate = await parseCommandArgs(
       defineCommand({ args: z.object({ filter: z.object({ env: z.string() }) }) }),
@@ -649,7 +649,7 @@ describe("argument parsing and validation", () => {
         {
           arg: "--n (11th value)",
           reason: "invalid-value",
-          issue: expect.objectContaining({ path: ["n", 10] }),
+          zod: expect.objectContaining({ path: ["n", 10] }),
         },
       ],
     });

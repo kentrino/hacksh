@@ -724,6 +724,7 @@ serve
         option: "tag",
         config: { scope: "user", file: "/home/config.json", keyPath: ["filters", "tags"] },
         index: 2,
+        zod: expect.objectContaining({ path: ["tag", 1] }),
       },
       {
         arg: "/home/config.json:filters.mode",
@@ -731,6 +732,7 @@ serve
         reason: "invalid-value",
         option: "mode",
         config: { scope: "user", file: "/home/config.json", keyPath: ["filters", "mode"] },
+        zod: expect.objectContaining({ path: ["mode"] }),
       },
     ]);
 
@@ -745,6 +747,7 @@ serve
         reason: "invalid-value",
         option: "tag",
         index: 1,
+        zod: expect.objectContaining({ path: ["tag", 0] }),
       },
     ]);
   });

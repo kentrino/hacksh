@@ -211,7 +211,7 @@ describe("run logger", () => {
           validation: {
             kind: "validation",
             name: "HackshValidationError",
-            issues: [{ arg: "--count", code: "invalid_type" }],
+            issues: [{ arg: "--count", reason: "invalid-value" }],
           },
         },
       },
@@ -222,7 +222,7 @@ describe("run logger", () => {
     };
     expect(summary).not.toHaveProperty("command");
     expect(summary.properties.related.cause).toBe(summary);
-    expect(summary).not.toHaveProperty("issues.0.issue.inst");
+    expect(summary).not.toHaveProperty("issues.0.zod");
   });
 
   it("preserves class serialization and Buffer identity before JSON normalization", async () => {

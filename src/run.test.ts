@@ -1001,7 +1001,7 @@ describe("runMain", () => {
       kind: "error",
       cause: {
         kind: "validation",
-        issues: [{ arg: "--count", code: "invalid_type" }],
+        issues: [{ arg: "--count", reason: "invalid-value" }],
       },
     });
     const cause = event.error.cause as {
@@ -1009,7 +1009,7 @@ describe("runMain", () => {
     };
     expect(cause).not.toHaveProperty("command");
     expect(cause.properties.related).toBe(event.error);
-    expect(cause).not.toHaveProperty("issues.0.details.inst");
+    expect(cause).not.toHaveProperty("issues.0.zod");
   });
 
   it.each([new Error("printer failed"), new HackshError("printer failed")])(

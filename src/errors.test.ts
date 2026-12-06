@@ -3,6 +3,7 @@ import { z } from "zod";
 import { summarizeError, type HackshValidationError as ValidationError } from "./errors.ts";
 import {
   defineCommand,
+  explainCommand,
   HackshError,
   HackshPromptError,
   HackshUsageError,
@@ -17,7 +18,6 @@ import {
   type UsageErrorDetails,
   type ValidationIssue,
   type ValidationIssueReason,
-  type ValidationIssueSummary,
   type ValueSource,
 } from "./index.ts";
 import { createPrettyPrinter } from "./pretty.ts";
@@ -45,10 +45,10 @@ describe("structured error exports", () => {
     expectTypeOf<HackshPromptError["reason"]>().toEqualTypeOf<HackshPromptErrorReason>();
     expectTypeOf<HackshErrorSummary["prompt"]>().toEqualTypeOf<PromptErrorDetails | undefined>();
     expectTypeOf<ValidationIssue["config"]>().toEqualTypeOf<ConfigValueOrigin | undefined>();
-    expectTypeOf<ValidationIssueSummary["config"]>().toEqualTypeOf<ValidationIssue["config"]>();
-    expectTypeOf<ValidationIssueSummary["reason"]>().toEqualTypeOf<ValidationIssueReason>();
+    expectTypeOf<ValidationIssue["reason"]>().toEqualTypeOf<ValidationIssueReason>();
+    expectTypeOf<HackshValidationError["issues"]>().toEqualTypeOf<readonly ValidationIssue[]>();
     expectTypeOf<HackshErrorSummary["issues"]>().toEqualTypeOf<
-      readonly ValidationIssueSummary[] | undefined
+      readonly ValidationIssue[] | undefined
     >();
     expectTypeOf<ConfigValueOrigin>().toEqualTypeOf<
       Omit<Extract<ValueSource, { kind: "config" }>, "kind">
@@ -231,12 +231,12 @@ describe("validation issue reasons", () => {
       option: "port",
       env: "PORT",
       arg: "PORT",
+      zod: { code: "invalid_type" },
     });
     expect(summarizeError(schemaEnv).issues?.[0]).toMatchObject({
       reason: "invalid-value",
       option: "port",
       env: "PORT",
-      code: "invalid_type",
     });
     expect(JSON.stringify(summarizeError(schemaEnv))).not.toContain("nope");
 
@@ -268,10 +268,10 @@ describe("validation issue reasons", () => {
       runCommand(variadicCommand, ["src", "bad", "also"], { printer }),
     );
     expect(variadic.issues).toMatchObject([
-      { reason: "invalid-value", positional: 1, arg: "<FILE...>" },
-      { reason: "invalid-value", positional: 1, arg: "<FILE...>" },
+      { reason: "invalid-value", positional: 2, arg: "<FILE...>" },
+      { reason: "invalid-value", positional: 2, arg: "<FILE...>" },
     ]);
-    expect(variadic.issues.map((issue) => issue.issue?.path)).toEqual([
+    expect(variadic.issues.map((issue) => issue.zod?.path)).toEqual([
       ["positionals", 1],
       ["positionals", 2],
     ]);
@@ -289,7 +289,7 @@ describe("validation issue reasons", () => {
     expect(error.reason).toBe("invalid-arguments");
     expect(error.issues[0]).toMatchObject({
       reason: "missing-argument",
-      positional: 0,
+      positional: 1,
       arg: "<NAME>",
     });
   });
@@ -342,11 +342,11 @@ describe("validation issue reasons", () => {
       }),
     });
     const one = await rejection(parseArgs(pair, ["a"]).then(() => undefined));
-    expect(one.issues).toMatchObject([{ reason: "missing-argument", positional: 1, arg: "<DST>" }]);
+    expect(one.issues).toMatchObject([{ reason: "missing-argument", positional: 2, arg: "<DST>" }]);
     const none = await rejection(parseArgs(pair, []).then(() => undefined));
     expect(none.issues).toMatchObject([
-      { reason: "missing-argument", positional: 0, arg: "<SRC>" },
-      { reason: "missing-argument", positional: 1, arg: "<DST>" },
+      { reason: "missing-argument", positional: 1, arg: "<SRC>" },
+      { reason: "missing-argument", positional: 2, arg: "<DST>" },
     ]);
 
     const single = defineCommand({
@@ -354,7 +354,7 @@ describe("validation issue reasons", () => {
     });
     const empty = await rejection(parseArgs(single, []).then(() => undefined));
     expect(empty.issues).toMatchObject([
-      { reason: "missing-argument", positional: 0, arg: "<SRC>" },
+      { reason: "missing-argument", positional: 1, arg: "<SRC>" },
     ]);
 
     const optionalTail = defineCommand({
@@ -367,7 +367,7 @@ describe("validation issue reasons", () => {
     });
     const requiredOnly = await rejection(parseArgs(optionalTail, []).then(() => undefined));
     expect(requiredOnly.issues).toMatchObject([
-      { reason: "missing-argument", positional: 0, arg: "<SRC>" },
+      { reason: "missing-argument", positional: 1, arg: "<SRC>" },
     ]);
 
     const enumSlot = defineCommand({
@@ -378,15 +378,58 @@ describe("validation issue reasons", () => {
     const missingEnum = await rejection(parseArgs(enumSlot, []).then(() => undefined));
     expect(missingEnum.issues[0]).toMatchObject({
       reason: "missing-argument",
-      positional: 0,
+      positional: 1,
       arg: "<MODE>",
     });
     const badEnum = await rejection(parseArgs(enumSlot, ["nope"]).then(() => undefined));
     expect(badEnum.issues[0]).toMatchObject({
       reason: "invalid-value",
-      positional: 0,
+      positional: 1,
       arg: "<MODE>",
     });
+  });
+
+  it("uses the same validation issues for parsing, explanation, and summaries", async () => {
+    const command = defineCommand({
+      name: "tool",
+      args: z.object({
+        positionals: z.tuple([
+          z.string().meta({ title: "SRC" }),
+          z.enum(["dev", "prod"], { error: "choose dev or prod" }).meta({ title: "MODE" }),
+        ]),
+      }),
+    });
+    const argv = ["src", "bad"];
+    const error = await rejection(parseArgs(command, argv, { env: {} }));
+    const explanation = await explainCommand(command, argv, { env: {} });
+    const stableIssue = {
+      reason: "invalid-value",
+      arg: "<MODE>",
+      message: "choose dev or prod",
+      positional: 2,
+    };
+    expect(error.issues).toStrictEqual([
+      {
+        ...stableIssue,
+        zod: expect.objectContaining({ code: "invalid_value", path: ["positionals", 1] }),
+      },
+    ]);
+    expect(explanation.issues).toStrictEqual(error.issues);
+    expect(explanation.segments[0]?.values.find((value) => value.name === "MODE")?.source).toEqual({
+      kind: "positional",
+      position: 2,
+    });
+    expect(summarizeError(error).issues).toStrictEqual([stableIssue]);
+    expect(error.message).toBe("Invalid arguments:\n  <MODE>: choose dev or prod");
+
+    const unknownArgv = ["src", "dev", "--unknown"];
+    const cliError = await rejection(parseArgs(command, unknownArgv, { env: {} }));
+    const cliExplanation = await explainCommand(command, unknownArgv, { env: {} });
+    expect(cliError.issues).toStrictEqual([
+      { reason: "unexpected-argument", arg: "--unknown", message: "unexpected argument" },
+    ]);
+    expect(cliExplanation.issues).toStrictEqual(cliError.issues);
+    expect(summarizeError(cliError).issues).toStrictEqual(cliError.issues);
   });
 
   it("keeps an unknown long option value out of the issue and in allowUnknownArgs", async () => {
@@ -412,7 +455,9 @@ describe("error summaries", () => {
     const caused = new HackshUsageError("usage", command, { cause: new Error("root") });
     expect(caused.cause).toMatchObject({ message: "root" });
     expect(caused.usage).toBeUndefined();
-    const validation = new HackshValidationError(command, [{ arg: "--count", message: "bad" }]);
+    const validation = new HackshValidationError(command, [
+      { arg: "--count", message: "bad", reason: "invalid-value" },
+    ]);
     expect(validation.reason).toBe("invalid-arguments");
     expect(validation.usage).toBeUndefined();
     expect(summarizeError(validation).issues?.[0]).toEqual({
@@ -478,54 +523,27 @@ describe("error summaries", () => {
     expect(cause.properties).toMatchObject({ reason: "app", input: "secret-input" });
   });
 
-  it("strips nested Zod input values from issue details", () => {
-    const cycle: Record<string, unknown> = { input: "cycle-secret", kept: "yes" };
-    cycle.self = cycle;
+  it("excludes Zod metadata and input values from issue summaries", () => {
     const error = new HackshValidationError(command, [
       {
         arg: "--token",
         message: "bad",
         reason: "invalid-value",
         option: "token",
-        issue: {
+        zod: {
           code: "invalid_type",
           path: ["token"],
           message: "bad",
           input: "top-secret",
           expected: "string",
-          errors: [
-            [
-              {
-                input: "nested-secret",
-                note: "keep",
-                errors: [{ input: "deep-secret", kept: true }],
-              },
-            ],
-          ],
-          issues: { input: "object-secret", kept: 1, cycle },
-        } as never,
+        },
       },
     ]);
     const summary = summarizeError(error);
-    const details = summary.issues?.[0]?.details as {
-      expected: string;
-      errors: { note: string; errors: { kept: boolean }[] }[][];
-      issues: { kept: number; cycle: { kept: string; self: unknown } };
-    };
-    expect(JSON.stringify(details.errors)).not.toContain("secret");
-    expect(JSON.stringify({ expected: details.expected, kept: details.issues.kept })).not.toContain(
-      "secret",
-    );
-    expect(details).toMatchObject({
-      expected: "string",
-      errors: [[{ note: "keep", errors: [{ kept: true }] }]],
-      issues: { kept: 1, cycle: { kept: "yes" } },
-    });
-    expect(details.issues.cycle).not.toHaveProperty("input");
-    expect(details.issues.cycle.self).toBe(details.issues.cycle);
-    expect(details).not.toHaveProperty("input");
-    expect(JSON.stringify(details.errors)).not.toContain("top-secret");
-    expect(summary.issues?.[0]).not.toHaveProperty("input");
+    expect(summary.issues).toStrictEqual([
+      { reason: "invalid-value", arg: "--token", message: "bad", option: "token" },
+    ]);
+    expect(JSON.stringify(summary)).not.toContain("top-secret");
   });
 });
 

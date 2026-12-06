@@ -38,26 +38,24 @@ export type ValidationIssueReason =
   | "invalid-json"
   | "duplicate-option";
 
-/**
- * One argument failure before it is summarized.
- * `issue` is the Zod issue, when the failure came from Zod, and is not part of the stable summary contract.
- */
-export interface HackshIssue {
-  /** Human-readable label. */
-  arg: string;
-  message: string;
-  reason?: ValidationIssueReason;
+/** One validation failure. */
+export interface ValidationIssue {
+  /** Human-readable label. Use the structured fields to identify the target and origin. */
+  readonly arg: string;
+  readonly message: string;
+  readonly reason: ValidationIssueReason;
   /** Kebab-case option name. Matches `options[].name` from `summarizeUsage`. */
-  option?: string;
-  /** Zero-based index into `arguments` from `summarizeUsage`. */
-  positional?: number;
+  readonly option?: string;
+  /** 1-based position of the argument slot in `summarizeUsage().arguments`. */
+  readonly positional?: number;
   /** Environment variable that supplied the value. */
-  env?: string;
+  readonly env?: string;
   /** Config file and key that supplied the value. */
   readonly config?: ConfigValueOrigin;
   /** 1-based index of the invalid element in a repeated option. */
   readonly index?: number;
-  issue?: $ZodIssue;
+  /** Zod-specific details outside the stable contract. Omitted from error summaries. */
+  readonly zod?: $ZodIssue;
 }
 
 /** An expected CLI failure that runMain reports; application errors can extend this class. */
@@ -89,11 +87,11 @@ export class HackshUsageError extends HackshError {
 }
 
 export class HackshValidationError extends HackshUsageError {
-  readonly issues: ReadonlyArray<HackshIssue>;
+  readonly issues: readonly ValidationIssue[];
 
   constructor(
     command: AnyCommandDef,
-    issues: ReadonlyArray<HackshIssue>,
+    issues: readonly ValidationIssue[],
     options?: Omit<HackshUsageErrorOptions, "reason">,
   ) {
     super(
@@ -134,7 +132,11 @@ export type StdinErrorReason =
   | "input-error";
 
 /** One schema failure from `stdin.readJson` or `stdin.readJsonLines`. */
-export type StdinIssue = Pick<ValidationIssueSummary, "message" | "path" | "code">;
+export interface StdinIssue {
+  message: string;
+  path?: readonly PropertyKey[];
+  code?: string;
+}
 
 export interface HackshStdinErrorOptions extends ErrorOptions {
   /** 1-based line number for a JSON Lines failure. */
@@ -245,29 +247,6 @@ export type HackshErrorKind =
   | "thrown";
 
 /**
- * One validation failure in an error summary.
- * `code`, `path`, and `details` are copied from Zod and can change with the Zod version.
- * The other fields are part of hacksh's summary contract.
- * `details` omits Zod `input` values, including values nested under `errors` or `issues`.
- */
-export interface ValidationIssueSummary {
-  reason: ValidationIssueReason;
-  /** Human-readable label. Use the structured fields to identify the target and origin. */
-  arg: string;
-  message: string;
-  option?: string;
-  positional?: number;
-  env?: string;
-  /** Config file and key that supplied the value. */
-  readonly config?: ConfigValueOrigin;
-  /** 1-based index of the invalid element in a repeated option. */
-  readonly index?: number;
-  code?: string;
-  path?: readonly PropertyKey[];
-  details?: Readonly<Record<string, unknown>>;
-}
-
-/**
  * Schema-free description of a thrown value.
  * hacksh puts `reason` and `usage` here for `HackshUsageError`, `reason` and `prompt` here for `HackshPromptError`,
  * `reason`, `line`, and `issues` here for `HackshStdinError`, and `reason`, `file`, `line`, and `column`
@@ -289,7 +268,7 @@ export interface HackshErrorSummary {
   column?: number;
   stack?: string;
   cause?: unknown;
-  issues?: readonly ValidationIssueSummary[];
+  issues?: readonly ValidationIssue[];
   properties?: Readonly<Record<string, unknown>>;
   value?: unknown;
 }
@@ -335,36 +314,9 @@ function isPlainObject(value: object): boolean {
   }
 }
 
-function stripInputKeys(
-  value: unknown,
-  summarizeSeen: WeakMap<object, unknown>,
-  stripSeen: WeakMap<object, unknown>,
-): unknown {
-  if (typeof value !== "object" || value === null) return summarizeErrors(value, summarizeSeen);
-  const existing = stripSeen.get(value);
-  if (existing !== undefined) return existing;
-  if (Array.isArray(value)) {
-    const result: unknown[] = [];
-    stripSeen.set(value, result);
-    for (const item of value) result.push(stripInputKeys(item, summarizeSeen, stripSeen));
-    return result;
-  }
-  if (!isPlainObject(value)) return summarizeErrors(value, summarizeSeen);
-  const result: Record<string, unknown> = {};
-  stripSeen.set(value, result);
-  for (const key of enumerableKeys(value)) {
-    if (key === "input") continue;
-    result[key] = stripInputKeys(readProperty(value, key), summarizeSeen, stripSeen);
-  }
-  return result;
-}
-
-function summarizeIssue(
-  issue: HackshIssue,
-  seen: WeakMap<object, unknown>,
-): ValidationIssueSummary {
-  const summary: ValidationIssueSummary = {
-    reason: issue.reason ?? "invalid-value",
+function summarizeIssue(issue: ValidationIssue): ValidationIssue {
+  return {
+    reason: issue.reason,
     arg: issue.arg,
     message: issue.message,
     ...(issue.option === undefined ? {} : { option: issue.option }),
@@ -372,21 +324,6 @@ function summarizeIssue(
     ...(issue.env === undefined ? {} : { env: issue.env }),
     ...(issue.config === undefined ? {} : { config: issue.config }),
     ...(issue.index === undefined ? {} : { index: issue.index }),
-  };
-  if (!issue.issue) return summary;
-  const details: Record<string, unknown> = {};
-  const stripSeen = new WeakMap<object, unknown>();
-  for (const key of enumerableKeys(issue.issue)) {
-    if (["code", "path", "message", "inst", "input"].includes(key)) continue;
-    details[key] = stripInputKeys(readProperty(issue.issue, key), seen, stripSeen);
-  }
-  const code = readProperty(issue.issue, "code");
-  const path = readProperty(issue.issue, "path");
-  return {
-    ...summary,
-    ...(typeof code === "string" ? { code } : {}),
-    ...(Array.isArray(path) ? { path } : {}),
-    ...(Object.keys(details).length === 0 ? {} : { details }),
   };
 }
 
@@ -399,17 +336,12 @@ function errorKind(error: Error): HackshErrorKind {
   return "error";
 }
 
-function summarizeStdinIssues(issues: readonly StdinIssue[]): ValidationIssueSummary[] {
-  return issues.map(({ message, path, code }) => {
-    const hasPath = path !== undefined && path.length > 0;
-    return {
-      reason: "invalid-value",
-      arg: hasPath ? path.map(String).join(".") : "stdin",
-      message,
-      ...(code === undefined ? {} : { code }),
-      ...(hasPath ? { path: [...path] } : {}),
-    };
-  });
+function summarizeStdinIssues(issues: readonly StdinIssue[]): ValidationIssue[] {
+  return issues.map(({ message, path }) => ({
+    reason: "invalid-value",
+    arg: path?.length ? path.map(String).join(".") : "stdin",
+    message,
+  }));
 }
 
 function summarizeErrorWithSeen(error: Error, seen: WeakMap<object, unknown>): HackshErrorSummary {
@@ -451,7 +383,7 @@ function summarizeErrorWithSeen(error: Error, seen: WeakMap<object, unknown>): H
     }
   }
   if (error instanceof HackshValidationError) {
-    summary.issues = error.issues.map((issue) => summarizeIssue(issue, seen));
+    summary.issues = error.issues.map(summarizeIssue);
   }
 
   const reserved = new Set(["name", "message", "stack", "cause", "command", "issues"]);

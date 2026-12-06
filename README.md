@@ -1143,10 +1143,13 @@ value still has a source, but its `value` is `undefined`.
 exposing a supplied value in provenance. Help omits secret defaults. The environment variable name
 stays visible.
 
-Validation issues in explanations, `HackshValidationError.issues`, and error summaries include
-`config: { scope, file, keyPath }` when a config file supplied the invalid value. An issue that
-points to an element of a repeated option includes its 1-based `index`. Both fields can appear on
-the same issue. Use these fields instead of parsing the human-readable `arg` label.
+`explainCommand().issues`, `HackshValidationError.issues`, and `summarizeError(error).issues`
+share the `ValidationIssue` type. Use its structured fields instead of parsing the human-readable
+`arg` label. `option` is the kebab-case option name, `positional` is the 1-based argument slot,
+and `index` is the 1-based element of a repeated option. `env` names the environment variable,
+and `config: { scope, file, keyPath }` identifies the config file and key that supplied the value.
+For a Zod failure, `issue.zod` contains version-dependent Zod details outside the stable contract.
+CLI-only issues and error summaries omit `zod`.
 
 `summarizeUsage` includes `rootOptions` for a command reached by subcommand routing. Help prints
 those options under `ROOT OPTIONS` after `OPTIONS`. `describeCommandTree` does not reject colliding
@@ -1182,17 +1185,18 @@ await showUsage(main, {
   `unknown-command`, `missing-command`, `invalid-arguments`, or `invalid-environment`. `usage`
   carries `commandPath` when supplied, plus `token` and visible `candidates` for an unknown command.
 - `HackshValidationError` — argument and option validation failures, whose `issues` identify CLI
-  names such as `--repo` or `<PR>` and rejected unknown tokens in `issues[].arg`. Each issue has a
-  hacksh `reason` (`missing-value`, `unexpected-value`, `invalid-boolean`, `unexpected-argument`,
-  `missing-argument`, or `invalid-value`) and may name `option`, `positional`, or `env`. Zod's
-  `code`, `path`, and `details` are not a stable contract.
+  names such as `--repo` or `<PR>` and rejected unknown tokens in `issues[].arg`. Each
+  `ValidationIssue` has one of eight reasons: `missing-value`, `unexpected-value`,
+  `invalid-boolean`, `unexpected-argument`, `missing-argument`, `invalid-value`, `invalid-json`,
+  or `duplicate-option`. Zod failures use `invalid-value` unless a more specific reason applies.
 - `HackshPromptError` — interactive prompt failures. Summaries place `reason` and `prompt` on the
   summary itself.
 - `HackshStdinError` — standard input failures (`tty`, `empty`, `invalid-json`, `invalid-value`,
   `consumed`, `overlapping`, `aborted`, `input-error`). The error carries `reason`, a 1-based `line`
   for JSON Lines failures, and `issues` for schema failures. Each `StdinIssue` has a `message`
-  and optional `path` and `code` from `ValidationIssueSummary`. Error summaries include these
-  failures as `ValidationIssueSummary` entries. This error does not print usage.
+  and optional `path` and `code`. Error summaries report these failures as `ValidationIssue`
+  entries with `reason: "invalid-value"` and the path as the `arg` label, or `stdin` if there is
+  no path. This error does not print usage.
 - `HackshConfigError` — config file failures (`read`, `parse`, `invalid-shape`). Summaries place
   `reason`, `file`, and, when known, `line` and `column` on the summary. The message does not
   include file contents. This error does not print usage.

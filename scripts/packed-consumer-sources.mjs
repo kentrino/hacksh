@@ -400,11 +400,12 @@ import {
 import {
   runMain,
   defineCommand,
+  explainCommand,
   HackshError,
   HackshExecError,
+  HackshValidationError,
   parseArgs,
   renderUsage,
-  explainCommand,
   runCommand,
   showUsage,
   summarizeUsage,
@@ -429,6 +430,7 @@ import {
   createPrettyPrinter,
   resolveTerminalMode,
   type ExecPrintEvent,
+  type HackshErrorSummary,
   type PrintEvent,
   type Printer,
   type ResolveTerminalModeOptions,
@@ -446,8 +448,14 @@ import type { HackshErrorSummary as MainErrorSummary } from "hacksh";
 type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type ExplainedIssue = Awaited<ReturnType<typeof explainCommand>>["issues"][number];
-const validationContracts: [Equal<ValidationIssue, ExplainedIssue>] = [true];
-void validationContracts;
+const validationContracts: [
+  Equal<ValidationIssue, ExplainedIssue>,
+  Equal<HackshValidationError["issues"], readonly ValidationIssue[]>,
+  Equal<HackshErrorSummary["issues"], readonly ValidationIssue[] | undefined>,
+] = [true, true, true];
+// @ts-expect-error a validation issue must supply a reason
+const missingReason: ValidationIssue = { arg: "<MODE>", message: "Invalid mode" };
+void [validationContracts, missingReason];
 const schema = z.object({
   positionals: z.tuple([z.enum(["fast", "safe"]).meta({ title: "MODE" })], z.string()),
   count: z.coerce.number(),

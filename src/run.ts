@@ -15,7 +15,7 @@ import {
   commandEnvPrefix,
   descendCommand,
 } from "./environment.ts";
-import { HackshError, HackshUsageError, type HackshIssue } from "./errors.ts";
+import { HackshError, HackshUsageError, type ValidationIssue } from "./errors.ts";
 import { commandErrorExitCode, reportCommandError } from "./command-error.ts";
 import { createOutput } from "./command-output.ts";
 import { createExec, runWithExecContext, type Exec, type ExecContext } from "./exec.ts";
@@ -51,7 +51,6 @@ import type {
   ResolvedCandidate,
   ResolvedField,
   ShadowedValue,
-  ValidationIssue,
   ValueExplanation,
 } from "./provenance.ts";
 import { showUsage } from "./usage.ts";
@@ -394,19 +393,6 @@ export interface ExplainCommandOptions extends ConfigRunOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
-function publicIssue(issue: HackshIssue): ValidationIssue {
-  return {
-    arg: issue.arg,
-    message: issue.message,
-    ...(issue.reason === undefined ? {} : { reason: issue.reason }),
-    ...(issue.option === undefined ? {} : { option: issue.option }),
-    ...(issue.positional === undefined ? {} : { positional: issue.positional }),
-    ...(issue.env === undefined ? {} : { env: issue.env }),
-    ...(issue.config === undefined ? {} : { config: issue.config }),
-    ...(issue.index === undefined ? {} : { index: issue.index }),
-  };
-}
-
 function publishShadow(secret: boolean, item: ResolvedCandidate): ShadowedValue {
   if (!item.hasValue) return { source: item.source };
   if (secret) return { source: item.source, redacted: true };
@@ -454,7 +440,7 @@ export async function explainCommand(
       commandPath: resolved.commandPath.slice(0, index),
       values: settled.fields.map(publishField),
     });
-    issues.push(...settled.issues.map(publicIssue));
+    issues.push(...settled.issues);
   }
   const { commandPath } = resolved;
   const [firstIssue, ...remainingIssues] = issues;
