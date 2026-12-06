@@ -454,7 +454,7 @@ export async function explainCommand(
     config: options?.config,
   });
   const segments: CommandExplanation["segments"][number][] = [];
-  const issues: CommandExplanation["issues"][number][] = [];
+  const issues: ValidationIssue[] = [];
   for (const [index, segment] of resolved.segments.entries()) {
     const settled = await settleCommandArgs(
       segment.command,
@@ -469,12 +469,11 @@ export async function explainCommand(
     });
     issues.push(...settled.issues.map(publicIssue));
   }
-  return {
-    ok: issues.length === 0,
-    commandPath: resolved.commandPath,
-    segments,
-    issues,
-  };
+  const { commandPath } = resolved;
+  const [firstIssue, ...remainingIssues] = issues;
+  return firstIssue === undefined
+    ? { ok: true, commandPath, segments, issues: [] }
+    : { ok: false, commandPath, segments, issues: [firstIssue, ...remainingIssues] };
 }
 
 async function invocationConfig(

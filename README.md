@@ -1104,13 +1104,16 @@ and `opaque: true` when a check, refinement, or transform is not expressed by th
 
 `explainCommand(root, argv, options)` routes like `runCommand`, loads config with the same rules,
 and explains each segment from the root to the leaf without calling `run`. It returns a
-`CommandExplanation` with `ok: false` and `issues` when validation fails. Pass `env` to override
-`process.env`. `renderExplanation(explanation)` returns a string with each adopted value, its
-source, and the shadowed candidates in priority order.
+`CommandExplanation` with `ok: true` and an empty `issues` tuple on success, or `ok: false` and
+at least one issue when validation fails. Pass `env` to override `process.env`.
+`renderExplanation(explanation)` returns a string with each adopted value, its source, and the
+shadowed candidates in priority order.
 
 Each `ValueExplanation` has a `status` of `"unset"`, `"set"`, or `"default"`. If `status !== "unset"`,
-`source` is available. If also `!redacted`, `value` is available as `unknown`. A CLI option supplied
-without its required value still has a source, but its `value` is `undefined`.
+`source` is available, and `value` is available as `unknown` unless `redacted` is true. Narrow on
+`source.kind` to read `flag` for `"option"` or the 1-based `position` for `"positional"`. The other
+source kinds are `"env"`, `"config"`, and `"default"`. A CLI option supplied without its required
+value still has a source, but its `value` is `undefined`.
 `.meta({ secret: true })` on an option or positional argument reports `redacted: true` instead of
 exposing a supplied value in provenance. Help omits secret defaults. The environment variable name
 stays visible.

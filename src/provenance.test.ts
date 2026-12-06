@@ -15,6 +15,7 @@ import {
   summarizeUsage,
   type CommandExplanation,
   type CommandSegmentExplanation,
+  type ValidationIssue,
   type UsageArgumentSummary,
   type UsageOptionSummary,
   type LoadedConfig,
@@ -97,6 +98,28 @@ describe("explainCommand for a single segment", () => {
     }
   });
 
+  it("narrows option and positional sources by kind", async () => {
+    const explained = await explainCommand(command, ["--profile", "cli", "out", "hidden"], {
+      env: {},
+    });
+    const cliSources = [];
+    for (const value of explained.segments[0]!.values) {
+      if (value.status === "unset") continue;
+      switch (value.source.kind) {
+        case "option":
+          expectTypeOf(value.source.flag).toEqualTypeOf<string>();
+          expectTypeOf(value.source.count).toEqualTypeOf<number | undefined>();
+          cliSources.push(value.source.flag);
+          break;
+        case "positional":
+          expectTypeOf(value.source.position).toEqualTypeOf<number>();
+          cliSources.push(value.source.position);
+          break;
+      }
+    }
+    expect(cliSources).toEqual(["--profile", 1, 2]);
+  });
+
   it("rejects impossible public value explanations", () => {
     type Base = Pick<ValueExplanation, "name" | "kind" | "shadowed">;
     type Unset = Base & { status: "unset" };
@@ -124,12 +147,15 @@ describe("explainCommand for a single segment", () => {
     expect(explained.commandPath).toEqual([]);
     expect(explained.segments.map((segment) => segment.commandPath)).toEqual([[]]);
     expect(explained.issues).toEqual([]);
+    if (explained.ok) {
+      expectTypeOf(explained.issues).toEqualTypeOf<readonly []>();
+    }
     expect(byName(explained.segments[0]!, "profile")).toEqual({
       name: "profile",
       kind: "option",
       flag: "--profile",
       status: "set",
-      source: { kind: "cli", flag: "--profile" },
+      source: { kind: "option", flag: "--profile" },
       value: "from-cli",
       shadowed: [
         { source: { kind: "env", name: "HACKSH_CFG_PROFILE" }, value: "from-env" },
@@ -222,20 +248,20 @@ describe("explainCommand for a single segment", () => {
     expect(byName(explained.segments[0]!, "tag")).toMatchObject({
       status: "set",
       value: ["a", "b"],
-      source: { kind: "cli", flag: "--tag", count: 2 },
+      source: { kind: "option", flag: "--tag", count: 2 },
     });
     const once = await explainCommand(command, ["--tag", "a", "out", "hidden"], { env: {} });
-    expect(byName(once.segments[0]!, "tag").source).toEqual({ kind: "cli", flag: "--tag" });
+    expect(byName(once.segments[0]!, "tag").source).toEqual({ kind: "option", flag: "--tag" });
     expect(byName(explained.segments[0]!, "meta")).toMatchObject({
       value: { a: 1 },
-      source: { kind: "cli", flag: "--meta" },
+      source: { kind: "option", flag: "--meta" },
     });
     expect(byName(explained.segments[0]!, "verbose")).toEqual({
       name: "verbose",
       kind: "option",
       flag: "--no-verbose",
       status: "set",
-      source: { kind: "cli", flag: "--no-verbose" },
+      source: { kind: "option", flag: "--no-verbose" },
       value: false,
       shadowed: [{ source: { kind: "default" }, value: true }],
     });
@@ -243,15 +269,15 @@ describe("explainCommand for a single segment", () => {
       kind: "argument",
       status: "set",
       value: "out",
-      source: { kind: "cli", position: 1 },
+      source: { kind: "positional", position: 1 },
     });
     expect(byName(explained.segments[0]!, "NOTE")).toMatchObject({
       value: "note",
-      source: { kind: "cli", position: 3 },
+      source: { kind: "positional", position: 3 },
     });
     expect(byName(explained.segments[0]!, "FILES")).toMatchObject({
       value: ["file-a", "file-b"],
-      source: { kind: "cli", position: 4 },
+      source: { kind: "positional", position: 4 },
     });
 
     const optional = await explainCommand(command, ["out", "hidden"], { env: {} });
@@ -296,7 +322,7 @@ describe("explainCommand for a single segment", () => {
       kind: "option",
       flag: "--token",
       status: "set",
-      source: { kind: "cli", flag: "--token" },
+      source: { kind: "option", flag: "--token" },
       redacted: true,
       shadowed: [
         { source: { kind: "env", name: "HACKSH_CFG_TOKEN" }, redacted: true },
@@ -319,7 +345,7 @@ describe("explainCommand for a single segment", () => {
     expect(token).not.toHaveProperty("value");
     expect(byName(explained.segments[0]!, "tags")).toMatchObject({
       redacted: true,
-      source: { kind: "cli", flag: "--tags", count: 2 },
+      source: { kind: "option", flag: "--tags", count: 2 },
     });
     expect(byName(explained.segments[0]!, "tags")).not.toHaveProperty("value");
     expect(byName(explained.segments[0]!, "bag")).toMatchObject({ redacted: true });
@@ -337,7 +363,7 @@ describe("explainCommand for a single segment", () => {
       name: "TOKEN",
       kind: "argument",
       status: "set",
-      source: { kind: "cli", position: 2 },
+      source: { kind: "positional", position: 2 },
       redacted: true,
       shadowed: [],
     });
@@ -388,6 +414,9 @@ describe("explainCommand for a single segment", () => {
       env: {},
     });
     expect(invalid.ok).toBe(false);
+    if (!invalid.ok) {
+      expectTypeOf(invalid.issues[0]).toEqualTypeOf<ValidationIssue>();
+    }
     expect(invalid.issues).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ option: "port", reason: "invalid-value" }),
@@ -396,7 +425,7 @@ describe("explainCommand for a single segment", () => {
     expect(byName(invalid.segments[0]!, "port")).toMatchObject({
       status: "set",
       value: "nope",
-      source: { kind: "cli", flag: "--port" },
+      source: { kind: "option", flag: "--port" },
     });
 
     const missing = await explainCommand(command, ["--profile"], { env: {} });
@@ -408,7 +437,7 @@ describe("explainCommand for a single segment", () => {
     );
     expect(byName(missing.segments[0]!, "profile")).toMatchObject({
       status: "set",
-      source: { kind: "cli", flag: "--profile" },
+      source: { kind: "option", flag: "--profile" },
     });
     expect(byName(missing.segments[0]!, "profile")).toHaveProperty("value", undefined);
     expect(renderExplanation(missing)).toContain("--profile  (missing)  cli --profile");
@@ -441,7 +470,7 @@ describe("explainCommand for a single segment", () => {
     const token = byName(explained.segments[0]!, "token");
     expect(token).toMatchObject({
       status: "set",
-      source: { kind: "cli", flag: "--token" },
+      source: { kind: "option", flag: "--token" },
       shadowed: [{ source: { kind: "default" }, redacted: true }],
     });
     expect(token).toHaveProperty("value", undefined);
@@ -485,6 +514,14 @@ describe("explainCommand for a single segment", () => {
 });
 
 describe("explainCommand", () => {
+  it("rejects issue lists inconsistent with ok", () => {
+    type Base = Pick<CommandExplanation, "commandPath" | "segments">;
+    expectTypeOf<
+      Base & { ok: true; issues: [ValidationIssue] }
+    >().not.toMatchTypeOf<CommandExplanation>();
+    expectTypeOf<Base & { ok: false; issues: [] }>().not.toMatchTypeOf<CommandExplanation>();
+  });
+
   it("explains nested segments, preserves lifted flags, and does not run", async () => {
     const ran = vi.fn();
     const serve = defineCommand({
@@ -511,7 +548,7 @@ describe("explainCommand", () => {
     expect(byName(explained.segments[0]!, "verbose")).toMatchObject({
       flag: "--verbose",
       value: true,
-      source: { kind: "cli", flag: "--verbose" },
+      source: { kind: "option", flag: "--verbose" },
     });
     expect(explained.segments[0]!.values.map((item) => item.name)).not.toContain("name");
     expect(byName(explained.segments[1]!, "name")).toMatchObject({ value: "demo" });
@@ -527,7 +564,7 @@ serve
 
     const after = await explainCommand(root, ["serve", "-v", "--name", "demo"], { env: {} });
     expect(byName(after.segments[0]!, "verbose").flag).toBe("-v");
-    expect(byName(after.segments[0]!, "verbose").source).toEqual({ kind: "cli", flag: "-v" });
+    expect(byName(after.segments[0]!, "verbose").source).toEqual({ kind: "option", flag: "-v" });
     expect(byName(after.segments[1]!, "name").value).toBe("demo");
 
     const both = await explainCommand(
@@ -538,8 +575,8 @@ serve
     expect(byName(both.segments[0]!, "repo")).toMatchObject({
       flag: "-r",
       value: "later",
-      source: { kind: "cli", flag: "-r" },
-      shadowed: [{ source: { kind: "cli", flag: "--repo" }, value: "earlier" }],
+      source: { kind: "option", flag: "-r" },
+      shadowed: [{ source: { kind: "option", flag: "--repo" }, value: "earlier" }],
     });
     expect(ran).not.toHaveBeenCalled();
     expectTypeOf(explained).toEqualTypeOf<CommandExplanation>();
@@ -561,7 +598,7 @@ serve
     expect(byName(negatedParent.segments[1]!, "color")).toMatchObject({
       flag: "--color",
       value: true,
-      source: { kind: "cli", flag: "--color" },
+      source: { kind: "option", flag: "--color" },
     });
 
     const negatedLeaf = await explainCommand(root, ["sub", "--verbose", "--no-color"], {
@@ -570,7 +607,7 @@ serve
     expect(byName(negatedLeaf.segments[1]!, "color")).toMatchObject({
       flag: "--no-color",
       value: false,
-      source: { kind: "cli", flag: "--no-color" },
+      source: { kind: "option", flag: "--no-color" },
     });
   });
 
@@ -583,7 +620,7 @@ serve
     expect(explained.ok).toBe(true);
     expect(byName(explained.segments[0]!, "verbose")).toMatchObject({
       value: true,
-      source: { kind: "cli", flag: "--verbose" },
+      source: { kind: "option", flag: "--verbose" },
       shadowed: [
         { source: { kind: "env", name: "APP_VERBOSE" }, value: "1" },
         { source: { kind: "default" }, value: false },

@@ -606,8 +606,8 @@ function missingValue(tokenized: TokenizedCommandArgs, index: number): boolean {
   );
 }
 
-function cliSource(flag: string, count?: number): ValueSource {
-  return count === undefined ? { kind: "cli", flag } : { kind: "cli", flag, count };
+function optionSource(flag: string, count?: number): ValueSource {
+  return count === undefined ? { kind: "option", flag } : { kind: "option", flag, count };
 }
 
 function candidate(source: ValueSource, value: unknown, hasValue: boolean): ResolvedCandidate {
@@ -615,9 +615,8 @@ function candidate(source: ValueSource, value: unknown, hasValue: boolean): Reso
 }
 
 function optionFlag(key: string, candidates: readonly ResolvedCandidate[]): string {
-  const adopted = candidates[0];
-  if (adopted?.source.kind === "cli" && "flag" in adopted.source) return adopted.source.flag;
-  return `--${kebabCase(key)}`;
+  const source = candidates[0]?.source;
+  return source?.kind === "option" ? source.flag : `--${kebabCase(key)}`;
 }
 
 function positionalFields(
@@ -629,7 +628,7 @@ function positionalFields(
     const candidates: ResolvedCandidate[] = [];
     const provided = positionalValues[index];
     if (provided !== undefined) {
-      candidates.push(candidate({ kind: "cli", position: index + 1 }, provided, true));
+      candidates.push(candidate({ kind: "positional", position: index + 1 }, provided, true));
     } else if (info.defaultValue !== undefined) {
       candidates.push(candidate({ kind: "default" }, info.defaultValue, true));
     }
@@ -647,7 +646,11 @@ function positionalFields(
   const candidates: ResolvedCandidate[] = [];
   if (restValues.length > 0) {
     candidates.push(
-      candidate({ kind: "cli", position: positionals.items.length + 1 }, [...restValues], true),
+      candidate(
+        { kind: "positional", position: positionals.items.length + 1 },
+        [...restValues],
+        true,
+      ),
     );
   } else if (info.defaultValue !== undefined) {
     candidates.push(candidate({ kind: "default" }, info.defaultValue, true));
@@ -752,7 +755,7 @@ export function resolveArgLayers(
       const count = recorded.length > 1 ? recorded.length : undefined;
       candidates.push(
         candidate(
-          cliSource(recorded[0]!.token.enteredFlag, count),
+          optionSource(recorded[0]!.token.enteredFlag, count),
           input[key],
           input[key] !== undefined,
         ),
@@ -760,14 +763,14 @@ export function resolveArgLayers(
     } else if (form === "json") {
       for (const attempt of recorded) {
         candidates.push(
-          candidate(cliSource(attempt.token.enteredFlag), attempt.value, attempt.hasValue),
+          candidate(optionSource(attempt.token.enteredFlag), attempt.value, attempt.hasValue),
         );
       }
     } else {
       for (let index = recorded.length - 1; index >= 0; index -= 1) {
         const attempt = recorded[index]!;
         candidates.push(
-          candidate(cliSource(attempt.token.enteredFlag), attempt.value, attempt.hasValue),
+          candidate(optionSource(attempt.token.enteredFlag), attempt.value, attempt.hasValue),
         );
       }
     }

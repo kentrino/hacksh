@@ -9,9 +9,9 @@ export interface ConfigValueOrigin {
 }
 
 export type ValueSource =
-  | { readonly kind: "cli"; readonly flag: string; readonly count?: number }
+  | { readonly kind: "option"; readonly flag: string; readonly count?: number }
   | {
-      readonly kind: "cli";
+      readonly kind: "positional";
       /** 1-based position among positional CLI arguments. */
       readonly position: number;
     }
@@ -63,12 +63,13 @@ export interface CommandSegmentExplanation {
   readonly values: readonly ValueExplanation[];
 }
 
-export interface CommandExplanation {
-  readonly ok: boolean;
+export type CommandExplanation = {
   readonly commandPath: readonly string[];
   readonly segments: readonly CommandSegmentExplanation[];
-  readonly issues: readonly ValidationIssue[];
-}
+} & (
+  | { readonly ok: true; readonly issues: readonly [] }
+  | { readonly ok: false; readonly issues: readonly [ValidationIssue, ...ValidationIssue[]] }
+);
 
 /** A validation failure safe to serialize. Zod's raw input is not included. */
 export interface ValidationIssue {
@@ -115,11 +116,12 @@ function formatLiteral(value: unknown): string {
 
 function formatSource(source: ValueSource): string {
   switch (source.kind) {
-    case "cli":
-      if ("position" in source) return `cli position ${source.position}`;
+    case "option":
       return source.count === undefined
         ? `cli ${source.flag}`
         : `cli ${source.flag} x${source.count}`;
+    case "positional":
+      return `cli position ${source.position}`;
     case "env":
       return `env ${source.name}`;
     case "config":
