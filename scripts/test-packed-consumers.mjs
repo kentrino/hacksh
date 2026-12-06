@@ -342,10 +342,11 @@ async function verifyConsumer(label, execute) {
       promptEvents.length === 1 &&
       promptEvents[0].type === "error" &&
       promptEvents[0].error.kind === "prompt" &&
-      promptEvents[0].error.properties.reason === "non-interactive" &&
-      promptEvents[0].error.properties.prompt.kind === "select" &&
-      promptEvents[0].error.properties.prompt.message === "Environment" &&
-      promptEvents[0].error.properties.prompt.choices.join(",") === "staging,production",
+      promptEvents[0].error.properties === undefined &&
+      promptEvents[0].error.reason === "non-interactive" &&
+      promptEvents[0].error.prompt.kind === "select" &&
+      promptEvents[0].error.prompt.message === "Environment" &&
+      promptEvents[0].error.prompt.choices.join(",") === "staging,production",
     `${label}: noninteractive prompt was not identified: ${prompt.stderr}`,
   );
 
