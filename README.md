@@ -147,10 +147,11 @@ additional positional arguments are rejected by default, as are unknown options.
 
 ### Argument metadata
 
-Use Zod 4 `.meta({ alias, valueName, env, title, description })` on each argument schema.
-Importing hacksh types `alias`, `env`, and `valueName` on Zod's global metadata; any other key stays
-allowed. Metadata does not change schema keys, parsed output, or validation error paths. `z.enum` choices
-and descriptions appear in generated help, including inside supported schema wrappers and tuple items.
+Use Zod 4 `.meta({ alias, valueName, env, config, secret, title, description })` to annotate argument
+schemas. Importing hacksh adds types for `alias`, `valueName`, `env`, `config`, and `secret` to Zod's
+global metadata. Other metadata keys remain allowed. Metadata does not change schema keys or
+validation error paths. Generated help includes `z.enum` choices and descriptions, including
+inside supported schema wrappers and tuple items.
 
 ```ts
 const convert = defineCommand({
@@ -197,7 +198,10 @@ OPTIONS
   the default `-v` version shorthand, so `convert -v` sets `verbose`.
 - `valueName` sets the value label of a named option.
 - `env` overrides an option's automatic environment variable name, or disables it with `false`.
-- `config` maps a named option to a config key such as `auth.token`, or disables it with `false`.
+- `config` overrides a named option's config key with a dot-separated path such as `auth.token`.
+  Use `false` to skip config lookup for the option.
+- `secret: true` hides the default value in help and redacts values in `explainCommand` for a named
+  option or positional argument. The handler still receives the parsed value.
 - `title` labels a positional argument; `description` supplies its help text.
 
 Place metadata on the outer schema to override metadata inherited through wrappers. Zod's native
@@ -493,12 +497,12 @@ The child's environment starts from the invocation's `env` option on `runCommand
 from `process.env` when that is absent. The `env` option on `exec` sets variables and removes those
 set to `undefined`. Concurrent invocations with different `env` options do not share settings.
 `HackshExecError` messages include the command and the reason but never the child's output; read
-`error.result` for the full failure, which error summaries and JSON error events omit.
+`error.result` for the full failure. The summary sent to the printer in an `error` event omits it.
 
-Before starting a child, `exec` prints an `exec` event through the invocation's printer, on stderr
-in both formats. Pretty output shows `$` followed by the command line and, when set, its `cwd`. The
-JSON event has `phase: "start"`, `command` (`file`, `args`, and `cwd` when set), `stdio`, and
-`interactive`; it never includes `env` or `input`. Pass `display: false` to hide one call. Pass
+Before starting a child, `exec` sends an `exec` event to the invocation's `Printer`. The event has
+`phase: "start"`, `command` (`file`, `args`, and `cwd` when set), `stdio`, and `interactive`. It does
+not include `env` or `input`. The built-in renderer writes the command line to stderr with a `$`
+prefix and shows `cwd` when set. Pass `display: false` to suppress the `exec` event. Pass
 `redact` with secret values to replace every occurrence in the file, arguments, and cwd with `***`
 in the event, the result's `command`, the `HackshExecError` message, and a `spawn` failure's
 `error`. The child still receives the real values, and its captured output is returned unchanged.
@@ -506,14 +510,14 @@ in the event, the result's `command`, the `HackshExecError` message, and a `spaw
 `dryRun: true` does not start the child and does not write `input`. The result is
 `{ status: "skipped", command }` with the redacted command and no `stdout`, `stderr`, or `exitCode`.
 The `exec` event uses `phase: "skip"` and the same command, stdio, and `interactive` flag.
-Pretty output marks that line with `#` instead of `$`. Omit `dryRun`, or pass `false`, to keep
+The built-in renderer marks that line with `#` instead of `$`. Omit `dryRun`, or pass `false`, to keep
 today's success or failure result. A boolean `dryRun` returns the union of a skip and the executed
 result, so narrow `status` before reading output. `reject` does not apply to a skip. An invocation
 signal that is already aborted still fails as `aborted` before any skip event, and `reject` applies
 to that failure. Option checks still run, including `input` together with `stdin: "inherit"`.
-JSON mode, a non-interactive environment, and a busy terminal still show the plan and return
-a skip. `display: false` hides the skip event. `dryRun` is not read from CLI flags or
-`context.args`.
+Even in a non-interactive invocation or while the terminal is busy, `exec` sends the skip event to
+the printer and returns the skipped result. `display: false` suppresses the event. `exec` does not
+read `dryRun` from CLI flags or `context.args`.
 
 ```ts
 await exec("git", ["worktree", "add", path, branch], { cwd: repository });
@@ -526,8 +530,8 @@ Child output is captured by default and never written to the terminal by hacksh.
 inherited stream bypasses the printer and any `stdout`/`stderr` writers given to `runMain` or
 `runCommand`, and its result field is `""`. `input` cannot be combined with `stdin: "inherit"`.
 Set `stdout` or `stderr` to `"print"` to capture the stream as usual and also show it: each line
-is sent through the printer as an `exec-output` event (`stream`, `text`) and drawn on stderr as
-`│  text` in gray under the `$` line, above any active spinner or prompt. `"print"` does not take
+is sent through the printer as an `exec-output` event (`stream`, `text`). The built-in renderer
+writes `│  text` to stderr above any active spinner or prompt. `"print"` does not take
 the terminal lock and still shows its lines with `display: false`. Displayed lines are redacted with
 `redact`, stripped of escape sequences and control characters, and show only the text after the last
 bare `\r`; the captured result is unchanged. Every line is delivered before `exec` resolves.
@@ -574,9 +578,9 @@ const report = defineCommand({
 });
 ```
 
-Text goes to stdout unchanged, and `json` values are indented with two spaces. The same text is
-written when `CI` is set and when stdout is not a TTY. `json` values are normalized like log
-properties. There is no `PrintEvent` envelope around them.
+These methods send `output` events to the invocation's printer. The built-in renderer writes text
+to stdout unchanged and writes normalized JSON values with two-space indentation. Neither a
+non-empty `CI` value nor a non-TTY stdout changes that format.
 
 `run` return values are exit codes, never command output. Use `output` for data, or keep reusable
 domain functions separate from the handler. `runMain` reports thrown `HackshError` instances on
@@ -723,9 +727,10 @@ produces `input-error` with the original error as `cause`.
 Explicit option types take the whole item type, for example
 `SelectOptions<{ value: "staging" | "production"; priority: number }>`.
 
-Input prompts are allowed only when the resolved mode is interactive: pretty output outside CI with TTY
-stdin and stdout. JSON, CI, and non-TTY invocations throw `HackshPromptError` immediately even if a
-default is available. Its `reason` and `prompt` fields identify why input failed and the prompt's
+Input prompts require TTY stdin and stdout and an unset or empty `CI`, regardless of the printer.
+In a non-interactive invocation, an input prompt rejects with `HackshPromptError` and reason
+`non-interactive` without waiting for input, even if a default is available.
+The error's `reason` and `prompt` fields identify why input failed and the prompt's
 `kind`, `message`, and select/autocomplete `choices`. Reasons distinguish `non-interactive`, `cancelled`,
 `aborted`, `eof`, `overlapping`, `invalid-options`, `input-error`, and `printer-error`. Ctrl-C and
 Escape cancel (except Escape from autocomplete selection, which returns to editing);
@@ -753,12 +758,13 @@ const data = await prompt.wait(() => fetchData(), { message: "Fetching data" });
 
 The message is optional and defaults to `待機中`. The callback may return a value or a
 promise; `wait` infers and returns its result, and propagates its thrown error unchanged.
-The spinner animates only in interactive pretty mode. Non-TTY and CI invocations still
-run the callback: pretty output prints a static message, while JSON emits `active` and
-`closed` prompt events with `kind: "wait"`, without animation frames.
+`wait` sends `active` and `closed` prompt events with `kind: "wait"` to the invocation's printer.
+Interactive waits include animation frames. Non-interactive waits still run the callback but omit
+frames, so the built-in renderer writes a static message to stdout.
 
-Logger and output events remain visible during the wait. On success or failure, the
-animated row is replaced by the plain rail; `wait` does not print a success message.
+Logger and output events remain visible during the wait. The built-in renderer replaces an animated
+wait with the original message and a success or failure mark. Use `end: "vanish"` to clear the
+animated display without leaving a line.
 With `unicode: false`, the spinner and rail use ASCII. Only one prompt or wait may be
 active per invocation. Nested waits, input prompts, and terminal-owning external
 commands are rejected with `overlapping`; captured `exec` calls remain available.
@@ -874,12 +880,12 @@ Other `HackshError` instances exit with 1, or 130 for a cancelled prompt.
 ## Output
 
 `runMain` and `runCommand` resolve one output mode before command routing, parsing, or execution.
-The built-in renderer writes text. A non-empty `CI` value turns color and interaction off. It does
-not switch the renderer to NDJSON. Piping stdout also leaves the renderer as text.
+The output mode controls color and interaction. Neither setting `CI` nor piping stdout changes
+the renderer.
 
-stdout carries the command's results, help, and version. Every log level, errors, and `exec` events
-go to stderr, so a pipe such as `my-cli | jq` receives only results while logs remain visible on
-the terminal. Direct writes such as `console.log` bypass the printer.
+The built-in renderer writes command results, help, and version to stdout. It writes logs, errors,
+and `exec` events to stderr, so a pipe such as `my-cli | jq` receives command results while logs
+remain visible on the terminal. Direct writes such as `console.log` bypass the printer.
 
 The resolved `OutputMode` has `interactive` and `color` fields. Interaction is enabled only when
 `CI` is unset or empty and both stdin and stdout are TTYs. `color` has a `stdout` flag and a
@@ -892,9 +898,10 @@ and `pause`. `isTTY`, `isRaw`, `readableFlowing`, and `setRawMode` describe opti
 capabilities. A stream without those readable operations fails with an `input-error` if prompting
 is attempted.
 
-`output.json(value)` writes indented JSON to stdout, including under `CI` and when stdout is not a
-TTY. It does not wrap the value in a `PrintEvent`. JSONL log files and `output.json` normalize
-values the same way. BigInt values become decimal strings. Non-finite numbers become `null`.
+For `output.json(value)`, the built-in renderer writes the indented value to stdout without an
+event envelope, including under `CI` and when stdout is not a TTY. The renderer normalizes JSON
+values the same way the JSONL log file writer does. BigInt values become decimal strings.
+Non-finite numbers become `null`.
 `undefined`, symbols, and functions receive explicit string markers. Dates and URLs use their
 guarded `toJSON` representations. Buffer uses its `{ type, data }` representation. Typed arrays
 become arrays. Maps and sets become arrays. Cycles become `"[Circular]"`. ANSI sequences are
@@ -1050,8 +1057,9 @@ await runCommand(main, ["--help"], { printer });
 // events[0] is { type: "usage", usage, text, stream: "stdout" }
 ```
 
-The current events are `usage`, `version`, `error`, `log`, `prompt`, `output`, and `exec`. Usage events include the resolved
-command's schema-free name, version, description, synopsis, arguments, options, and visible child
+The current events are `usage`, `version`, `error`, `log`, `prompt`, `output`, `exec`, and
+`exec-output`. Usage events include the resolved command's schema-free name, version, description,
+synopsis, arguments, options, and visible child
 commands, plus rendered text and the intended `stdout` or `stderr` stream. Version events include
 the version string. Error events contain a schema-free summary with an explicit `kind`, standard
 `Error` fields, custom enumerable properties, and recursively canonical causes. A usage error adds

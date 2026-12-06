@@ -1,8 +1,8 @@
 # Output
 
-Each invocation resolves one output mode before routing. The built-in renderer writes text. A non-empty `CI` value turns color and interaction off. It does not switch the renderer to NDJSON. Help, version, and `output` calls go to stdout. Every log level, errors, and `exec` events go to stderr.
+Each invocation resolves one output mode before routing. A non-empty `CI` value turns color and interaction off without changing the renderer. The built-in renderer writes help, version, and command results to stdout. It writes logs, errors, and `exec` events to stderr.
 
-`output.json(value)` writes indented JSON to stdout. It does not wrap the value in a `PrintEvent`, including under `CI` and when stdout is not a TTY. A custom `printer` still receives typed `PrintEvent` values.
+`output.json(value)` sends an `output` event with `kind: "json"` to the invocation's `Printer`. The built-in renderer writes the indented value to stdout without an event envelope, including under `CI` and when stdout is not a TTY.
 
 ## Sub-features
 

@@ -79,7 +79,7 @@ Each drive writes `verify-hacksh.local/evidence/<run>/<label>.json` (args, env o
 
 - Runs the change through a real consumer process and `runMain`, not by calling `parseArgs` or a printer directly, unless the change is to that programmatic API itself.
 - Shows the action (argv, env, PTY steps) and the resulting state: exit code and both streams. For text output, check the rendered lines. For a custom `printer`, check the `PrintEvent` values.
-- Covers each entry point the feature map lists for the behavior (for example both pretty and JSON, or both `--flag` and its alias), and the failure path when the change touches validation.
+- Covers each entry point the feature map lists for the behavior, such as both `--flag` and its alias. If the change touches validation, cover the failure path too.
 - Includes a before/after pair when fixing a bug: drive on the base revision (`git stash` or a worktree) and on the change with the same label suffixed `-before` / `-after`.
 
 When the change affects the published package rather than source behavior (exports, `dist`, packaging, Node 22.18 or Deno compatibility), also run `pnpm test:packed`; this skill drives source only.

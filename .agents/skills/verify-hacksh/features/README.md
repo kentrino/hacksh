@@ -24,7 +24,7 @@ This directory is the maintained source for verifying the user-facing behavior o
 ## Proof and skip reporting
 
 - CLI proof is argv, env, exit code, stdout, and stderr from the evidence JSON.
-- JSON-mode proof parses each line and checks `type` and the stream it arrived on.
+- To verify a custom `Printer`, capture its `PrintEvent` values and check their types and fields. Verify stdout and stderr routing separately with the built-in renderer.
 - Interactive proof uses `--pty` and asserts the final collapsed result line plus the command's own output.
 - Report an entry point you could not drive with the attempted command and the reason. Do not report it as verified through a different entry point.
 
