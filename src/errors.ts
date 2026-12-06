@@ -21,7 +21,7 @@ export interface HackshUsageErrorOptions extends ErrorOptions {
  * Where a usage failure happened.
  * hacksh sets these fields. They do not include the command object.
  */
-export interface UsageErrorDetails {
+export interface UsageErrorRoute {
   commandPath: readonly string[];
   /** Unknown command token. Set for `unknown-command` only. */
   token?: string;
@@ -75,14 +75,14 @@ export class HackshUsageError extends HackshError {
   readonly command?: AnyCommandDef;
   readonly reason?: HackshUsageErrorReason | (string & {});
   /** Present when the command path is known. */
-  readonly usage?: UsageErrorDetails;
+  readonly route?: UsageErrorRoute;
 
   constructor(message: string, options: HackshUsageErrorOptions = {}) {
     super(message, options);
     if (options.command !== undefined) this.command = options.command;
     if (options.reason !== undefined) this.reason = options.reason;
     if (options.commandPath !== undefined) {
-      this.usage = {
+      this.route = {
         commandPath: options.commandPath,
         ...(options.token === undefined ? {} : { token: options.token }),
         ...(options.candidates === undefined ? {} : { candidates: options.candidates }),
@@ -110,9 +110,9 @@ export function attachUsageCommand(
   // An explicit path already selects the usage to report. Filling `command`
   // with the running command makes the two disagree, and reporting then
   // prints that command as a standalone root.
-  if (error.usage !== undefined) return;
+  if (error.route !== undefined) return;
   if (error.command === undefined) Object.assign(error, { command });
-  Object.assign(error, { usage: { commandPath: [...commandPath] } });
+  Object.assign(error, { route: { commandPath: [...commandPath] } });
 }
 
 export type PromptKind = "select" | "autocomplete" | "confirm" | "text" | "wait";
@@ -261,7 +261,7 @@ export type HackshErrorKind =
 
 /**
  * Schema-free description of a thrown value.
- * hacksh puts `reason` and `usage` here for `HackshUsageError`, `reason` and `prompt` here for `HackshPromptError`,
+ * hacksh puts `reason` and `route` here for `HackshUsageError`, `reason` and `prompt` here for `HackshPromptError`,
  * `reason`, `line`, and `issues` here for `HackshStdinError`, and `reason`, `file`, `line`, and `column`
  * here for `HackshConfigError`.
  * The same property names on any other error, including a `cause`, stay in `properties`.
@@ -271,7 +271,7 @@ export interface HackshErrorSummary {
   reason?: string;
   name: string;
   message: string;
-  usage?: UsageErrorDetails;
+  readonly route?: UsageErrorRoute;
   prompt?: PromptErrorDetails;
   /** Config file path. Set for `HackshConfigError`. */
   file?: string;
@@ -358,10 +358,20 @@ function summarizeStdinIssues(issues: readonly StdinIssue[]): ValidationIssue[] 
 }
 
 function summarizeErrorWithSeen(error: Error, seen: WeakMap<object, unknown>): HackshErrorSummary {
+  const route = error instanceof HackshUsageError ? error.route : undefined;
   const summary: HackshErrorSummary = {
     kind: errorKind(error),
     name: safeString(readProperty(error, "name"), "Error"),
     message: safeString(readProperty(error, "message"), "[Unserializable error message]"),
+    ...(route === undefined
+      ? {}
+      : {
+          route: {
+            commandPath: [...route.commandPath],
+            ...(route.token === undefined ? {} : { token: route.token }),
+            ...(route.candidates === undefined ? {} : { candidates: [...route.candidates] }),
+          },
+        }),
   };
   seen.set(error, summary);
 
@@ -385,15 +395,6 @@ function summarizeErrorWithSeen(error: Error, seen: WeakMap<object, unknown>): H
     if (error.issues !== undefined) summary.issues = summarizeStdinIssues(error.issues);
   } else if (error instanceof HackshUsageError) {
     if (error.reason !== undefined) summary.reason = error.reason;
-    if (error.usage !== undefined) {
-      summary.usage = {
-        commandPath: [...error.usage.commandPath],
-        ...(error.usage.token === undefined ? {} : { token: error.usage.token }),
-        ...(error.usage.candidates === undefined
-          ? {}
-          : { candidates: [...error.usage.candidates] }),
-      };
-    }
   }
   if (error instanceof HackshValidationError) {
     summary.issues = error.issues.map(summarizeIssue);
@@ -402,7 +403,7 @@ function summarizeErrorWithSeen(error: Error, seen: WeakMap<object, unknown>): H
   const reserved = new Set(["name", "message", "stack", "cause", "command", "issues"]);
   if (error instanceof HackshUsageError) {
     reserved.add("reason");
-    reserved.add("usage");
+    reserved.add("route");
   }
   if (error instanceof HackshPromptError) {
     reserved.add("reason");

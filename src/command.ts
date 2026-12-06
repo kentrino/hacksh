@@ -26,7 +26,7 @@ export interface CommandContext<S extends ArgsSchema, Data = unknown, Root = unk
   /**
    * Help for this command as invoked, including the root synopsis, environment names, and root options.
    */
-  usage(): string;
+  renderUsage(): string;
   /**
    * Print that help. Omit `printer` to use the invocation printer. `stream` defaults to stdout.
    */

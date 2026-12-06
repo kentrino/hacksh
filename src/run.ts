@@ -335,7 +335,7 @@ async function executeCommand<Data>(
   const context = {
     command: resolved.command,
     commandPath,
-    usage: () => renderUsage(root, { commandPath }),
+    renderUsage: () => renderUsage(root, { commandPath }),
     showUsage: (options?: { printer?: Printer; stream?: "stdout" | "stderr" }) =>
       showUsage(root, {
         commandPath,

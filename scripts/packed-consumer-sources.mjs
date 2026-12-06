@@ -433,6 +433,7 @@ import {
   type HackshValidationErrorOptions,
   type LogDestination,
   type LogLevel,
+  type UsageErrorRoute,
   type UsageSummary,
   type ValidationIssue,
 } from "hacksh";
@@ -466,6 +467,11 @@ const errorConstructorContracts: [
   Equal<ConstructorParameters<typeof HackshValidationError>, [string, HackshValidationErrorOptions]>,
 ] = [true, true, true, true, true, true];
 void errorConstructorContracts;
+const routeContracts: [
+  Equal<Pick<HackshUsageError, "route">, { readonly route?: UsageErrorRoute }>,
+  Equal<Pick<HackshErrorSummary, "route">, { readonly route?: UsageErrorRoute }>,
+] = [true, true];
+void routeContracts;
 type ExplainedIssue = Awaited<ReturnType<typeof explainCommand>>["issues"][number];
 const validationContracts: [
   Equal<ValidationIssue, ExplainedIssue>,
@@ -485,8 +491,9 @@ const schema = z.object({
 const command = defineCommand({
   name: "packed-consumer",
   args: schema,
-  run({ command, args, input }) {
+  run({ command, args, input, renderUsage }) {
     const same: CommandDef<typeof schema> = command;
+    const help: string = renderUsage();
     const channels: { argv: string[]; unknown: string[]; passthrough: string[] } = input;
     void channels;
     const output: {
@@ -496,7 +503,7 @@ const command = defineCommand({
       enabled: boolean;
       format?: "json" | "yaml";
     } = args;
-    void [same, output];
+    void [same, help, output];
   },
 });
 const commandResult: Promise<number> = runCommand(command, ["fast", "--count", "2"]);

@@ -25,7 +25,7 @@ export async function reportCommandError(
   if (error instanceof HackshExitError && error.message === "") return;
   await printer.print({ type: "error", error: summarizeError(error) });
   if (error instanceof HackshUsageError && error.reason !== "invalid-environment") {
-    const commandPath = error.usage?.commandPath;
+    const commandPath = error.route?.commandPath;
     if (commandPath !== undefined) {
       const { command, unknownToken } = resolveCommandPath(root, commandPath);
       if (

@@ -444,7 +444,7 @@ describe("help and version", () => {
       issues: [{ arg: "--child-flag", message: "expects true or false" }],
     });
     await expect(runCommand(root, ["child", "--enabled=no"])).rejects.toMatchObject({
-      usage: { commandPath: [] },
+      route: { commandPath: [] },
       issues: [{ arg: "--enabled", message: "expects true or false" }],
     });
     expect(childRun).not.toHaveBeenCalled();
@@ -1155,7 +1155,7 @@ describe("runMain", () => {
       [
         "■  No command specified",
         "│    reason: missing-command",
-        "│    usage: {",
+        "│    route: {",
         "│        candidates: [],",
         "│        commandPath: []",
         "│      }",
@@ -1213,7 +1213,7 @@ describe("runMain", () => {
         runMain(root, { argv: commandPath, env: {}, printer: { print } }),
       ).rejects.toThrow("exit:2");
       expect(failure.command).toBe(commandPath.length === 0 ? root : apply);
-      expect(failure.usage).toEqual({ commandPath });
+      expect(failure.route).toEqual({ commandPath });
       expect(print).toHaveBeenNthCalledWith(
         1,
         expect.objectContaining({
@@ -1221,7 +1221,7 @@ describe("runMain", () => {
           error: expect.objectContaining({
             message,
             ...(reason === undefined ? {} : { reason }),
-            usage: { commandPath },
+            route: { commandPath },
           }),
         }),
       );

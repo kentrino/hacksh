@@ -28,7 +28,7 @@ export {
   type HackshValidationErrorOptions,
   type PromptErrorDetails,
   type PromptKind,
-  type UsageErrorDetails,
+  type UsageErrorRoute,
   type ValidationIssue,
   type ValidationIssueReason,
 } from "./errors.ts";

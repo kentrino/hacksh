@@ -21,7 +21,7 @@ import {
   type HackshUsageErrorReason,
   type PromptErrorDetails,
   type StdinIssue,
-  type UsageErrorDetails,
+  type UsageErrorRoute,
   type ValidationIssue,
   type ValidationIssueReason,
   type ValueSource,
@@ -43,8 +43,8 @@ async function rejection(invocation: Promise<unknown>): Promise<ValidationError>
 
 describe("structured error exports", () => {
   it("shares root error details with printer summaries", () => {
-    expectTypeOf<HackshErrorSummary["usage"]>().toEqualTypeOf<UsageErrorDetails | undefined>();
-    expectTypeOf<HackshUsageError["usage"]>().toEqualTypeOf<UsageErrorDetails | undefined>();
+    expectTypeOf<HackshErrorSummary["route"]>().toEqualTypeOf<UsageErrorRoute | undefined>();
+    expectTypeOf<HackshUsageError["route"]>().toEqualTypeOf<UsageErrorRoute | undefined>();
     expectTypeOf<HackshUsageError["reason"]>().toEqualTypeOf<
       HackshUsageErrorReason | (string & {}) | undefined
     >();
@@ -92,11 +92,11 @@ describe("usage error reasons", () => {
   it("reports an unknown command with its path, token, and visible candidates", async () => {
     await expect(runCommand(root, ["nope"], { printer })).rejects.toMatchObject({
       reason: "unknown-command",
-      usage: { commandPath: [], token: "nope", candidates: ["mid"] },
+      route: { commandPath: [], token: "nope", candidates: ["mid"] },
     });
     await expect(runCommand(root, ["mid", "nope"], { printer })).rejects.toMatchObject({
       reason: "unknown-command",
-      usage: { commandPath: ["mid"], token: "nope", candidates: ["leaf"] },
+      route: { commandPath: ["mid"], token: "nope", candidates: ["leaf"] },
     });
   });
 
@@ -118,20 +118,20 @@ describe("usage error reasons", () => {
     expect(error).toBeInstanceOf(HackshUsageError);
     expect(error).toMatchObject({
       reason: "missing-command",
-      usage: { commandPath: ["open"], candidates: ["leaf"] },
+      route: { commandPath: ["open"], candidates: ["leaf"] },
     });
-    expect((error as HackshUsageError).usage).not.toHaveProperty("token");
+    expect((error as HackshUsageError).route).not.toHaveProperty("token");
 
     await expect(runCommand(open, [], { printer })).rejects.toMatchObject({
       reason: "missing-command",
-      usage: { commandPath: [], candidates: ["leaf"] },
+      route: { commandPath: [], candidates: ["leaf"] },
     });
   });
 
   it("uses the failing segment path for parent and leaf validation", async () => {
     const parent = await rejection(runCommand(root, ["--verbose=maybe", "mid"], { printer }));
     expect(parent.reason).toBe("invalid-arguments");
-    expect(parent.usage).toEqual({ commandPath: [] });
+    expect(parent.route).toEqual({ commandPath: [] });
     expect(parent.issues[0]).toMatchObject({
       reason: "invalid-boolean",
       option: "verbose",
@@ -139,7 +139,7 @@ describe("usage error reasons", () => {
     });
 
     const middle = await rejection(runCommand(root, ["mid", "leaf"], { printer }));
-    expect(middle.usage).toEqual({ commandPath: ["mid"] });
+    expect(middle.route).toEqual({ commandPath: ["mid"] });
     expect(middle.issues[0]).toMatchObject({
       reason: "missing-argument",
       option: "token",
@@ -149,7 +149,7 @@ describe("usage error reasons", () => {
     const nested = await rejection(
       runCommand(root, ["mid", "--token", "t", "leaf", "--child", "nope"], { printer }),
     );
-    expect(nested.usage).toEqual({ commandPath: ["mid", "leaf"] });
+    expect(nested.route).toEqual({ commandPath: ["mid", "leaf"] });
     expect(nested.issues[0]).toMatchObject({ reason: "invalid-value", option: "child" });
   });
 });
@@ -291,7 +291,7 @@ describe("validation issue reasons", () => {
       }),
     });
     const error = await rejection(parseArgs(required, []).then(() => undefined));
-    expect(error.usage).toBeUndefined();
+    expect(error.route).toBeUndefined();
     expect(error.reason).toBe("invalid-arguments");
     expect(error.issues[0]).toMatchObject({
       reason: "missing-argument",
@@ -464,7 +464,7 @@ describe("error constructors", () => {
   it("keeps usage details optional", () => {
     const bare = new HackshUsageError("usage", { command });
     expect(bare.reason).toBeUndefined();
-    expect(bare.usage).toBeUndefined();
+    expect(bare.route).toBeUndefined();
   });
 
   it("preserves usage metadata and the cause", () => {
@@ -480,10 +480,10 @@ describe("error constructors", () => {
     expect(error.cause).toBe(cause);
     expect(error.command).toBe(command);
     expect(error.reason).toBe("app-specific");
-    expect(error.usage).toEqual({ commandPath: ["tool"], token: "unknown", candidates: ["known"] });
+    expect(error.route).toEqual({ commandPath: ["tool"], token: "unknown", candidates: ["known"] });
   });
 
-  it("preserves the supplied validation message, issues, and usage metadata", () => {
+  it("preserves the supplied validation message, issues, and route", () => {
     const issues: readonly ValidationIssue[] = [
       { arg: "--count", message: "bad", reason: "invalid-value" },
     ];
@@ -498,7 +498,7 @@ describe("error constructors", () => {
     expect(error.cause).toBe(cause);
     expect(error.command).toBe(command);
     expect(error.reason).toBe("invalid-arguments");
-    expect(error.usage).toEqual({ commandPath: ["tool"] });
+    expect(error.route).toEqual({ commandPath: ["tool"] });
     expect(error.issues).toBe(issues);
   });
 
@@ -593,24 +593,24 @@ describe("error summaries", () => {
     Object.assign(usage, { prompt: { kind: "text", message: "Name" }, note: "keep" });
     expect(summarizeError(usage)).toMatchObject({
       reason: "missing-command",
-      usage: { commandPath: [], candidates: ["migrate"] },
+      route: { commandPath: [], candidates: ["migrate"] },
       properties: { prompt: { kind: "text", message: "Name" }, note: "keep" },
     });
 
     const app = Object.assign(new Error("boom"), {
       reason: "app",
       input: "secret-input",
-      usage: { commandPath: [] },
+      route: { commandPath: [] },
       prompt: { kind: "text" },
     });
     const appSummary = summarizeError(app);
     expect(appSummary).not.toHaveProperty("reason");
-    expect(appSummary).not.toHaveProperty("usage");
+    expect(appSummary).not.toHaveProperty("route");
     expect(appSummary).not.toHaveProperty("prompt");
     expect(appSummary.properties).toMatchObject({
       reason: "app",
       input: "secret-input",
-      usage: { commandPath: [] },
+      route: { commandPath: [] },
       prompt: { kind: "text" },
     });
 

@@ -165,7 +165,7 @@ describe("root args", () => {
     );
     expect(rejected).toBeInstanceOf(HackshValidationError);
     expect(rejected).toMatchObject({
-      usage: { commandPath: ["mid", "leaf"] },
+      route: { commandPath: ["mid", "leaf"] },
       issues: [
         { arg: "--branch", reason: "unexpected-argument" },
         { arg: "topic", reason: "unexpected-argument" },
@@ -212,7 +212,7 @@ describe("root args", () => {
     );
     expect(error).toBeInstanceOf(HackshValidationError);
     expect(error).toMatchObject({
-      usage: { commandPath: [] },
+      route: { commandPath: [] },
       issues: [{ arg: "--name", reason: "unexpected-argument" }],
     });
   });
@@ -245,7 +245,7 @@ describe("root args", () => {
     );
     expect(duplicate).toBeInstanceOf(HackshValidationError);
     expect(duplicate).toMatchObject({
-      usage: { commandPath: [] },
+      route: { commandPath: [] },
       issues: [{ option: "meta", reason: "duplicate-option" }],
     });
   });
@@ -283,7 +283,7 @@ describe("root args", () => {
     expect(invalid).toBeInstanceOf(HackshValidationError);
     expect(invalid).toMatchObject({
       command: root,
-      usage: { commandPath: [] },
+      route: { commandPath: [] },
       issues: [{ arg: "MYCLI_VERBOSE", env: "MYCLI_VERBOSE", reason: "invalid-boolean" }],
     });
   });
@@ -306,10 +306,10 @@ describe("root args", () => {
     );
     expect(error).toBeInstanceOf(HackshValidationError);
     expect(error).toMatchObject({
-      usage: { commandPath: ["mid"] },
+      route: { commandPath: ["mid"] },
       issues: [{ option: "branch" }],
     });
-    expect(error).not.toMatchObject({ usage: { commandPath: ["mid", "leaf"] } });
+    expect(error).not.toMatchObject({ route: { commandPath: ["mid", "leaf"] } });
   });
 
   it("stops root option scanning at --", async () => {
@@ -476,10 +476,10 @@ describe("root args", () => {
       args: z.object({ env: z.string().default("staging") }),
       async run(ctx) {
         expectTypeOf(ctx.commandPath).toEqualTypeOf<readonly string[]>();
-        expectTypeOf(ctx.usage()).toEqualTypeOf<string>();
+        expectTypeOf(ctx.renderUsage()).toEqualTypeOf<string>();
         expectTypeOf(ctx.showUsage()).toEqualTypeOf<Promise<void>>();
         seen.path = ctx.commandPath;
-        seen.text = ctx.usage();
+        seen.text = ctx.renderUsage();
         await ctx.showUsage();
       },
     });
@@ -490,7 +490,7 @@ describe("root args", () => {
       subCommands: { deploy },
       run(ctx) {
         seen.path = ctx.commandPath;
-        seen.text = ctx.usage();
+        seen.text = ctx.renderUsage();
       },
     });
     const routed = { commandPath: ["deploy"] } as const;
@@ -533,7 +533,7 @@ describe("root args", () => {
     expect(result.error).toMatchObject({
       message: "pick a target",
       command: deploy,
-      usage: { commandPath: ["deploy"] },
+      route: { commandPath: ["deploy"] },
     });
     expect(result.events).toContainEqual({
       type: "usage",
@@ -566,7 +566,7 @@ describe("root args", () => {
     expect(foreignResult.exitCode).toBe(2);
     expect(foreignResult.error).toBe(foreignError);
     expect(foreignError.command).toBe(other);
-    expect(foreignError.usage).toBeUndefined();
+    expect(foreignError.route).toBeUndefined();
     expect(foreignResult.events).toContainEqual({
       type: "usage",
       stream: "stderr",
@@ -575,7 +575,7 @@ describe("root args", () => {
     });
 
     const explicitResult = await runTestCommand(demo, ["explicit"]);
-    expect(explicitResult.error).toMatchObject({ usage: { commandPath: [] } });
+    expect(explicitResult.error).toMatchObject({ route: { commandPath: [] } });
     expect(explicitResult.events).toContainEqual({
       type: "usage",
       stream: "stderr",
@@ -612,13 +612,13 @@ describe("root args", () => {
     expect(sibling.error).toBeInstanceOf(HackshUsageError);
     if (!(sibling.error instanceof HackshUsageError)) return;
     expect(sibling.error.command).toBeUndefined();
-    expect(sibling.error.usage).toEqual({ commandPath: ["deploy"] });
+    expect(sibling.error.route).toEqual({ commandPath: ["deploy"] });
     expect(sibling.events).toContainEqual(
       expect.objectContaining({
         type: "error",
         error: expect.objectContaining({
           message: "see deploy",
-          usage: { commandPath: ["deploy"] },
+          route: { commandPath: ["deploy"] },
         }),
       }),
     );
@@ -637,7 +637,7 @@ describe("root args", () => {
     expect(rootUsage.error).toBeInstanceOf(HackshUsageError);
     if (!(rootUsage.error instanceof HackshUsageError)) return;
     expect(rootUsage.error.command).toBeUndefined();
-    expect(rootUsage.error.usage).toEqual({ commandPath: [], token: "original" });
+    expect(rootUsage.error.route).toEqual({ commandPath: [], token: "original" });
     const atRoot = { commandPath: [] } as const;
     expect(rootUsage.events).toContainEqual({
       type: "usage",
@@ -949,7 +949,7 @@ describe("root args", () => {
     );
     expect(rejected).toBeInstanceOf(HackshValidationError);
     expect(rejected).toMatchObject({
-      usage: { commandPath: ["create"] },
+      route: { commandPath: ["create"] },
       issues: [{ arg: "-q", reason: "unexpected-argument" }],
     });
   });

@@ -405,7 +405,7 @@ Every `run` handler receives a `CommandContext` with:
 - `command` is the original definition for the selected command. An unnamed subcommand's `name`
   stays unset, even when the CLI invokes it by its key.
 - `commandPath` — subcommand keys from the invocation root to this command. It is empty at the root.
-- `usage()` — help text for this command as invoked, including the full synopsis, environment
+- `renderUsage()` — help text for this command as invoked, including the full synopsis, environment
   variable names, and root options.
 - `showUsage({ printer, stream })` — prints that help. Omit `printer` to use the invocation
   printer. `stream` defaults to stdout.
@@ -1100,7 +1100,7 @@ synopsis, arguments, options, and visible child
 commands, plus rendered text and the intended `stdout` or `stderr` stream. Version events include
 the version string. Error events contain a schema-free summary with an explicit `kind`, standard
 `Error` fields, custom enumerable properties, and recursively canonical causes. A usage error adds
-`reason` and, when the command path is known, `usage` with `commandPath`. An unknown command also
+`reason` and, when the command path is known, `route` with `commandPath`. An unknown command also
 adds `token` and the visible `candidates`. A prompt error adds `reason` and `prompt` on the summary.
 A validation error uses `reason` `invalid-arguments` and lists issues. Each issue has a hacksh
 `reason` and may name `option`, `positional`, or `env`. Zod's `code`, `path`, and `details` stay on
@@ -1163,7 +1163,7 @@ environment variable names. `summarizeUsage` includes the root's named options i
 which help prints under `ROOT OPTIONS` after `OPTIONS`. An unknown key or empty segment throws
 `TypeError`. If you omit `commandPath` or pass `[]`, the supplied command is the root. This also
 applies when you pass `ctx.command` from a subcommand handler. `ctx.commandPath` is the path of the
-running command. `ctx.usage()` returns the same text as `renderUsage` for that path, and
+running command. `ctx.renderUsage()` returns the same text as `renderUsage` for that path, and
 `await ctx.showUsage()` prints it. Throw `new HackshUsageError("Use --all or --name, not both")`
 from a handler to report usage for the full invocation. If you omit `command` and `commandPath`,
 hacksh fills them in with the running command and its routed path.
@@ -1201,7 +1201,7 @@ code first, followed by an optional message and options.
 - `HackshError` — base class for expected CLI failures. Extend it for application-specific errors;
   all error classes below inherit from it.
 - `HackshUsageError` — routing, argument, and runtime environment failures. `reason` is
-  `unknown-command`, `missing-command`, `invalid-arguments`, or `invalid-environment`. `usage`
+  `unknown-command`, `missing-command`, `invalid-arguments`, or `invalid-environment`. `route`
   carries `commandPath` when it was supplied or when a handler throws the error for the routed
   command. An unknown command also includes `token` and visible `candidates`. `runMain` does not
   print usage for `invalid-environment` errors.

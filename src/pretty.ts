@@ -160,7 +160,7 @@ function errorLines(error: HackshErrorSummary): string[] {
   if (error.properties !== undefined) Object.assign(details, error.properties);
   if (error.reason !== undefined) details.reason = error.reason;
   if (error.file !== undefined) details.file = error.file;
-  if (error.usage !== undefined) details.usage = error.usage;
+  if (error.route !== undefined) details.route = error.route;
   if (error.prompt !== undefined) details.prompt = error.prompt;
   if (error.line !== undefined) details.line = error.line;
   if (error.column !== undefined) details.column = error.column;
