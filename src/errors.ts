@@ -107,8 +107,12 @@ export function attachUsageCommand(
   commandPath: readonly string[],
 ): void {
   if (error.command !== undefined && error.command !== command) return;
+  // An explicit path already selects the usage to report. Filling `command`
+  // with the running command makes the two disagree, and reporting then
+  // prints that command as a standalone root.
+  if (error.usage !== undefined) return;
   if (error.command === undefined) Object.assign(error, { command });
-  if (error.usage === undefined) Object.assign(error, { usage: { commandPath: [...commandPath] } });
+  Object.assign(error, { usage: { commandPath: [...commandPath] } });
 }
 
 export type PromptKind = "select" | "autocomplete" | "confirm" | "text" | "wait";

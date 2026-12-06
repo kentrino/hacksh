@@ -587,18 +587,67 @@ describe("root args", () => {
     );
   });
 
-  it("fills the command without overwriting an explicit path", async () => {
-    const failure = new HackshUsageError("stay here", { commandPath: [], token: "original" });
+  it("reports an explicit command path instead of the running command", async () => {
+    const deploy = defineCommand({ description: "Deploy" });
     const child = defineCommand({
+      description: "Child",
       run() {
-        throw failure;
+        throw new HackshUsageError("see deploy", { commandPath: ["deploy"] });
       },
     });
-    const root = defineCommand({ name: "demo", subCommands: { child } });
+    const rootCommand = defineCommand({
+      description: "Child",
+      run() {
+        throw new HackshUsageError("see root", { commandPath: [], token: "original" });
+      },
+    });
+    const demo = defineCommand({
+      name: "demo",
+      args: z.object({ verbose: z.boolean().default(false) }),
+      subCommands: { deploy, child, root: rootCommand },
+    });
 
-    await expect(runCommand(root, ["child"])).rejects.toBe(failure);
-    expect(failure.command).toBe(child);
-    expect(failure.usage).toEqual({ commandPath: [], token: "original" });
+    const sibling = await runTestCommand(demo, ["child"]);
+    expect(sibling.exitCode).toBe(2);
+    expect(sibling.error).toBeInstanceOf(HackshUsageError);
+    if (!(sibling.error instanceof HackshUsageError)) return;
+    expect(sibling.error.command).toBeUndefined();
+    expect(sibling.error.usage).toEqual({ commandPath: ["deploy"] });
+    expect(sibling.events).toContainEqual(
+      expect.objectContaining({
+        type: "error",
+        error: expect.objectContaining({
+          message: "see deploy",
+          usage: { commandPath: ["deploy"] },
+        }),
+      }),
+    );
+    const deployUsage = { commandPath: ["deploy"] } as const;
+    expect(sibling.events).toContainEqual({
+      type: "usage",
+      stream: "stderr",
+      text: renderUsage(demo, deployUsage),
+      usage: summarizeUsage(demo, deployUsage),
+    });
+    expect(sibling.events).not.toContainEqual(
+      expect.objectContaining({ text: renderUsage(child) }),
+    );
+
+    const rootUsage = await runTestCommand(demo, ["root"]);
+    expect(rootUsage.error).toBeInstanceOf(HackshUsageError);
+    if (!(rootUsage.error instanceof HackshUsageError)) return;
+    expect(rootUsage.error.command).toBeUndefined();
+    expect(rootUsage.error.usage).toEqual({ commandPath: [], token: "original" });
+    const atRoot = { commandPath: [] } as const;
+    expect(rootUsage.events).toContainEqual({
+      type: "usage",
+      stream: "stderr",
+      text: renderUsage(demo, atRoot),
+      usage: summarizeUsage(demo, atRoot),
+    });
+    expect(rootUsage.events).not.toContainEqual(
+      expect.objectContaining({ text: renderUsage(rootCommand) }),
+    );
   });
 
   it.each([
