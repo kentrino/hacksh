@@ -3,6 +3,7 @@ import type { Output } from "./command-output.ts";
 import type { Exec } from "./exec.ts";
 import type { Logger } from "./logger.ts";
 import type { AppPaths } from "./paths.ts";
+import type { Printer, PrintStream } from "./printer.ts";
 import type { Prompter } from "./prompts.ts";
 import type { Stdin } from "./stdin.ts";
 import { aliasList, kebabCase } from "./options.ts";
@@ -20,6 +21,16 @@ import {
 
 export interface CommandContext<S extends ArgsSchema, Data = unknown, Root = unknown> {
   command: CommandDef<S>;
+  /** Subcommand keys from the invocation root to this command. Empty at the root. */
+  readonly commandPath: readonly string[];
+  /**
+   * Help for this command as invoked, including the root synopsis, environment names, and root options.
+   */
+  usage(): string;
+  /**
+   * Print that help. Omit `printer` to use the invocation printer. `stream` defaults to stdout.
+   */
+  showUsage(options?: { printer?: Printer; stream?: PrintStream }): Promise<void>;
   args: output<S>;
   /** Named options parsed for the root command. Positional arguments are omitted. */
   rootArgs: Root;

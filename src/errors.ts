@@ -69,7 +69,7 @@ export class HackshError extends Error {
 export class HackshUsageError extends HackshError {
   readonly command: AnyCommandDef;
   readonly reason?: HackshUsageErrorReason | (string & {});
-  /** Present when the caller passed `commandPath`. */
+  /** Present when the command path is known. */
   readonly usage?: UsageErrorDetails;
 
   constructor(message: string, command: AnyCommandDef, options?: HackshUsageErrorOptions) {
@@ -101,6 +101,15 @@ export class HackshValidationError extends HackshUsageError {
     );
     this.issues = issues;
   }
+}
+
+/** Record a routed path on a usage error that does not already have one. */
+export function attachUsageCommandPath(
+  error: HackshUsageError,
+  commandPath: readonly string[],
+): void {
+  if (error.usage !== undefined) return;
+  Object.assign(error, { usage: { commandPath: [...commandPath] } });
 }
 
 export type PromptKind = "select" | "autocomplete" | "confirm" | "text" | "wait";

@@ -404,6 +404,11 @@ Every `run` handler receives a `CommandContext` with:
   the root schema to infer the named output.
 - `command` is the original definition for the selected command. An unnamed subcommand's `name`
   stays unset, even when the CLI invokes it by its key.
+- `commandPath` — subcommand keys from the invocation root to this command. It is empty at the root.
+- `usage()` — help text for this command as invoked, including the full synopsis, environment
+  variable names, and root options.
+- `showUsage({ printer, stream })` — prints that help. Omit `printer` to use the invocation
+  printer. `stream` defaults to stdout.
 - `exec` — runs external commands under the invocation's environment, printer, and cancellation.
 - `output` — writes the command's results to stdout through the invocation's printer.
 - `logger` — emits structured log records to stderr through the invocation's printer.
@@ -1157,7 +1162,10 @@ to select a child. Use subcommand keys, which can differ from a command's `name`
 environment variable names. `summarizeUsage` includes the root's named options in `rootOptions`,
 which help prints under `ROOT OPTIONS` after `OPTIONS`. An unknown key or empty segment throws
 `TypeError`. If you omit `commandPath` or pass `[]`, the supplied command is the root. This also
-applies when you pass `ctx.command` from a subcommand handler.
+applies when you pass `ctx.command` from a subcommand handler. `ctx.commandPath` is the path of the
+running command. `ctx.usage()` returns the same text as `renderUsage` for that path, and
+`await ctx.showUsage()` prints it. A `HackshUsageError` thrown with the routed `ctx.command` and no
+`commandPath` receives that path, so the reported help is the full invocation.
 
 `describeCommandTree` does not reject colliding option names. Its nodes omit `rootOptions`.
 
@@ -1189,7 +1197,8 @@ await showUsage(main, {
   all error classes below inherit from it.
 - `HackshUsageError` — routing, argument, and runtime environment failures. `reason` is
   `unknown-command`, `missing-command`, `invalid-arguments`, or `invalid-environment`. `usage`
-  carries `commandPath` when supplied, plus `token` and visible `candidates` for an unknown command.
+  carries `commandPath` when it was supplied or when a handler throws the error for the routed
+  command. An unknown command also includes `token` and visible `candidates`.
 - `HackshValidationError` — argument and option validation failures, whose `issues` identify CLI
   names such as `--repo` or `<PR>` and rejected unknown tokens in `issues[].arg`. Each
   `ValidationIssue` has one of eight reasons: `missing-value`, `unexpected-value`,

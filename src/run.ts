@@ -11,7 +11,12 @@ import {
 import { assertUniqueConfigKeys, loadConfig, type LoadedConfig } from "./config.ts";
 import { resolveAppPaths } from "./paths.ts";
 import { assertUniqueEnvNames, commandEnvPath, commandEnvPrefix } from "./environment.ts";
-import { HackshError, HackshUsageError, type ValidationIssue } from "./errors.ts";
+import {
+  attachUsageCommandPath,
+  HackshError,
+  HackshUsageError,
+  type ValidationIssue,
+} from "./errors.ts";
 import { commandErrorExitCode, reportCommandError } from "./command-error.ts";
 import { createOutput } from "./command-output.ts";
 import { createExec, runWithExecContext, type Exec, type ExecContext } from "./exec.ts";
@@ -49,7 +54,7 @@ import type {
   ShadowedValue,
   ValueExplanation,
 } from "./provenance.ts";
-import { showUsage } from "./usage.ts";
+import { renderUsage, showUsage } from "./usage.ts";
 
 interface RoutedCommand {
   command: AnyCommandDef;
@@ -312,6 +317,7 @@ async function executeCommand<Data>(
     });
   }
   signal.throwIfAborted();
+  const commandPath = [...resolved.commandPath];
   const category = resolved.segments.flatMap(({ name }) => (name === undefined ? [] : [name]));
   output.setCategory(category);
   const stdin = createStdin(output.input, output.terminal, signal);
@@ -326,6 +332,14 @@ async function executeCommand<Data>(
   let resolvedPaths: ReturnType<typeof resolveAppPaths> | undefined;
   const context = {
     command: resolved.command,
+    commandPath,
+    usage: () => renderUsage(root, { commandPath }),
+    showUsage: (options?: { printer?: Printer; stream?: "stdout" | "stderr" }) =>
+      showUsage(root, {
+        commandPath,
+        printer: options?.printer ?? printer,
+        ...(options?.stream === undefined ? {} : { stream: options.stream }),
+      }),
     args: parsed.args,
     rootArgs,
     input: {
@@ -358,7 +372,15 @@ async function executeCommand<Data>(
       return resolvedPaths;
     },
   };
-  const result = await runWithExecContext(execContext, () => resolved.command.run?.(context));
+  let result: number | void;
+  try {
+    result = await runWithExecContext(execContext, () => resolved.command.run?.(context));
+  } catch (error) {
+    if (error instanceof HackshUsageError && error.command === resolved.command) {
+      attachUsageCommandPath(error, commandPath);
+    }
+    throw error;
+  }
   if (result === undefined) return 0;
   if (typeof result !== "number" || !Number.isInteger(result) || result < 0 || result > 255) {
     throw new TypeError("Exit code must be an integer from 0 to 255");

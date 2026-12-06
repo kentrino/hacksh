@@ -5,6 +5,7 @@ import {
   defineCommand,
   defineCommandWith,
   describeCommandTree,
+  HackshUsageError,
   HackshValidationError,
   renderUsage,
   runCommand,
@@ -467,6 +468,122 @@ describe("root args", () => {
       expect(summarizeUsage(deploy)).toEqual(summary);
     },
   );
+
+  it("gives a handler the routed path and full invocation help", async () => {
+    const seen: { path?: readonly string[]; text?: string } = {};
+    const deploy = defineCommand({
+      description: "Deploy",
+      args: z.object({ env: z.string().default("staging") }),
+      async run(ctx) {
+        expectTypeOf(ctx.commandPath).toEqualTypeOf<readonly string[]>();
+        expectTypeOf(ctx.usage()).toEqualTypeOf<string>();
+        expectTypeOf(ctx.showUsage()).toEqualTypeOf<Promise<void>>();
+        seen.path = ctx.commandPath;
+        seen.text = ctx.usage();
+        await ctx.showUsage();
+      },
+    });
+    const demo = defineCommand({
+      name: "demo",
+      description: "Demo",
+      args: z.object({ verbose: z.boolean().default(false) }),
+      subCommands: { deploy },
+      run(ctx) {
+        seen.path = ctx.commandPath;
+        seen.text = ctx.usage();
+      },
+    });
+    const routed = { commandPath: ["deploy"] } as const;
+    const rootResult = await runTestCommand(demo, []);
+    expect(rootResult.exitCode).toBe(0);
+    expect(seen).toEqual({ path: [], text: renderUsage(demo) });
+
+    const childResult = await runTestCommand(demo, ["deploy"]);
+    expect(childResult.exitCode).toBe(0);
+    expect(seen.path).toEqual(["deploy"]);
+    expect(seen.text).toBe(renderUsage(demo, routed));
+    expect(seen.text).toContain("USAGE demo deploy [OPTIONS]");
+    expect(seen.text).toContain("ROOT OPTIONS");
+    expect(seen.text).toContain("(Env: DEMO_DEPLOY_ENV)");
+    expect(seen.text).toContain("(Env: DEMO_VERBOSE)");
+    expect(childResult.events).toContainEqual({
+      type: "usage",
+      stream: "stdout",
+      text: seen.text,
+      usage: summarizeUsage(demo, routed),
+    });
+  });
+
+  it("prints full invocation help for a usage error thrown by the routed command", async () => {
+    const deploy = defineCommand({
+      description: "Deploy",
+      args: z.object({ env: z.string().default("staging") }),
+      run(ctx) {
+        throw new HackshUsageError("pick a target", ctx.command);
+      },
+    });
+    const demo = defineCommand({
+      name: "demo",
+      args: z.object({ verbose: z.boolean().default(false) }),
+      subCommands: { deploy },
+    });
+    const routed = { commandPath: ["deploy"] } as const;
+    const result = await runTestCommand(demo, ["deploy"]);
+    expect(result.exitCode).toBe(2);
+    expect(result.error).toMatchObject({
+      message: "pick a target",
+      command: deploy,
+      usage: { commandPath: ["deploy"] },
+    });
+    expect(result.events).toContainEqual({
+      type: "usage",
+      stream: "stderr",
+      text: renderUsage(demo, routed),
+      usage: summarizeUsage(demo, routed),
+    });
+  });
+
+  it("does not replace a usage error for another command or an explicit path", async () => {
+    const other = defineCommand({ name: "other", description: "Other" });
+    const foreign = defineCommand({
+      run() {
+        throw new HackshUsageError("use other", other);
+      },
+    });
+    const explicit = defineCommand({
+      run(ctx) {
+        throw new HackshUsageError("stay here", ctx.command, { commandPath: [] });
+      },
+    });
+    const demo = defineCommand({
+      name: "demo",
+      args: z.object({ verbose: z.boolean().default(false) }),
+      subCommands: { foreign, explicit },
+    });
+
+    const foreignResult = await runTestCommand(demo, ["foreign"]);
+    expect(foreignResult.exitCode).toBe(2);
+    expect(foreignResult.error).toMatchObject({ message: "use other", command: other });
+    expect(foreignResult.error).not.toHaveProperty("usage.commandPath");
+    expect(foreignResult.events).toContainEqual({
+      type: "usage",
+      stream: "stderr",
+      text: renderUsage(other),
+      usage: summarizeUsage(other),
+    });
+
+    const explicitResult = await runTestCommand(demo, ["explicit"]);
+    expect(explicitResult.error).toMatchObject({ usage: { commandPath: [] } });
+    expect(explicitResult.events).toContainEqual({
+      type: "usage",
+      stream: "stderr",
+      text: renderUsage(explicit),
+      usage: summarizeUsage(explicit),
+    });
+    expect(explicitResult.events).not.toContainEqual(
+      expect.objectContaining({ text: renderUsage(demo, { commandPath: ["explicit"] }) }),
+    );
+  });
 
   it.each([
     [["deploy", "missing"], "Unknown command `missing`"],
