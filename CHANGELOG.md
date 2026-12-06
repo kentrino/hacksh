@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.27.0](https://github.com/kentrino/hacksh/compare/v0.26.0...v0.27.0) (2026-12-06)
+
+
+### ⚠ BREAKING CHANGES
+
+* **provenance:** ValueExplanation requires a source and either a value or a redaction marker for set and default fields. Unset fields accept none of these. A CLI option missing its required input now has an explicit undefined value.
+
+### Features
+
+* **provenance:** add value provenance explanation and secret redaction ([#84](https://github.com/kentrino/hacksh/issues/84)) ([e96f3e3](https://github.com/kentrino/hacksh/commit/e96f3e3cac7f03734d3b055a9625271eb23590ec))
+
 ## [0.26.0](https://github.com/kentrino/hacksh/compare/v0.25.0...v0.26.0) (2026-12-06)
 
 
