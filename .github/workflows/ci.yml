@@ -14,11 +14,51 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  ready:
-    name: Ready
+  ready-matrix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ["22", "24"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+        with:
+          node-version: ${{ matrix.node-version }}
+      - run: vp run ready
+
+  packed-consumers:
+    name: Packed consumers
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
-      - run: vp run ready
+        with:
+          node-version: "22.18.0"
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: 2.x
+      # setup-vp puts vp on PATH. The packed test spawns pnpm by name.
+      - name: Test packed consumers
+        run: |
+          pnpm_dir="$(dirname "$(vp env which pnpm | head -n 1)")"
+          export PATH="${pnpm_dir}:${PATH}"
+          vp run test:packed
+
+  # The main ruleset requires a check named Ready. A matrix job is reported
+  # as "ready-matrix (22)" instead. GitHub treats a skipped job as success,
+  # so this job runs after a failure and fails unless every needed job succeeded.
+  ready:
+    name: Ready
+    needs: [ready-matrix, packed-consumers]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail unless both jobs succeeded
+        if: needs.ready-matrix.result != 'success' || needs.packed-consumers.result != 'success'
+        run: |
+          echo "ready-matrix=${{ needs.ready-matrix.result }}"
+          echo "packed-consumers=${{ needs.packed-consumers.result }}"
+          exit 1

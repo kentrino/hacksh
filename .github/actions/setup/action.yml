@@ -2,6 +2,10 @@ name: Setup
 description: Install Vite+, Node.js, and dependencies
 
 inputs:
+  node-version:
+    description: Node.js version passed to setup-vp
+    required: false
+    default: "22"
   registry-url:
     description: npm registry URL for publish jobs
     required: false
@@ -12,7 +16,7 @@ runs:
   steps:
     - uses: voidzero-dev/setup-vp@0cffb0a1ac50daa1541b57d1eb7c843f479522e1 # v1.18.0
       with:
-        node-version: "22"
+        node-version: ${{ inputs.node-version }}
         cache: true
         run-install: false
         registry-url: ${{ inputs.registry-url }}
