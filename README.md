@@ -258,7 +258,7 @@ MY_CLI_DEPLOY_TARGET=prod MY_CLI_DEPLOY_DRY_RUN=true GITHUB_TOKEN=t my-cli deplo
 
 ### Config files
 
-`runCommand`, `runMain`, and `runTestCommand` only load config files when you opt in.
+`runCommand`, `runMain`, `runTestCommand`, and `explainCommand` only load config files when you opt in.
 Pass `config: { cwd: repoRoot }` to start the project config search at a specific directory.
 With `config: true` or `config: {}`, the search starts at `process.cwd()` except in `runTestCommand`,
 which uses an isolated `cwd`. To load a project config file in a test, pass an explicit `{ cwd }`.

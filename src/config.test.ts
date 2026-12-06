@@ -5,6 +5,7 @@ import { afterEach, describe, expect, expectTypeOf, it, vi } from "vite-plus/tes
 import { z } from "zod";
 import {
   defineCommand,
+  explainCommand,
   HackshConfigError,
   loadConfig,
   parseArgs,
@@ -476,12 +477,15 @@ describe("runCommand config", () => {
     type ConfigOption = boolean | LoadedConfig | { cwd?: string } | undefined;
     type CommandOptions = NonNullable<Parameters<typeof runCommand>[2]>;
     type MainOptions = NonNullable<Parameters<typeof runMain>[1]>;
+    type ExplainOptions = NonNullable<Parameters<typeof explainCommand>[2]>;
     type TestOptions = NonNullable<Parameters<typeof runTestCommand>[2]>;
     expectTypeOf<CommandOptions["config"]>().toEqualTypeOf<ConfigOption>();
     expectTypeOf<MainOptions["config"]>().toEqualTypeOf<ConfigOption>();
+    expectTypeOf<ExplainOptions["config"]>().toEqualTypeOf<ConfigOption>();
     expectTypeOf<TestOptions["config"]>().toEqualTypeOf<ConfigOption>();
     expectTypeOf<CommandOptions>().not.toHaveProperty("cwd");
     expectTypeOf<MainOptions>().not.toHaveProperty("cwd");
+    expectTypeOf<ExplainOptions>().not.toHaveProperty("cwd");
     expectTypeOf<TestOptions>().not.toHaveProperty("cwd");
   });
 

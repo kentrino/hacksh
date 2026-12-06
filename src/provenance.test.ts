@@ -646,16 +646,16 @@ serve
 
     await withTemp(async (dir) => {
       const home = join(dir, "home");
-      const work = join(dir, "work");
-      await mkdir(join(home, ".config", "app"), { recursive: true });
+      const work = join(home, "work");
+      const xdg = join(dir, "xdg");
+      const userConfig = join(xdg, "app", "config.json");
+      const env = { XDG_CONFIG_HOME: xdg };
+      await mkdir(join(xdg, "app"), { recursive: true });
       await mkdir(work, { recursive: true });
       await writeFile(join(work, "app.config.json"), JSON.stringify({ profile: "from-project" }));
-      await writeFile(
-        join(home, ".config", "app", "config.json"),
-        JSON.stringify({ profile: "from-user" }),
-      );
+      await writeFile(userConfig, JSON.stringify({ profile: "from-user" }));
       const loaded = await explainCommand(root, ["child"], {
-        env: {},
+        env,
         config: { cwd: work },
         homeDir: home,
         platform: "linux",
@@ -674,7 +674,7 @@ serve
           source: {
             kind: "config",
             scope: "user",
-            file: join(home, ".config", "app", "config.json"),
+            file: userConfig,
             keyPath: ["profile"],
           },
           value: "from-user",
@@ -682,7 +682,7 @@ serve
         { source: { kind: "default" }, value: "fallback" },
       ]);
       const skipped = await explainCommand(root, ["child"], {
-        env: {},
+        env,
         homeDir: home,
         platform: "linux",
       });
@@ -691,7 +691,7 @@ serve
       await writeFile(join(work, "app.config.json"), "{");
       await expect(
         explainCommand(root, ["child"], {
-          env: {},
+          env,
           config: { cwd: work },
           homeDir: home,
           platform: "linux",
