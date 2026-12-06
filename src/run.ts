@@ -12,7 +12,7 @@ import { assertUniqueConfigKeys, loadConfig, type LoadedConfig } from "./config.
 import { resolveAppPaths } from "./paths.ts";
 import { assertUniqueEnvNames, commandEnvPath, commandEnvPrefix } from "./environment.ts";
 import {
-  attachUsageCommandPath,
+  attachUsageCommand,
   HackshError,
   HackshUsageError,
   type ValidationIssue,
@@ -378,8 +378,8 @@ async function executeCommand<Data>(
   try {
     result = await runWithExecContext(execContext, () => resolved.command.run?.(context));
   } catch (error) {
-    if (error instanceof HackshUsageError && error.command === resolved.command) {
-      attachUsageCommandPath(error, commandPath);
+    if (error instanceof HackshUsageError) {
+      attachUsageCommand(error, resolved.command, resolved.commandPath);
     }
     throw error;
   }

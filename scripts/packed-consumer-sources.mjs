@@ -462,7 +462,7 @@ const errorConstructorContracts: [
   Equal<ConstructorParameters<typeof HackshExecError>, [string, HackshExecErrorOptions]>,
   Equal<ConstructorParameters<typeof HackshPromptError>, [string, HackshPromptErrorOptions]>,
   Equal<ConstructorParameters<typeof HackshStdinError>, [string, HackshStdinErrorOptions]>,
-  Equal<ConstructorParameters<typeof HackshUsageError>, [string, HackshUsageErrorOptions]>,
+  Equal<ConstructorParameters<typeof HackshUsageError>, [string, HackshUsageErrorOptions?]>,
   Equal<ConstructorParameters<typeof HackshValidationError>, [string, HackshValidationErrorOptions]>,
 ] = [true, true, true, true, true, true];
 void errorConstructorContracts;

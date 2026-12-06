@@ -28,11 +28,16 @@ export async function reportCommandError(
     const commandPath = error.usage?.commandPath;
     if (commandPath !== undefined) {
       const { command, unknownToken } = resolveCommandPath(root, commandPath);
-      if (unknownToken === undefined && command === error.command) {
+      if (
+        unknownToken === undefined &&
+        (error.command === undefined || command === error.command)
+      ) {
         await showUsage(root, { commandPath, printer, stream: "stderr" });
         return;
       }
     }
-    await showUsage(error.command, { printer, stream: "stderr" });
+    if (error.command !== undefined) {
+      await showUsage(error.command, { printer, stream: "stderr" });
+    }
   }
 }

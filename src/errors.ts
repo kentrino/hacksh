@@ -10,7 +10,7 @@ export type HackshUsageErrorReason =
   | "invalid-environment";
 
 export interface HackshUsageErrorOptions extends ErrorOptions {
-  command: AnyCommandDef;
+  command?: AnyCommandDef;
   reason?: HackshUsageErrorReason | (string & {});
   commandPath?: readonly string[];
   token?: string;
@@ -72,14 +72,14 @@ export class HackshError extends Error {
 }
 
 export class HackshUsageError extends HackshError {
-  readonly command: AnyCommandDef;
+  readonly command?: AnyCommandDef;
   readonly reason?: HackshUsageErrorReason | (string & {});
   /** Present when the command path is known. */
   readonly usage?: UsageErrorDetails;
 
-  constructor(message: string, options: HackshUsageErrorOptions) {
+  constructor(message: string, options: HackshUsageErrorOptions = {}) {
     super(message, options);
-    this.command = options.command;
+    if (options.command !== undefined) this.command = options.command;
     if (options.reason !== undefined) this.reason = options.reason;
     if (options.commandPath !== undefined) {
       this.usage = {
@@ -101,13 +101,14 @@ export class HackshValidationError extends HackshUsageError {
   }
 }
 
-/** Record a routed path on a usage error that does not already have one. */
-export function attachUsageCommandPath(
+export function attachUsageCommand(
   error: HackshUsageError,
+  command: AnyCommandDef,
   commandPath: readonly string[],
 ): void {
-  if (error.usage !== undefined) return;
-  Object.assign(error, { usage: { commandPath: [...commandPath] } });
+  if (error.command !== undefined && error.command !== command) return;
+  if (error.command === undefined) Object.assign(error, { command });
+  if (error.usage === undefined) Object.assign(error, { usage: { commandPath: [...commandPath] } });
 }
 
 export type PromptKind = "select" | "autocomplete" | "confirm" | "text" | "wait";

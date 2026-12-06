@@ -545,9 +545,10 @@ describe("root args", () => {
 
   it("does not replace a usage error for another command or an explicit path", async () => {
     const other = defineCommand({ name: "other", description: "Other" });
+    const foreignError = new HackshUsageError("use other", { command: other });
     const foreign = defineCommand({
       run() {
-        throw new HackshUsageError("use other", { command: other });
+        throw foreignError;
       },
     });
     const explicit = defineCommand({
@@ -563,8 +564,9 @@ describe("root args", () => {
 
     const foreignResult = await runTestCommand(demo, ["foreign"]);
     expect(foreignResult.exitCode).toBe(2);
-    expect(foreignResult.error).toMatchObject({ message: "use other", command: other });
-    expect(foreignResult.error).not.toHaveProperty("usage.commandPath");
+    expect(foreignResult.error).toBe(foreignError);
+    expect(foreignError.command).toBe(other);
+    expect(foreignError.usage).toBeUndefined();
     expect(foreignResult.events).toContainEqual({
       type: "usage",
       stream: "stderr",
@@ -583,6 +585,20 @@ describe("root args", () => {
     expect(explicitResult.events).not.toContainEqual(
       expect.objectContaining({ text: renderUsage(demo, { commandPath: ["explicit"] }) }),
     );
+  });
+
+  it("fills the command without overwriting an explicit path", async () => {
+    const failure = new HackshUsageError("stay here", { commandPath: [], token: "original" });
+    const child = defineCommand({
+      run() {
+        throw failure;
+      },
+    });
+    const root = defineCommand({ name: "demo", subCommands: { child } });
+
+    await expect(runCommand(root, ["child"])).rejects.toBe(failure);
+    expect(failure.command).toBe(child);
+    expect(failure.usage).toEqual({ commandPath: [], token: "original" });
   });
 
   it.each([

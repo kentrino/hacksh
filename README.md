@@ -1164,8 +1164,9 @@ which help prints under `ROOT OPTIONS` after `OPTIONS`. An unknown key or empty 
 `TypeError`. If you omit `commandPath` or pass `[]`, the supplied command is the root. This also
 applies when you pass `ctx.command` from a subcommand handler. `ctx.commandPath` is the path of the
 running command. `ctx.usage()` returns the same text as `renderUsage` for that path, and
-`await ctx.showUsage()` prints it. Throw `new HackshUsageError(message, { command: ctx.command })`
-to report help for the full invocation. If you omit `commandPath`, hacksh uses the routed path.
+`await ctx.showUsage()` prints it. Throw `new HackshUsageError("Use --all or --name, not both")`
+from a handler to report usage for the full invocation. If you omit `command` and `commandPath`,
+hacksh fills them in with the running command and its routed path.
 
 `describeCommandTree` does not reject colliding option names. Its nodes omit `rootOptions`.
 
@@ -1194,8 +1195,8 @@ await showUsage(main, {
 ### Errors
 
 The error classes take a message followed by an options object. The options can include a `cause`.
-`HackshError` allows you to omit the options. `HackshExitError` takes the exit code first, followed
-by an optional message and options.
+`HackshError` and `HackshUsageError` allow you to omit the options. `HackshExitError` takes the exit
+code first, followed by an optional message and options.
 
 - `HackshError` — base class for expected CLI failures. Extend it for application-specific errors;
   all error classes below inherit from it.

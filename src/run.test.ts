@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
 import { z } from "zod";
+import { reportCommandError } from "./command-error.ts";
 import {
   defineCommand,
   defineCommandWith,
@@ -1175,6 +1176,102 @@ describe("runMain", () => {
       ),
     ).rejects.toThrow("stopped");
     expect(error).toHaveBeenCalledWith("■  boom");
+  });
+
+  it.each([
+    { commandPath: [], synopsis: "demo", reason: undefined },
+    { commandPath: [], synopsis: "demo", reason: "conflicting-options" },
+    { commandPath: ["deploy", "apply"], synopsis: "demo deploy apply", reason: undefined },
+    {
+      commandPath: ["deploy", "apply"],
+      synopsis: "demo deploy apply",
+      reason: "conflicting-options",
+    },
+  ])(
+    "reports usage for $synopsis without an explicit command ($reason)",
+    async ({ commandPath, synopsis, reason }) => {
+      const message = "Use --all or --name, not both";
+      const failure =
+        reason === undefined
+          ? new HackshUsageError(message)
+          : new HackshUsageError(message, { reason });
+      const run = () => {
+        throw failure;
+      };
+      const apply = defineCommand({ run });
+      const root = defineCommand({
+        name: "demo",
+        run,
+        subCommands: { deploy: defineCommand({ subCommands: { apply } }) },
+      });
+      vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
+        throw new Error(`exit:${code}`);
+      }) as never);
+      const print = vi.fn<Printer["print"]>();
+
+      await expect(
+        runMain(root, { argv: commandPath, env: {}, printer: { print } }),
+      ).rejects.toThrow("exit:2");
+      expect(failure.command).toBe(commandPath.length === 0 ? root : apply);
+      expect(failure.usage).toEqual({ commandPath });
+      expect(print).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({
+          type: "error",
+          error: expect.objectContaining({
+            message,
+            ...(reason === undefined ? {} : { reason }),
+            usage: { commandPath },
+          }),
+        }),
+      );
+      expect(print).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          type: "usage",
+          stream: "stderr",
+          text: expect.stringContaining(`USAGE ${synopsis} [OPTIONS]`),
+        }),
+      );
+    },
+  );
+
+  it.each([{ commandPath: undefined }, { commandPath: ["deploy", "missing"] }])(
+    "reports only the error when there is no command and the path is $commandPath",
+    async ({ commandPath }) => {
+      const root = defineCommand({ name: "demo", subCommands: { deploy: defineCommand({}) } });
+      const print = vi.fn<Printer["print"]>();
+      const failure = new HackshUsageError(
+        "invalid usage",
+        commandPath === undefined ? undefined : { commandPath },
+      );
+
+      expect(failure.command).toBeUndefined();
+      await reportCommandError(failure, { print }, root);
+      expect(print).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          type: "error",
+          error: expect.objectContaining({ message: "invalid usage" }),
+        }),
+      );
+    },
+  );
+
+  it("reports routed usage from a command path alone", async () => {
+    const root = defineCommand({ name: "demo", subCommands: { deploy: defineCommand({}) } });
+    const print = vi.fn<Printer["print"]>();
+    const failure = new HackshUsageError("invalid usage", { commandPath: ["deploy"] });
+
+    expect(failure.command).toBeUndefined();
+    await reportCommandError(failure, { print }, root);
+    expect(print).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        type: "usage",
+        stream: "stderr",
+        text: expect.stringContaining("USAGE demo deploy [OPTIONS]"),
+      }),
+    );
   });
 
   it("uses the same pretty error mark regardless of error class name", async () => {
