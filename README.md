@@ -256,10 +256,13 @@ MY_CLI_DEPLOY_TARGET=prod MY_CLI_DEPLOY_DRY_RUN=true GITHUB_TOKEN=t my-cli deplo
 ### Config files
 
 `runCommand`, `runMain`, and `runTestCommand` only load config files when you opt in.
-Pass `config: true` to search from `process.cwd()` or `config: { cwd: repoRoot }` to start at a
-specific directory. Omit `config` or pass `config: false` to disable loading. Pass a `LoadedConfig`
-to use preloaded layers without file I/O. `parseArgs` accepts only `LoadedConfig` and does not read
-files. When running a command, help and version return before any config file is read.
+Pass `config: { cwd: repoRoot }` to start the project config search at a specific directory.
+With `config: true` or `config: {}`, the search starts at `process.cwd()` except in `runTestCommand`,
+which uses an isolated `cwd`. To load a project config file in a test, pass an explicit `{ cwd }`.
+
+Omit `config` or pass `config: false` to disable loading. Pass a `LoadedConfig` to use preloaded
+layers without file I/O. `parseArgs` accepts only `LoadedConfig` and does not read files. When
+running a command, help and version return before any config file is read.
 
 ```ts
 await runCommand(main, process.argv.slice(2), { config: { cwd: repoRoot } });

@@ -595,15 +595,45 @@ describe("runCommand config", () => {
       const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
       try {
         await runCommand(command, [], { ...options, config: true });
-        await runTestCommand(command, [], { ...options, config: true });
         await runCommand(command, [], { ...options, config: {} });
-        expect(profiles).toEqual(["from-disk", "from-disk", "from-disk"]);
+        expect(profiles).toEqual(["from-disk", "from-disk"]);
 
         const loaded = await loadConfig({ ...options, name: "hacksh-cfg" });
         await writeFile(file, "{");
         await runCommand(command, [], { ...options, config: loaded });
         await runCommand(command, [], { ...options, config: false });
-        expect(profiles.slice(3)).toEqual(["from-disk", "fallback"]);
+        expect(profiles.slice(2)).toEqual(["from-disk", "fallback"]);
+      } finally {
+        cwd.mockRestore();
+      }
+    });
+  });
+
+  it("isolates runTestCommand project config search unless cwd is explicit", async () => {
+    await withTemp(async (root) => {
+      const child = join(root, "child");
+      const project = join(root, "project");
+      await mkdir(child);
+      await mkdir(project);
+      await writeFile(join(root, "hacksh-cfg.config.json"), JSON.stringify({ profile: "ambient" }));
+      await writeFile(
+        join(project, "hacksh-cfg.config.json"),
+        JSON.stringify({ profile: "fixture" }),
+      );
+      const profiles: string[] = [];
+      const command = defineCommand({
+        name: "hacksh-cfg",
+        args: z.object({ profile: z.string().default("fallback") }),
+        run: ({ args }) => {
+          profiles.push(args.profile);
+        },
+      });
+      const cwd = vi.spyOn(process, "cwd").mockReturnValue(child);
+      try {
+        await runTestCommand(command, [], { config: true });
+        await runTestCommand(command, [], { config: {} });
+        await runTestCommand(command, [], { config: { cwd: project } });
+        expect(profiles).toEqual(["fallback", "fallback", "fixture"]);
       } finally {
         cwd.mockRestore();
       }

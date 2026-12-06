@@ -237,7 +237,9 @@ export interface TestCommandResult {
 
 type OptionsArg<O> = {} extends O ? [options?: O] : [options: O];
 
-type TestInvocationOptions<Data> = Omit<RunCommandOptions<Data>, "stdin"> & {
+type TestInvocationOptions<Data> = Omit<RunCommandOptions<Data>, "config" | "stdin"> & {
+  /** Omit or pass `false` to disable loading. Pass `{ cwd }` to search a real project directory. */
+  config?: RunCommandOptions["config"];
   /** Text or a supplied input stream. Omit for immediate EOF. */
   stdin?: TerminalInput | string;
 };
@@ -319,13 +321,25 @@ export async function runTestCommand<
     },
   };
   const queue = createPrintQueue(printer);
-  // The public signature already requires `data` when Data requires it. Spreading that
-  // generic parameter makes `data` look optional to the checker.
   const platform = options?.platform ?? process.platform;
   const isolated =
     platform === "win32" ? "C:\\hacksh-test-unavailable" : "/hacksh-test-unavailable";
+  let config: RunCommandOptions["config"] = options?.config;
+  if (
+    config === true ||
+    (typeof config === "object" &&
+      config !== null &&
+      !Array.isArray(config) &&
+      !("layers" in config) &&
+      config.cwd === undefined)
+  ) {
+    config = { cwd: isolated };
+  }
+  // The public signature already requires `data` when Data requires it. Spreading that
+  // generic parameter makes `data` look optional to the checker.
   const invocation = {
     ...options,
+    config,
     env: options?.env ?? {},
     homeDir: options?.homeDir ?? isolated,
     stdin: inputStream(options?.stdin),
