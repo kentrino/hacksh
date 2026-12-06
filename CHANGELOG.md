@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.25.0](https://github.com/kentrino/hacksh/compare/v0.24.0...v0.25.0) (2026-12-06)
+
+
+### Features
+
+* **schema,command:** add structured named options and rootArgs inheritance ([ad97aec](https://github.com/kentrino/hacksh/commit/ad97aec76999bf760d77ffb0aed4bc6040500450))
+
 ## [0.24.0](https://github.com/kentrino/hacksh/compare/v0.23.1...v0.24.0) (2026-12-06)
 
 
