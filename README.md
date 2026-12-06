@@ -610,7 +610,7 @@ the log threshold does not filter them.
 
 An invalid `<CLI_NAME>_LOG_LEVEL` makes `runCommand` reject with a `HackshUsageError` whose
 `reason` is `invalid-environment`. `runMain` reports the error and usage through the printer
-(stderr by default), calls `onError` if provided, and exits with code 2.
+(stderr by default) or passes the error to `onError` if provided. It exits with code 2.
 
 ```ts
 const deploy = defineCommand({
@@ -989,8 +989,8 @@ await mainEntry([]); // explicitly supplies no arguments
 
 Help and the usage appended to usage errors use the invocation's printer.
 Usage events target stdout for help and stderr for errors. Pass `onError` to replace the entire
-default display of a `HackshError`, including usage. An invalid runtime environment variable is
-the exception: `runMain` reports the error through the printer before calling `onError`.
+default display of a `HackshError`, including usage and errors from invalid runtime environment
+variables.
 The callback receives the original error instance and controls its own output. If it
 throws or rejects, `runMain` drains output, removes its listeners, and rejects without exiting:
 

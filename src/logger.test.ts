@@ -473,11 +473,13 @@ describe("run logger", () => {
 
       expect(exit).toHaveBeenCalledExactlyOnceWith(2);
       expect(stdout).not.toHaveBeenCalled();
-      expect(stderr.join("")).toContain('Invalid MY_CLI_LOG_LEVEL value "bogus"');
-      expect(stderr.join("")).toContain("USAGE my-cli");
       if (withHook) {
         expect(onError).toHaveBeenCalledExactlyOnceWith(expect.any(HackshUsageError));
         expect(onError.mock.calls[0]?.[0]).toMatchObject({ reason: "invalid-environment" });
+        expect(stderr).toEqual([]);
+      } else {
+        expect(stderr.join("")).toContain('Invalid MY_CLI_LOG_LEVEL value "bogus"');
+        expect(stderr.join("")).toContain("USAGE my-cli");
       }
       expect(run).not.toHaveBeenCalled();
     },

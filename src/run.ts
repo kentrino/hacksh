@@ -678,17 +678,14 @@ export async function runMain<
         exitCode = signalExitCode;
       } else {
         if (!(error instanceof HackshError)) throw error;
-        if (output === undefined) {
-          await reportCommandError(
-            error,
-            selectOutputPrinter(options ?? {}, options?.printer),
-            command,
-          );
-          await options?.onError?.(error);
-        } else if (options?.onError) {
+        if (options?.onError) {
           await options.onError(error);
         } else {
-          await reportCommandError(error, output.printer, command);
+          await reportCommandError(
+            error,
+            output?.printer ?? selectOutputPrinter(options ?? {}, options?.printer),
+            command,
+          );
         }
         exitCode = commandErrorExitCode(error);
       }
