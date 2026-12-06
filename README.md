@@ -603,13 +603,13 @@ Every `run` context has a `logger`. Its `trace`, `debug`, `info`, `warn`, `error
 methods emit structured records through the invocation's printer. `step` and `success` are
 info-level records with a distinct semantic kind for presentation. Placeholders in braces use the
 record's properties. By default every level is emitted (`"trace"`); pass `logLevel` on `runMain`
-or `runCommand` to set the primary output's minimum log level. `<CLI_NAME>_LOG_LEVEL` overrides
-that option. For a root named `my-cli`, set `MY_CLI_LOG_LEVEL`. Log levels are case-sensitive
+or `runCommand` to set the primary output's minimum log level. A non-empty `<CLI_NAME>_LOG_LEVEL`
+overrides that option. For a root named `my-cli`, set `MY_CLI_LOG_LEVEL`. Log levels are case-sensitive
 and accept `warn` as an alias for `warning`. Thrown command errors are not log records and
 the log threshold does not filter them.
 
-An invalid `<CLI_NAME>_LOG_LEVEL` makes `runCommand` reject with a `HackshUsageError` whose
-`reason` is `invalid-environment`. `runMain` reports the error and usage through the printer
+An invalid non-empty `<CLI_NAME>_LOG_LEVEL` makes `runCommand` reject with a `HackshUsageError` whose
+`reason` is `invalid-environment`. `runMain` reports only the error through the printer
 (stderr by default) or passes the error to `onError` if provided. It exits with code 2.
 
 ```ts
@@ -1203,7 +1203,8 @@ code first, followed by an optional message and options.
 - `HackshUsageError` — routing, argument, and runtime environment failures. `reason` is
   `unknown-command`, `missing-command`, `invalid-arguments`, or `invalid-environment`. `usage`
   carries `commandPath` when it was supplied or when a handler throws the error for the routed
-  command. An unknown command also includes `token` and visible `candidates`.
+  command. An unknown command also includes `token` and visible `candidates`. `runMain` does not
+  print usage for `invalid-environment` errors.
 - `HackshValidationError` — argument and option validation failures, whose `issues` identify CLI
   names such as `--repo` or `<PR>` and rejected unknown tokens in `issues[].arg`. Each
   `ValidationIssue` has one of eight reasons: `missing-value`, `unexpected-value`,

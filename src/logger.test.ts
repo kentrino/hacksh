@@ -439,7 +439,36 @@ describe("run logger", () => {
     expect(records.map(({ level }) => level)).toEqual(["warning", "error"]);
   });
 
-  it.each(["bogus", "", "WARN"])("rejects a runtime log level of %j", async (value) => {
+  it.each([
+    { logLevel: undefined, expected: ["trace", "warn"] },
+    { logLevel: "warning" as const, expected: ["warn"] },
+  ])(
+    "ignores an empty runtime log level with logLevel=$logLevel",
+    async ({ logLevel, expected }) => {
+      const messages: string[] = [];
+      const command = defineCommand({
+        name: "my-cli",
+        run({ logger }) {
+          logger.trace("trace");
+          logger.warn("warn");
+        },
+      });
+
+      await runCommand(command, [], {
+        logLevel,
+        env: { MY_CLI_LOG_LEVEL: "" },
+        printer: {
+          print(event) {
+            if (event.type === "log") messages.push(event.record.message);
+          },
+        },
+      });
+
+      expect(messages).toEqual(expected);
+    },
+  );
+
+  it.each(["verbose", "WARN", " "])("rejects a runtime log level of %j", async (value) => {
     const run = vi.fn();
     const command = defineCommand({ name: "my-cli", run });
     const result = runCommand(command, [], { env: { MY_CLI_LOG_LEVEL: value } });
@@ -465,7 +494,7 @@ describe("run logger", () => {
 
       await runMain(command, {
         argv: [],
-        env: { MY_CLI_LOG_LEVEL: "bogus" },
+        env: { MY_CLI_LOG_LEVEL: "verbose" },
         stdout: { isTTY: false, write: stdout },
         stderr: { isTTY: false, write: (chunk) => void stderr.push(chunk) },
         ...(withHook ? { onError } : {}),
@@ -478,8 +507,8 @@ describe("run logger", () => {
         expect(onError.mock.calls[0]?.[0]).toMatchObject({ reason: "invalid-environment" });
         expect(stderr).toEqual([]);
       } else {
-        expect(stderr.join("")).toContain('Invalid MY_CLI_LOG_LEVEL value "bogus"');
-        expect(stderr.join("")).toContain("USAGE my-cli");
+        expect(stderr.join("")).toContain('Invalid MY_CLI_LOG_LEVEL value "verbose"');
+        expect(stderr.join("")).not.toContain("USAGE");
       }
       expect(run).not.toHaveBeenCalled();
     },

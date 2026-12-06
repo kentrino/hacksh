@@ -71,7 +71,7 @@ export function resolveLogLevel(
   if (envPrefix !== undefined) {
     const name = runtimeEnvNames(envPrefix).logLevel;
     const value = readEnvironment(env, name);
-    if (value !== undefined) {
+    if (value !== undefined && value !== "") {
       const parsed = parseLogLevel(value);
       if (parsed === undefined) {
         const display =
