@@ -933,6 +933,13 @@ messages. The renderer presents only the semantic events that the command emits.
 
 ### Entry points
 
+- `hacksh` exports command definition and execution, logging configuration (`LogDestination` and
+  `LogLevel`), errors and their details (`ValidationIssue`), and usage inspection (`summarizeUsage`
+  and its summary types).
+- `hacksh/printer` exports printer factories, terminal-mode helpers, `Printer`, `PrintEvent`, and
+  renderer payload types such as `LogRecord` and `HackshErrorSummary`.
+- `hacksh/testing` exports helpers for testing commands.
+
 `defineCommand` accepts handlers returning `number | void | Promise<number | void>`; it does not
 infer arbitrary result types. `CommandDef<S, Children>` describes the argument schema and child
 commands, without a result type parameter. The third type parameter is invocation data and defaults
@@ -1035,10 +1042,9 @@ blanket-wrap unknown exceptions in `HackshError`: doing so would hide that disti
 
 ### Printers and events
 
-The root `hacksh` entry exposes command-definition and execution APIs. Import printer factories,
-output-mode helpers, `Printer`, `PrintEvent`, and renderer-facing event and summary types from
-`hacksh/printer`. A custom printer can narrow `PrintEvent` on `event.type` without importing
-each individual event type.
+Import `Printer` and `PrintEvent` from `hacksh/printer`. Narrow `PrintEvent` on `event.type` to
+infer its payload. If you need to name types shared with command APIs, such as `UsageSummary`,
+`ValidationIssue`, or `LogLevel`, import them from `hacksh`.
 
 Pass a `printer` in `options` to receive all output produced by an invocation as structured events:
 

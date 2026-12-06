@@ -401,8 +401,10 @@ import {
   HackshExecError,
   parseArgs,
   renderUsage,
+  explainCommand,
   runCommand,
   showUsage,
+  summarizeUsage,
   type AutocompleteOptions,
   type CommandDef,
   type Exec,
@@ -415,6 +417,10 @@ import {
   type ExecSkipped,
   type ExecSuccess,
   type HackshPromptErrorReason,
+  type LogDestination,
+  type LogLevel,
+  type UsageSummary,
+  type ValidationIssue,
 } from "hacksh";
 import {
   createPrettyPrinter,
@@ -424,13 +430,21 @@ import {
   type Printer,
   type ResolveTerminalModeOptions,
   type TerminalMode,
+  type UsagePrintEvent,
 } from "hacksh/printer";
 // @ts-expect-error OutputOptions is not exported from the main entry point
 import type { OutputOptions } from "hacksh";
 // @ts-expect-error OutputOptions is not exported from the printer entry point
 import type { OutputOptions as PrinterOutputOptions } from "hacksh/printer";
+// @ts-expect-error ValidationIssue belongs to the main entry point
+import type { ValidationIssue as PrinterValidationIssue } from "hacksh/printer";
+// @ts-expect-error HackshErrorSummary belongs to the printer entry point
+import type { HackshErrorSummary as MainErrorSummary } from "hacksh";
 type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
+type ExplainedIssue = Awaited<ReturnType<typeof explainCommand>>["issues"][number];
+const validationContracts: [Equal<ValidationIssue, ExplainedIssue>] = [true];
+void validationContracts;
 const schema = z.object({
   positionals: z.tuple([z.enum(["fast", "safe"]).meta({ title: "MODE" })], z.string()),
   count: z.coerce.number(),
@@ -520,9 +534,13 @@ const parsed: Promise<z.output<typeof schema>> = parseArgs(command, [
   "one",
 ]);
 const rendered: string = renderUsage(command);
+const summarized: UsageSummary = summarizeUsage(command);
+const sharedUsage: Equal<UsagePrintEvent["usage"], UsageSummary> = true;
 const shown: Promise<void> = showUsage(command, { printer: createPrettyPrinter({ color: false, unicode: true }) });
+const logLevel: LogLevel = "info";
+const log: LogDestination = { file: "consumer.log" };
 const main: (argv?: string[]) => Promise<void> = (argv = []) =>
-  runMain(command, { argv });
+  runMain(command, { argv, log, logLevel });
 const miniSchema = mini.object({
   positionals: mini.tuple([mini.enum(["fast", "safe"])], mini.string()),
   enabled: mini._default(mini.boolean(), true).check(mini.meta({ alias: "e" })),
@@ -734,6 +752,8 @@ void runCommand(rootArgsLeaf, []);
 void [
   parsed,
   rendered,
+  summarized,
+  sharedUsage,
   shown,
   main,
   miniParsed,

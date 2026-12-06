@@ -1,5 +1,34 @@
+import { fileURLToPath } from "node:url";
+import { API } from "typescript/unstable/sync";
 import { describe, expect, it } from "vite-plus/test";
 import { eventStream, type PrintEvent, type PrintStream } from "./printer-api.ts";
+
+it("exports each public name from at most one of hacksh and hacksh/printer", () => {
+  const root = fileURLToPath(new URL("./index.ts", import.meta.url));
+  const printer = fileURLToPath(new URL("./printer-api.ts", import.meta.url));
+  const config = fileURLToPath(new URL("../tsconfig.json", import.meta.url));
+  const api = new API();
+  try {
+    using snapshot = api.updateSnapshot({ openProjects: [config] });
+    const project = snapshot.getProject(config);
+    if (!project) throw new Error(`Missing TypeScript project: ${config}`);
+    const { program, checker } = project;
+    const exportsOf = (path: string) => {
+      const source = program.getSourceFile(path);
+      const module = source && checker.getSymbolAtLocation(source);
+      if (!module) throw new Error(`Missing entry point module: ${path}`);
+      return checker.getExportsOfModule(module).map((symbol) => symbol.name);
+    };
+    const printerExports = new Set(exportsOf(printer));
+    expect(
+      exportsOf(root)
+        .filter((name) => printerExports.has(name))
+        .sort(),
+    ).toEqual([]);
+  } finally {
+    api.close();
+  }
+});
 
 describe("eventStream", () => {
   it.each(["stdout", "stderr"] as const)("routes usage to its declared stream, %s", (stream) => {

@@ -28,7 +28,7 @@ import {
   type LogDirDestination,
   type LogFileDestination,
   type LogFileFormat,
-  type LogLevel as MainLogLevel,
+  type LogLevel,
   type LogRunInfo,
   type Output,
   type RunCommandOptions,
@@ -37,6 +37,7 @@ import {
   type CommandContext,
   type LoadedConfig,
   type ShowUsageOptions,
+  type UsageOptionSummary,
 } from "./index.ts";
 import type { AutocompleteOptions, Prompter, SelectOption, SelectOptions } from "./index.ts";
 import type { EmptyArgs } from "./schema.ts";
@@ -48,7 +49,6 @@ import {
   type Printer,
   type HackshErrorKind,
   type LogKind,
-  type LogLevel,
   type LogPrintEvent,
   type LogProperties,
   type LogRecord,
@@ -60,7 +60,6 @@ import {
   type TerminalInput,
   type TerminalMode,
   type TerminalOutput,
-  type UsageOptionSummary,
 } from "./printer-api.ts";
 
 describe("argument metadata types", () => {
@@ -456,7 +455,6 @@ describe("public logger API", () => {
     expectTypeOf<LogLevel>().toEqualTypeOf<
       "trace" | "debug" | "info" | "warning" | "error" | "fatal"
     >();
-    expectTypeOf<MainLogLevel>().toEqualTypeOf<LogLevel>();
     expectTypeOf<LogFileFormat>().toEqualTypeOf<"jsonl" | "text">();
     expectTypeOf<RunCommandOptions["logLevel"]>().toEqualTypeOf<LogLevel | undefined>();
     expectTypeOf<RunMainOptions["logLevel"]>().toEqualTypeOf<LogLevel | undefined>();
@@ -835,7 +833,7 @@ describe("public usage API", () => {
     type RunOutputFields = {
       env?: Readonly<Record<string, string | undefined>>;
       log?: LogDestination | readonly LogDestination[];
-      logLevel?: MainLogLevel;
+      logLevel?: LogLevel;
       stdin?: TerminalInput;
       stdout?: TerminalOutput;
       stderr?: TerminalOutput;

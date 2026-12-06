@@ -4,6 +4,8 @@ Each invocation resolves one terminal mode before routing. A non-empty `CI` valu
 
 For wrappers, `resolveTerminalMode({ env, stdinIsTTY, stdoutIsTTY, stderrIsTTY })` from `hacksh/printer` returns the `TerminalMode` with `interactive` and per-stream `color` flags.
 
+Import `Printer`, `PrintEvent`, `LogRecord`, and `HackshErrorSummary` from `hacksh/printer`. If you need to name types shared with command APIs, import logging destinations, `LogLevel`, usage summaries, and validation details from `hacksh`.
+
 `output.json(value)` sends an `output` event with `kind: "json"` to the invocation's `Printer`. The built-in renderer writes the indented value to stdout without an event envelope, including under `CI` and when stdout is not a TTY.
 
 ## Sub-features
