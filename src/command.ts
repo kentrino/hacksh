@@ -184,6 +184,24 @@ export function assertValidCommandName(name: unknown, label = "Command name"): s
   return name;
 }
 
+export function findSubcommand(command: AnyCommandDef, key: string): AnyCommandDef | undefined {
+  const children = command.subCommands;
+  return key !== "" && children && Object.hasOwn(children, key) ? children[key] : undefined;
+}
+
+export function resolveCommandPath(
+  root: AnyCommandDef,
+  commandPath: readonly string[],
+): { command: AnyCommandDef; unknownToken?: string } {
+  let command = root;
+  for (const key of commandPath) {
+    const child = findSubcommand(command, key);
+    if (child === undefined) return { command, unknownToken: key };
+    command = child;
+  }
+  return { command };
+}
+
 function validateArgsSchema(
   schema: ArgsSchema,
   label = "Arguments",

@@ -84,6 +84,7 @@ export type {
   ShowUsageOptions,
   UsageArgumentSummary,
   UsageCommandSummary,
+  UsageOptions,
   UsageOptionSummary,
   UsageSummary,
 } from "./usage.ts";

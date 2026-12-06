@@ -429,7 +429,7 @@ describe("resolveCommandRoute", () => {
   it("matches a nested command, keeps passthrough, and does not run it", () => {
     const route = resolveCommandRoute(root, ["--verbose", "db", "run-migrations", "--", "extra"]);
     expect(run).not.toHaveBeenCalled();
-    expect(route.command).not.toBe(leaf);
+    expect(route.command).toBe(leaf);
     expect(route.commandPath).toEqual(["db", "run-migrations"]);
     expect(route.command.name).toBe("display-name");
     expect(leaf).not.toHaveProperty("allowUnknownArgs");
@@ -437,7 +437,7 @@ describe("resolveCommandRoute", () => {
     expect(route.unknownToken).toBeUndefined();
     expect(route.tokenized.passthrough).toEqual(["extra"]);
     expect(route.candidates).toEqual([]);
-    expect(route.parents.map((parent) => parent.command.name)).toEqual(["tool", "db"]);
+    expect(route.parents.map((parent) => parent.name)).toEqual(["tool", "db"]);
   });
 
   it("stops on a partial path and lists the next subcommand keys", () => {

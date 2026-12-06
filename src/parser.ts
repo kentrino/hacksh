@@ -2,7 +2,12 @@ import { parseArgs as parseNodeArgs } from "node:util";
 import { safeParseAsync, type $ZodIssue, type output } from "zod/v4/core";
 import type { AnyCommandDef, CommandDef } from "./command.ts";
 import { assertUniqueConfigKeys, lookupConfigValue, type LoadedConfig } from "./config.ts";
-import { assertUniqueEnvNames, optionEnvNames, readEnvValue } from "./environment.ts";
+import {
+  assertUniqueEnvNames,
+  commandEnvPath,
+  optionEnvNames,
+  readEnvValue,
+} from "./environment.ts";
 import {
   HackshValidationError,
   type ValidationIssue,
@@ -683,6 +688,7 @@ export function resolveArgLayers(
   env: Readonly<Record<string, string | undefined>> | undefined,
   envPath: readonly string[] | undefined,
   config: LoadedConfig | undefined,
+  allowUnknownArgs = command.allowUnknownArgs ?? false,
 ): ArgLayerResolution {
   const input: Record<string, unknown> = {};
   const positionals = commandPositionals(command);
@@ -748,7 +754,7 @@ export function resolveArgLayers(
   }
 
   const unexpectedIssues =
-    !command.allowUnknownArgs && extraArgs.length > 0 ? extraArgs.map(unexpectedArgumentIssue) : [];
+    !allowUnknownArgs && extraArgs.length > 0 ? extraArgs.map(unexpectedArgumentIssue) : [];
   const environmentIssues: ValidationIssue[] = [];
   const shape = command.args ? schemaShape(command.args) : {};
   const candidatesByKey = new Map<string, ResolvedCandidate[]>();
@@ -889,8 +895,9 @@ export async function settleCommandArgs(
   env: Readonly<Record<string, string | undefined>> | undefined,
   envPath: readonly string[] | undefined,
   config: LoadedConfig | undefined,
+  allowUnknownArgs?: boolean,
 ): Promise<SettledCommandArgs> {
-  const resolved = resolveArgLayers(command, tokenized, env, envPath, config);
+  const resolved = resolveArgLayers(command, tokenized, env, envPath, config, allowUnknownArgs);
   const issues = [...layerIssues(resolved)];
   if (issues.length > 0 || !command.args) {
     return {
@@ -927,8 +934,16 @@ export async function parseCommandArgs<S extends ArgsSchema>(
   envPath?: readonly string[],
   commandPath?: readonly string[],
   config?: LoadedConfig,
+  allowUnknownArgs?: boolean,
 ): Promise<ParsedCommand<S>> {
-  const settled = await settleCommandArgs(command, tokenized, env, envPath, config);
+  const settled = await settleCommandArgs(
+    command,
+    tokenized,
+    env,
+    envPath,
+    config,
+    allowUnknownArgs,
+  );
   if (settled.issues.length > 0) throw invalidArguments(command, settled.issues, commandPath);
   return {
     args: settled.args as output<S>,
@@ -952,7 +967,7 @@ export async function parseArgs<S extends ArgsSchema>(
   argv: string[],
   options?: ParseArgsOptions,
 ): Promise<output<S>> {
-  const envPath = command.name ? [command.name] : undefined;
+  const envPath = commandEnvPath(command.name, []);
   if (options?.env !== undefined) {
     assertUniqueEnvNames([{ command, path: envPath }], { reserveRuntimeEnv: false });
   }

@@ -89,7 +89,6 @@ async function verifyConsumer(label, execute) {
   assert(
     phaseTwoBehavior.stdout.trim() ===
       JSON.stringify({
-        command: "visible",
         args: { enabled: false, repo: "owner/repo", positionals: ["ONE", "TWO"] },
         input: {
           argv: ["--no-enabled", "-Qowner/repo", "one", "two", "--unknown=value", "--", "--help"],
@@ -126,7 +125,7 @@ async function verifyConsumer(label, execute) {
   assert(missing.stderr.includes("--repo: requires a value"), `${label}: missing error absent`);
   assert(
     missing.stderr.includes("◆  Public command (visible)") &&
-      missing.stderr.includes("USAGE visible"),
+      missing.stderr.includes("USAGE packed-consumer visible"),
     `${label}: visible usage absent: ${missing.stderr}`,
   );
 
@@ -156,8 +155,7 @@ async function verifyConsumer(label, execute) {
       `${label}: ${commandName} exited ${executed.code}\n${executed.stdout}${executed.stderr}`,
     );
     assert(
-      executed.stdout.trim() ===
-        JSON.stringify({ flavor, command: commandName, args: { mode: "safe", enabled: false } }),
+      executed.stdout.trim() === JSON.stringify({ flavor, args: { mode: "safe", enabled: false } }),
       `${label}: ${commandName} did not execute by name: ${executed.stdout}${executed.stderr}`,
     );
 
@@ -165,7 +163,7 @@ async function verifyConsumer(label, execute) {
     assert(directHelp.code === 0, `${label}: ${commandName} help exited ${directHelp.code}`);
     assert(
       directHelp.stdout.includes(`◆  Internal ${flavor} command (${commandName})`) &&
-        directHelp.stdout.includes(`USAGE ${commandName} [OPTIONS]`) &&
+        directHelp.stdout.includes(`USAGE packed-consumer ${commandName} [OPTIONS]`) &&
         directHelp.stdout.includes("--mode=<MODE>  Execution mode (Choices: fast, safe)") &&
         directHelp.stdout.includes("--[no-]enabled  Enable feature (Default: true)"),
       `${label}: ${commandName} direct help was unavailable: ${directHelp.stdout}`,
@@ -252,7 +250,7 @@ async function verifyConsumer(label, execute) {
     assert(
       help.code === 0 &&
         help.stderr === "" &&
-        help.stdout.includes(`USAGE ${commandName}`) &&
+        help.stdout.includes(`USAGE packed-consumer ${commandName}`) &&
         !help.stdout.includes(ansi) &&
         !help.stdout.includes('{"type":'),
       `${label}: ${commandName} CI help failed: ${help.stdout}${help.stderr}`,

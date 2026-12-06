@@ -100,7 +100,7 @@ describe("command routing", () => {
     await expect(runCommand(root, ["child"])).rejects.toBeInstanceOf(HackshUsageError);
   });
 
-  it("provides the actual resolved command and inferred schema on command", async () => {
+  it("provides the original selected command and inferred schema on command", async () => {
     const rootArgs = z.object({ rootValue: z.string().default("root") });
     const rootRun = vi.fn();
     const root = defineCommand({
@@ -132,10 +132,8 @@ describe("command routing", () => {
       },
     });
     await expect(runCommand(nested, ["group", "leaf", "--count", "2"])).resolves.toBe(0);
-    expect(leafRun).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: "leaf" }), {
-      count: 2,
-    });
-    expect(unnamedLeaf).not.toHaveProperty("name");
+    expect(leafRun).toHaveBeenCalledExactlyOnceWith(unnamedLeaf, { count: 2 });
+    expect(leafRun.mock.calls[0]?.[0]).toBe(unnamedLeaf);
 
     const namedRun = vi.fn();
     const namedLeaf = defineCommand({
@@ -146,9 +144,8 @@ describe("command routing", () => {
     });
     const namedRoot = defineCommand({ name: "command", subCommands: { alias: namedLeaf } });
     await expect(runCommand(namedRoot, ["alias"])).resolves.toBe(0);
-    expect(namedRun).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: "custom" }));
-    expect(namedRun.mock.calls[0]?.[0]).not.toBe(namedLeaf);
-    expect(namedLeaf).toMatchObject({ name: "custom" });
+    expect(namedRun).toHaveBeenCalledExactlyOnceWith(namedLeaf);
+    expect(namedRun.mock.calls[0]?.[0]).toBe(namedLeaf);
   });
 
   it("rejects thrown errors rather than converting them into returned failures", async () => {
@@ -420,7 +417,7 @@ describe("help and version", () => {
     await runCommand(root, ["internal", "--help"]);
     const hiddenHelp = String(log.mock.calls.at(-1)?.[0]);
     expect(hiddenHelp).toContain("Internal command (internal)");
-    expect(hiddenHelp).toContain("USAGE internal [OPTIONS]");
+    expect(hiddenHelp).toContain("USAGE tool internal [OPTIONS]");
     expect(hiddenHelp).toContain("--token=<token>  Internal token (Required)");
   });
 
@@ -470,7 +467,7 @@ describe("help and version", () => {
     await runCommand(root, ["new", "--help"]);
     const help = String(log.mock.calls[0]?.[0]);
     expect(help).toContain("◆  Create a worktree\n│  with a selected branch (new)");
-    expect(help).toContain("USAGE new [OPTIONS] <PATH>");
+    expect(help).toContain("USAGE git-worktree new [OPTIONS] <PATH>");
     expect(help).toContain("PATH  Target path (Required)");
     expect(help).toContain("--[no-]force  Overwrite target (Default: false)");
   });

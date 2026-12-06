@@ -402,8 +402,8 @@ Every `run` handler receives a `CommandContext` with:
 - `rootArgs`. The root command's named options, without positional arguments. Every command in the
   run receives that value. Omit the `rootArgs` schema to type it as `unknown`. Set `rootArgs` to
   the root schema to infer the named output.
-- `command` — the resolved command definition. An unnamed subcommand is represented by a completed
-  copy whose `name` is its key; the original definition is not mutated.
+- `command` is the original definition for the selected command. An unnamed subcommand's `name`
+  stays unset, even when the CLI invokes it by its key.
 - `exec` — runs external commands under the invocation's environment, printer, and cancellation.
 - `output` — writes the command's results to stdout through the invocation's printer.
 - `logger` — emits structured log records to stderr through the invocation's printer.
@@ -1151,9 +1151,15 @@ and `config: { scope, file, keyPath }` identifies the config file and key that s
 For a Zod failure, `issue.zod` contains version-dependent Zod details outside the stable contract.
 CLI-only issues and error summaries omit `zod`.
 
-`summarizeUsage` includes `rootOptions` for a command reached by subcommand routing. Help prints
-those options under `ROOT OPTIONS` after `OPTIONS`. `describeCommandTree` does not reject colliding
-option names. Its nodes omit `rootOptions`.
+Pass the root and `{ commandPath: ["deploy"] }` to `renderUsage`, `summarizeUsage`, or `showUsage`
+to select a child. Use subcommand keys, which can differ from a command's `name`. For example,
+`renderUsage(main, { commandPath: ["deploy"] })` shows the full invocation and root-derived
+environment variable names. `summarizeUsage` includes the root's named options in `rootOptions`,
+which help prints under `ROOT OPTIONS` after `OPTIONS`. An unknown key or empty segment throws
+`TypeError`. If you omit `commandPath` or pass `[]`, the supplied command is the root. This also
+applies when you pass `ctx.command` from a subcommand handler.
+
+`describeCommandTree` does not reject colliding option names. Its nodes omit `rootOptions`.
 
 `describeCommandTree(command)` returns that command and its nested subcommands as `CommandTreeNode`
 values. Each node has the invocation `commandPath`, `hidden`, `runnable`, the resolved

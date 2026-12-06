@@ -359,7 +359,7 @@ describe("root args", () => {
     expect(help?.type).toBe("usage");
     if (help?.type !== "usage") return;
     expect(help.text).toContain("ROOT OPTIONS");
-    expect(help.text).toContain("USAGE create");
+    expect(help.text).toContain("USAGE mycli create");
     expect(help.text).toContain("--[no-]host");
   });
 
@@ -395,6 +395,7 @@ describe("root args", () => {
     const leafHelp = events.find((event) => event.type === "usage");
     expect(leafHelp?.type).toBe("usage");
     if (leafHelp?.type !== "usage") return;
+    expect(leafHelp.usage.synopsis).toBe("mycli mid leaf [OPTIONS]");
     expect(leafHelp.text.indexOf("\nOPTIONS\n")).toBeLessThan(
       leafHelp.text.indexOf("\nROOT OPTIONS\n"),
     );
@@ -421,6 +422,97 @@ describe("root args", () => {
     expect(tree).not.toHaveProperty("rootOptions");
     expect(tree.commands[0]).not.toHaveProperty("rootOptions");
     expectTypeOf(summarizeUsage(root).rootOptions).toEqualTypeOf<readonly UsageOptionSummary[]>();
+  });
+
+  it.each([undefined, "publish"])(
+    "renders routed usage without changing standalone help for a child named %s",
+    async (name) => {
+      const standalone = vi.fn();
+      const deploy = defineCommand({
+        ...(name === undefined ? {} : { name }),
+        args: z.object({ target: z.string().optional() }),
+        run({ command }) {
+          standalone(renderUsage(command), summarizeUsage(command));
+        },
+      });
+      const main = defineCommand({
+        name: "mycli",
+        args: z.object({ repo: z.string().optional() }),
+        subCommands: { deploy },
+      });
+      const text = renderUsage(deploy);
+      const summary = summarizeUsage(deploy);
+      const options = { commandPath: ["deploy"] } as const;
+      const routedText = renderUsage(main, options);
+      const routedSummary = summarizeUsage(main, options);
+
+      expect(routedText).toContain("USAGE mycli deploy [OPTIONS]");
+      expect(routedText).toContain("ROOT OPTIONS");
+      expect(routedText).toContain("(Env: MYCLI_REPO)");
+      expect(routedText).toContain("(Env: MYCLI_DEPLOY_TARGET)");
+      expect(routedSummary).toMatchObject({
+        name: name ?? "deploy",
+        synopsis: "mycli deploy [OPTIONS]",
+        rootOptions: [{ name: "repo", env: "MYCLI_REPO" }],
+        options: [{ name: "target", env: "MYCLI_DEPLOY_TARGET" }],
+      });
+      expect(renderUsage(main, { commandPath: [] })).toBe(renderUsage(main));
+      expect(summary.rootOptions).toEqual([]);
+      expect(summary.options[0]?.env).toBe(name === undefined ? undefined : "PUBLISH_TARGET");
+      expect(text).not.toContain("MYCLI_");
+
+      await expect(runCommand(main, ["deploy"], { env: {} })).resolves.toBe(0);
+      expect(standalone).toHaveBeenCalledExactlyOnceWith(text, summary);
+      expect(renderUsage(deploy)).toBe(text);
+      expect(summarizeUsage(deploy)).toEqual(summary);
+    },
+  );
+
+  it.each([
+    [["deploy", "missing"], "Unknown command `missing`"],
+    [["deploy", ""], "Command path contains an empty segment"],
+    [["constructor"], "Unknown command `constructor`"],
+  ] as const)("rejects an invalid usage command path %j", (commandPath, message) => {
+    const main = defineCommand({
+      name: "mycli",
+      subCommands: { deploy: defineCommand({}) },
+    });
+    expect(() => renderUsage(main, { commandPath })).toThrow(message);
+    expect(() => summarizeUsage(main, { commandPath })).toThrow(message);
+  });
+
+  it.each([
+    [
+      ["deploy", "apply"],
+      ["deploy", "apply"],
+    ],
+    [["deploy", "missing"], ["deploy"]],
+    [["deploy"], ["deploy"]],
+  ])("reports usage for the command at the failed segment of %j", async (argv, commandPath) => {
+    const main = defineCommand({
+      name: "mycli",
+      args: z.object({ repo: z.string().optional() }),
+      subCommands: {
+        deploy: defineCommand({
+          args: z.object({ region: z.string().optional() }),
+          subCommands: {
+            apply: defineCommand({
+              args: z.object({ target: z.string() }),
+              run() {},
+            }),
+          },
+        }),
+      },
+    });
+    const options = { commandPath };
+    const result = await runTestCommand(main, argv);
+    expect(result.exitCode).toBe(2);
+    expect(result.events).toContainEqual({
+      type: "usage",
+      stream: "stderr",
+      text: renderUsage(main, options),
+      usage: summarizeUsage(main, options),
+    });
   });
 
   it("rejects root option collisions when the tree runs", async () => {

@@ -1,3 +1,4 @@
+import { resolveCommandPath, type AnyCommandDef } from "./command.ts";
 import {
   HackshExitError,
   HackshPromptError,
@@ -16,10 +17,22 @@ export function commandErrorExitCode(error: HackshError): number {
   return 1;
 }
 
-export async function reportCommandError(error: HackshError, printer: Printer): Promise<void> {
+export async function reportCommandError(
+  error: HackshError,
+  printer: Printer,
+  root: AnyCommandDef,
+): Promise<void> {
   if (error instanceof HackshExitError && error.message === "") return;
   await printer.print({ type: "error", error: summarizeError(error) });
   if (error instanceof HackshUsageError) {
+    const commandPath = error.usage?.commandPath;
+    if (commandPath !== undefined) {
+      const { command, unknownToken } = resolveCommandPath(root, commandPath);
+      if (unknownToken === undefined && command === error.command) {
+        await showUsage(root, { commandPath, printer, stream: "stderr" });
+        return;
+      }
+    }
     await showUsage(error.command, { printer, stream: "stderr" });
   }
 }

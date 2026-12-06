@@ -356,7 +356,7 @@ export async function runTestCommand<
   } catch (caught) {
     throwRecordedViolation(exec, prompt);
     if (!(caught instanceof HackshError)) throw caught;
-    await reportCommandError(caught, queue.printer);
+    await reportCommandError(caught, queue.printer, root);
     await queue.drain();
     return { exitCode: commandErrorExitCode(caught), error: caught, events };
   }
