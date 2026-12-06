@@ -7,6 +7,8 @@ interface ArgumentMeta extends JSONSchemaMeta {
   env?: string | false;
   config?: string | false;
   valueName?: string;
+  /** When true, help and provenance omit the raw value. The field name is not enough. */
+  secret?: boolean;
 }
 
 declare module "zod" {
@@ -32,6 +34,7 @@ export interface ArgInfo {
   readonly valueName: string | undefined;
   readonly env: string | false | undefined;
   readonly config: string | false | undefined;
+  readonly secret: boolean;
   readonly choices: readonly string[] | undefined;
 }
 
@@ -79,6 +82,7 @@ export function readArgInfo(schema: $ZodType): ArgInfo {
   let valueName: string | undefined;
   let env: string | false | undefined;
   let config: string | false | undefined;
+  let secret: boolean | undefined;
 
   while (current) {
     const metadata = globalRegistry.get(current);
@@ -108,6 +112,9 @@ export function readArgInfo(schema: $ZodType): ArgInfo {
         throw new TypeError("Argument metadata `config` must be a string or false");
       }
       if (typeof metadata.config === "string") parseConfigKey(metadata.config);
+      if (metadata.secret !== undefined && typeof metadata.secret !== "boolean") {
+        throw new TypeError("Argument metadata `secret` must be a boolean");
+      }
       for (const key of ["valueName", "title", "description"] as const) {
         if (metadata[key] !== undefined && typeof metadata[key] !== "string") {
           throw new TypeError(`Argument metadata \`${key}\` must be a string`);
@@ -117,6 +124,7 @@ export function readArgInfo(schema: $ZodType): ArgInfo {
       valueName ??= metadata.valueName;
       env ??= metadata.env;
       config ??= metadata.config;
+      secret ??= metadata.secret;
     }
     description ??= metadata?.description;
     title ??= metadata?.title;
@@ -140,6 +148,7 @@ export function readArgInfo(schema: $ZodType): ArgInfo {
     valueName,
     env,
     config,
+    secret: secret === true,
     choices: enumChoices(base),
   };
 }

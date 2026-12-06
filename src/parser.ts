@@ -1,15 +1,11 @@
 import { parseArgs as parseNodeArgs } from "node:util";
 import { safeParseAsync, type $ZodIssue, type output } from "zod/v4/core";
 import type { AnyCommandDef, CommandDef } from "./command.ts";
-import {
-  assertUniqueConfigKeys,
-  lookupConfigValue,
-  type ConfigScope,
-  type LoadedConfig,
-} from "./config.ts";
+import { assertUniqueConfigKeys, lookupConfigValue, type LoadedConfig } from "./config.ts";
 import { assertUniqueEnvNames, optionEnvNames, readEnvValue } from "./environment.ts";
 import { HackshValidationError, type HackshIssue, type ValidationIssueReason } from "./errors.ts";
 import { aliasList, kebabCase } from "./options.ts";
+import type { ResolvedCandidate, ResolvedField, ValueSource } from "./provenance.ts";
 import {
   namedOptionForm,
   optionConfigKey,
@@ -21,17 +17,6 @@ import {
   type NamedOptionForm,
   type Positionals,
 } from "./schema.ts";
-
-type ValueSource =
-  | { readonly kind: "cli"; readonly flag: string }
-  | { readonly kind: "env"; readonly name: string }
-  | {
-      readonly kind: "config";
-      readonly scope: ConfigScope;
-      readonly file: string;
-      readonly keyPath: readonly string[];
-    }
-  | { readonly kind: "default" };
 
 export interface ParsedCommand<S extends ArgsSchema> {
   args: output<S>;
@@ -62,6 +47,8 @@ interface KnownOptionToken {
   readonly value: string | boolean;
   /** Flag text from the tokenizer, such as `-V` or `--name`, without a separate value. */
   readonly rawName: string;
+  /** Flag text the user entered. Keeps `--no-` when the tokenizer rewrites the name. */
+  readonly enteredFlag: string;
   readonly inlineValue: boolean;
 }
 
@@ -213,6 +200,14 @@ function jsonObjectIssue(kebabName: string): HackshIssue {
   };
 }
 
+function enteredFlagText(raw: string | undefined, rawName: string, takesValue: boolean): string {
+  if (raw !== undefined && raw.startsWith("--no-") && !takesValue) {
+    const equals = raw.indexOf("=");
+    return equals === -1 ? raw : raw.slice(0, equals);
+  }
+  return rawName;
+}
+
 function displayName(command: AnyCommandDef, path: readonly PropertyKey[]): string {
   const [first, index] = path;
   if (typeof first !== "string") return "arguments";
@@ -351,6 +346,11 @@ export function tokenizeCommandArgs(
         definition,
         value: parsedValue,
         rawName: token.rawName,
+        enteredFlag: enteredFlagText(
+          beforeSeparator[token.index],
+          token.rawName,
+          definition.takesValue,
+        ),
         inlineValue: token.inlineValue === true,
       });
     } else {
@@ -511,9 +511,14 @@ function missingFixedTuple(
   return missing;
 }
 
-function sourceLabel(source: ValueSource | undefined): { arg?: string; env?: string } {
+function issueSource(
+  source: ValueSource | undefined,
+): Partial<Pick<HackshIssue, "arg" | "env" | "config">> {
   if (source?.kind === "env") return { arg: source.name, env: source.name };
-  if (source?.kind === "config") return { arg: `${source.file}:${source.keyPath.join(".")}` };
+  if (source?.kind === "config") {
+    const { scope, file, keyPath } = source;
+    return { arg: `${file}:${keyPath.join(".")}`, config: { scope, file, keyPath } };
+  }
   return {};
 }
 
@@ -525,22 +530,28 @@ function zodIssues(
 ): HackshIssue[] {
   const positionals = input[POSITIONALS_KEY];
   const positionalCount = Array.isArray(positionals) ? positionals.length : 0;
+  const shape = command.args ? schemaShape(command.args) : {};
   return issues.flatMap((issue) => {
     const missing = missingFixedTuple(command, issue, positionalCount);
     if (missing) return missing;
-    const key = issue.path[0];
+    const [key, element] = issue.path;
     const source = typeof key === "string" ? valueSources.get(key)?.[0] : undefined;
-    const labeled = sourceLabel(source);
     const option = typeof key === "string" && key !== POSITIONALS_KEY ? kebabCase(key) : undefined;
     const positional = positionalIndex(command, issue.path);
+    const schema = typeof key === "string" && option !== undefined ? shape[key] : undefined;
+    const index =
+      typeof element === "number" && schema && namedOptionForm(schema) === "repeatable"
+        ? element + 1
+        : undefined;
     return [
       {
-        arg: labeled.arg ?? displayName(command, issue.path),
+        arg: displayName(command, issue.path),
+        ...issueSource(source),
         message: issue.message,
         reason: zodReason(issue, input, positionalCount),
         ...(option === undefined ? {} : { option }),
         ...(positional === undefined ? {} : { positional }),
-        ...(labeled.env === undefined ? {} : { env: labeled.env }),
+        ...(index === undefined ? {} : { index }),
         issue,
       },
     ];
@@ -564,23 +575,108 @@ function invalidArguments(
   );
 }
 
-export async function parseCommandArgs<S extends ArgsSchema>(
-  command: CommandDef<S, Record<string, AnyCommandDef>, any>,
-  rawArgs: string[],
-  tokenized: TokenizedCommandArgs = tokenizeCommandArgs(command, rawArgs),
-  env?: Readonly<Record<string, string | undefined>>,
-  envPath?: readonly string[],
-  commandPath?: readonly string[],
-  config?: LoadedConfig,
-): Promise<ParsedCommand<S>> {
-  if (tokenized.issues.length > 0) {
-    throw invalidArguments(
-      command,
-      tokenized.issues.map(({ issue }) => issue),
-      commandPath,
-    );
-  }
+interface CliAttempt {
+  readonly token: KnownOptionToken;
+  readonly value: unknown;
+  readonly hasValue: boolean;
+}
 
+export interface ArgLayerResolution {
+  readonly input: Record<string, unknown>;
+  readonly fields: readonly ResolvedField[];
+  readonly extraArgs: string[];
+  readonly passthrough: string[];
+  readonly tokenizerIssues: readonly HackshIssue[];
+  readonly structuralIssues: readonly HackshIssue[];
+  readonly unexpectedIssues: readonly HackshIssue[];
+  readonly environmentIssues: readonly HackshIssue[];
+}
+
+interface SettledCommandArgs {
+  readonly args?: output<ArgsSchema>;
+  readonly fields: readonly ResolvedField[];
+  readonly issues: readonly HackshIssue[];
+  readonly passthrough: string[];
+  readonly extraArgs: string[];
+}
+
+function missingValue(tokenized: TokenizedCommandArgs, index: number): boolean {
+  return tokenized.issues.some(
+    (item) => item.index === index && item.issue.reason === "missing-value",
+  );
+}
+
+function optionSource(flag: string, count?: number): ValueSource {
+  return count === undefined ? { kind: "option", flag } : { kind: "option", flag, count };
+}
+
+function candidate(source: ValueSource, value: unknown, hasValue: boolean): ResolvedCandidate {
+  return hasValue ? { source, value, hasValue } : { source, hasValue };
+}
+
+function optionFlag(key: string, candidates: readonly ResolvedCandidate[]): string {
+  const source = candidates[0]?.source;
+  return source?.kind === "option" ? source.flag : `--${kebabCase(key)}`;
+}
+
+function positionalFields(
+  positionals: Positionals,
+  positionalValues: readonly string[],
+): ResolvedField[] {
+  const fields: ResolvedField[] = positionals.items.map((item, index) => {
+    const info = readArgInfo(item.schema);
+    const candidates: ResolvedCandidate[] = [];
+    const provided = positionalValues[index];
+    if (provided !== undefined) {
+      candidates.push(candidate({ kind: "positional", position: index + 1 }, provided, true));
+    } else if (info.defaultValue !== undefined) {
+      candidates.push(candidate({ kind: "default" }, info.defaultValue, true));
+    }
+    return {
+      key: item.label,
+      name: item.label,
+      kind: "argument",
+      secret: info.secret,
+      candidates,
+    };
+  });
+  if (!positionals.rest) return fields;
+  const info = readArgInfo(positionals.rest.schema);
+  const restValues = positionalValues.slice(positionals.items.length);
+  const candidates: ResolvedCandidate[] = [];
+  if (restValues.length > 0) {
+    candidates.push(
+      candidate(
+        { kind: "positional", position: positionals.items.length + 1 },
+        [...restValues],
+        true,
+      ),
+    );
+  } else if (info.defaultValue !== undefined) {
+    candidates.push(candidate({ kind: "default" }, info.defaultValue, true));
+  }
+  fields.push({
+    key: positionals.rest.label,
+    name: positionals.rest.label,
+    kind: "argument",
+    secret: info.secret,
+    candidates,
+  });
+  return fields;
+}
+
+/**
+ * Resolve one command segment's candidates.
+ * The first candidate is the one parsing adopts. Later candidates are shadowed, in priority order.
+ * `parseCommandArgs` and `explainCommand` both call this, so the layer order lives in one place.
+ */
+export function resolveArgLayers(
+  command: AnyCommandDef,
+  tokenized: TokenizedCommandArgs,
+  env: Readonly<Record<string, string | undefined>> | undefined,
+  envPath: readonly string[] | undefined,
+  config: LoadedConfig | undefined,
+): ArgLayerResolution {
   const input: Record<string, unknown> = {};
   const positionals = commandPositionals(command);
   const positionalValues: string[] = [];
@@ -589,34 +685,51 @@ export async function parseCommandArgs<S extends ArgsSchema>(
   const repeated = new Map<string, string[]>();
   const jsonSeen = new Set<string>();
   const duplicated = new Set<string>();
-  const structuredIssues: HackshIssue[] = [];
+  const attempts = new Map<string, CliAttempt[]>();
+  const structuralIssues: HackshIssue[] = [];
+  const record = (key: string, token: KnownOptionToken, value: unknown, hasValue: boolean) => {
+    const list = attempts.get(key) ?? [];
+    list.push({ token, value, hasValue });
+    attempts.set(key, list);
+  };
+
   for (const token of tokenized.tokens) {
     if (token.kind === "known-option") {
       const { key, kebabName, form } = token.definition;
+      const raw = typeof token.value === "string" ? token.value : "";
       if (form === "single") {
-        input[key] = token.value;
+        const missing = missingValue(tokenized, token.index);
+        if (!missing) input[key] = token.value;
+        record(key, token, token.value, !missing);
       } else if (form === "repeatable") {
         const values = repeated.get(key) ?? [];
         repeated.set(key, values);
         input[key] = values;
-        const raw = typeof token.value === "string" ? token.value : "";
-        values.push(raw);
+        if (!missingValue(tokenized, token.index)) values.push(raw);
+        record(key, token, raw, true);
       } else if (jsonSeen.has(key)) {
         if (!duplicated.has(key)) {
           duplicated.add(key);
-          structuredIssues.push({
+          structuralIssues.push({
             arg: optionArg(kebabName),
             message: "cannot be specified more than once",
             reason: "duplicate-option",
             option: kebabName,
           });
         }
+        const parsed = jsonObject(raw);
+        record(key, token, parsed ?? raw, parsed !== undefined || raw !== "");
       } else {
         jsonSeen.add(key);
-        const raw = typeof token.value === "string" ? token.value : "";
         const parsed = jsonObject(raw);
-        if (parsed === undefined) structuredIssues.push(jsonObjectIssue(kebabName));
+        if (parsed === undefined) structuralIssues.push(jsonObjectIssue(kebabName));
         else input[key] = parsed;
+        record(
+          key,
+          token,
+          parsed ?? raw,
+          parsed !== undefined || !missingValue(tokenized, token.index),
+        );
       }
     } else if (token.kind === "unknown-option") extraArgs.push(token.value);
     else if (
@@ -627,92 +740,194 @@ export async function parseCommandArgs<S extends ArgsSchema>(
     } else extraArgs.push(token.value);
   }
 
-  if (structuredIssues.length > 0) {
-    throw invalidArguments(command, structuredIssues, commandPath);
+  const unexpectedIssues =
+    !command.allowUnknownArgs && extraArgs.length > 0 ? extraArgs.map(unexpectedArgumentIssue) : [];
+  const environmentIssues: HackshIssue[] = [];
+  const shape = command.args ? schemaShape(command.args) : {};
+  const candidatesByKey = new Map<string, ResolvedCandidate[]>();
+
+  for (const [key, schema] of Object.entries(shape)) {
+    if (key === POSITIONALS_KEY) continue;
+    const form = namedOptionForm(schema);
+    const recorded = attempts.get(key) ?? [];
+    const candidates: ResolvedCandidate[] = [];
+    if (recorded.length > 0 && form === "repeatable") {
+      const count = recorded.length > 1 ? recorded.length : undefined;
+      candidates.push(
+        candidate(
+          optionSource(recorded[0]!.token.enteredFlag, count),
+          input[key],
+          input[key] !== undefined,
+        ),
+      );
+    } else if (form === "json") {
+      for (const attempt of recorded) {
+        candidates.push(
+          candidate(optionSource(attempt.token.enteredFlag), attempt.value, attempt.hasValue),
+        );
+      }
+    } else {
+      for (let index = recorded.length - 1; index >= 0; index -= 1) {
+        const attempt = recorded[index]!;
+        candidates.push(
+          candidate(optionSource(attempt.token.enteredFlag), attempt.value, attempt.hasValue),
+        );
+      }
+    }
+    candidatesByKey.set(key, candidates);
   }
 
-  if (!command.allowUnknownArgs && extraArgs.length > 0) {
-    throw invalidArguments(command, extraArgs.map(unexpectedArgumentIssue), commandPath);
-  }
-
-  const valueSources = new Map<string, ValueSource[]>();
-  const addSource = (key: string, source: ValueSource): void => {
-    const existing = valueSources.get(key);
-    if (existing) existing.push(source);
-    else valueSources.set(key, [source]);
-  };
-  if (command.args) {
-    const shape = schemaShape(command.args);
-    const cliSeen = new Set<string>();
-    for (const token of tokenized.tokens) {
-      if (
-        token.kind !== "known-option" ||
-        token.owner !== undefined ||
-        cliSeen.has(token.definition.key)
-      ) {
+  if (env && command.args) {
+    for (const [key, envName] of optionEnvNames(command, envPath)) {
+      const value = readEnvValue(env, envName);
+      if (value === undefined) continue;
+      const takesValue = readArgInfo(shape[key]!).takesValue;
+      const valid = takesValue || value === "true" || value === "false";
+      const parsed = takesValue ? value : value === "true";
+      const candidates = candidatesByKey.get(key) ?? [];
+      candidates.push(candidate({ kind: "env", name: envName }, valid ? parsed : value, true));
+      candidatesByKey.set(key, candidates);
+      if (input[key] !== undefined) continue;
+      if (!valid) {
+        environmentIssues.push({
+          arg: envName,
+          message: "expects true or false",
+          reason: "invalid-boolean",
+          option: kebabCase(key),
+          env: envName,
+        });
         continue;
       }
-      cliSeen.add(token.definition.key);
-      addSource(token.definition.key, { kind: "cli", flag: token.rawName });
-    }
-    if (env) {
-      const envIssues: HackshIssue[] = [];
-      for (const [key, envName] of optionEnvNames(command, envPath)) {
-        const value = readEnvValue(env, envName);
-        if (value === undefined) continue;
-        addSource(key, { kind: "env", name: envName });
-        if (input[key] !== undefined) continue;
-        if (readArgInfo(shape[key]!).takesValue) {
-          input[key] = value;
-        } else if (value === "true" || value === "false") {
-          input[key] = value === "true";
-        } else {
-          envIssues.push({
-            arg: envName,
-            message: "expects true or false",
-            reason: "invalid-boolean",
-            option: kebabCase(key),
-            env: envName,
-          });
-        }
-      }
-      if (envIssues.length > 0) throw invalidArguments(command, envIssues, commandPath);
-    }
-    if (config) {
-      for (const [key, schema] of Object.entries(shape)) {
-        if (key === POSITIONALS_KEY) continue;
-        const keyPath = optionConfigKey(key, schema, envPath);
-        if (keyPath === undefined) continue;
-        for (const layer of config.layers) {
-          const found = lookupConfigValue(layer.data, keyPath);
-          if (!found.found) continue;
-          addSource(key, {
-            kind: "config",
-            scope: layer.scope,
-            file: layer.file,
-            keyPath,
-          });
-          if (input[key] === undefined) input[key] = found.value;
-        }
-      }
-    }
-    for (const [key, schema] of Object.entries(shape)) {
-      if (key === POSITIONALS_KEY) continue;
-      if (readArgInfo(schema).defaultValue !== undefined) addSource(key, { kind: "default" });
+      input[key] = parsed;
     }
   }
 
-  if (!command.args)
-    return { args: input as output<S>, passthrough: tokenized.passthrough, extraArgs };
-  const result = await safeParseAsync(command.args, input);
-  if (!result.success) {
-    throw invalidArguments(
-      command,
-      zodIssues(command, result.error.issues, valueSources, input),
-      commandPath,
+  if (config && command.args) {
+    for (const [key, schema] of Object.entries(shape)) {
+      if (key === POSITIONALS_KEY) continue;
+      const keyPath = optionConfigKey(key, schema, envPath);
+      if (keyPath === undefined) continue;
+      for (const layer of config.layers) {
+        const found = lookupConfigValue(layer.data, keyPath);
+        if (!found.found) continue;
+        const candidates = candidatesByKey.get(key) ?? [];
+        candidates.push(
+          candidate(
+            { kind: "config", scope: layer.scope, file: layer.file, keyPath: [...keyPath] },
+            found.value,
+            true,
+          ),
+        );
+        candidatesByKey.set(key, candidates);
+        if (input[key] === undefined) input[key] = found.value;
+      }
+    }
+  }
+
+  const fields: ResolvedField[] = [];
+  for (const [key, schema] of Object.entries(shape)) {
+    if (key === POSITIONALS_KEY) {
+      if (positionals) fields.push(...positionalFields(positionals, positionalValues));
+      continue;
+    }
+    const info = readArgInfo(schema);
+    const candidates = candidatesByKey.get(key) ?? [];
+    if (info.defaultValue !== undefined) {
+      candidates.push(candidate({ kind: "default" }, info.defaultValue, true));
+    }
+    fields.push({
+      key,
+      name: kebabCase(key),
+      kind: "option",
+      flag: optionFlag(key, candidates),
+      secret: info.secret,
+      candidates,
+    });
+  }
+
+  return {
+    input,
+    fields,
+    extraArgs,
+    passthrough: tokenized.passthrough,
+    tokenizerIssues: tokenized.issues.map(({ issue }) => issue),
+    structuralIssues,
+    unexpectedIssues,
+    environmentIssues,
+  };
+}
+
+function layerIssues(resolved: ArgLayerResolution): readonly HackshIssue[] {
+  if (resolved.tokenizerIssues.length > 0) return resolved.tokenizerIssues;
+  if (resolved.structuralIssues.length > 0) return resolved.structuralIssues;
+  if (resolved.unexpectedIssues.length > 0) return resolved.unexpectedIssues;
+  return resolved.environmentIssues;
+}
+
+function sourceMap(fields: readonly ResolvedField[]): ReadonlyMap<string, readonly ValueSource[]> {
+  const sources = new Map<string, ValueSource[]>();
+  for (const field of fields) {
+    if (field.kind !== "option" || field.candidates.length === 0) continue;
+    sources.set(
+      field.key,
+      field.candidates.map((item) => item.source),
     );
   }
-  return { args: result.data, passthrough: tokenized.passthrough, extraArgs };
+  return sources;
+}
+
+export async function settleCommandArgs(
+  command: AnyCommandDef,
+  tokenized: TokenizedCommandArgs,
+  env: Readonly<Record<string, string | undefined>> | undefined,
+  envPath: readonly string[] | undefined,
+  config: LoadedConfig | undefined,
+): Promise<SettledCommandArgs> {
+  const resolved = resolveArgLayers(command, tokenized, env, envPath, config);
+  const issues = [...layerIssues(resolved)];
+  if (issues.length > 0 || !command.args) {
+    return {
+      ...(issues.length > 0 ? {} : { args: resolved.input as output<ArgsSchema> }),
+      fields: resolved.fields,
+      issues,
+      passthrough: resolved.passthrough,
+      extraArgs: resolved.extraArgs,
+    };
+  }
+  const result = await safeParseAsync(command.args, resolved.input);
+  if (!result.success) {
+    return {
+      fields: resolved.fields,
+      issues: zodIssues(command, result.error.issues, sourceMap(resolved.fields), resolved.input),
+      passthrough: resolved.passthrough,
+      extraArgs: resolved.extraArgs,
+    };
+  }
+  return {
+    args: result.data,
+    fields: resolved.fields,
+    issues: [],
+    passthrough: resolved.passthrough,
+    extraArgs: resolved.extraArgs,
+  };
+}
+
+export async function parseCommandArgs<S extends ArgsSchema>(
+  command: CommandDef<S, Record<string, AnyCommandDef>, any>,
+  rawArgs: string[],
+  tokenized: TokenizedCommandArgs = tokenizeCommandArgs(command, rawArgs),
+  env?: Readonly<Record<string, string | undefined>>,
+  envPath?: readonly string[],
+  commandPath?: readonly string[],
+  config?: LoadedConfig,
+): Promise<ParsedCommand<S>> {
+  const settled = await settleCommandArgs(command, tokenized, env, envPath, config);
+  if (settled.issues.length > 0) throw invalidArguments(command, settled.issues, commandPath);
+  return {
+    args: settled.args as output<S>,
+    passthrough: settled.passthrough,
+    extraArgs: settled.extraArgs,
+  };
 }
 
 /**
@@ -720,13 +935,15 @@ export async function parseCommandArgs<S extends ArgsSchema>(
  * Environment variables are read only when `options.env` is provided.
  * Config values are read only from `options.config`. This function does not load files.
  */
+export interface ParseArgsOptions {
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly config?: LoadedConfig;
+}
+
 export async function parseArgs<S extends ArgsSchema>(
   command: CommandDef<S, Record<string, AnyCommandDef>, any>,
   argv: string[],
-  options?: {
-    readonly env?: Readonly<Record<string, string | undefined>>;
-    readonly config?: LoadedConfig;
-  },
+  options?: ParseArgsOptions,
 ): Promise<output<S>> {
   const envPath = command.name ? [command.name] : undefined;
   if (options?.env !== undefined) {

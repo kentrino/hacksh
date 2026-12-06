@@ -50,4 +50,4 @@ theme: new-feature
 - `src/run.ts` — 呼び出しオプションと環境受け渡し
 - `src/errors.ts` — `HackshConfigError`
 - `docs/issues/closed/0030-argument-environment/issue.md`
-- `docs/issues/open/0039-value-provenance/issue.md`
+- `docs/issues/closed/0039-value-provenance/issue.md`

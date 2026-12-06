@@ -65,6 +65,29 @@ describe("environment-backed options", () => {
     expect(capture).toHaveBeenLastCalledWith(expect.objectContaining({ dryRun: true }));
   });
 
+  it("keeps a command-line boolean when the environment value is not true or false", async () => {
+    const capture = vi.fn();
+    await runCommand(deployTree(capture), ["deploy", "--dry-run"], {
+      env: { ...base, MY_CLI_DEPLOY_DRY_RUN: "1" },
+    });
+    expect(capture).toHaveBeenLastCalledWith(expect.objectContaining({ dryRun: true }));
+    await runCommand(deployTree(capture), ["deploy", "--no-dry-run"], {
+      env: { ...base, MY_CLI_DEPLOY_DRY_RUN: "yes" },
+    });
+    expect(capture).toHaveBeenLastCalledWith(expect.objectContaining({ dryRun: false }));
+
+    const command = defineCommand({
+      name: "app",
+      args: z.object({ verbose: z.boolean().default(false) }),
+    });
+    await expect(parseArgs(command, ["--verbose"], { env: { APP_VERBOSE: "1" } })).resolves.toEqual(
+      { verbose: true },
+    );
+    await expect(
+      parseArgs(command, ["--no-verbose"], { env: { APP_VERBOSE: "yes" } }),
+    ).resolves.toEqual({ verbose: false });
+  });
+
   it("ignores replaced and disabled automatic names", async () => {
     const env = {
       MY_CLI_DEPLOY_TARGET: "prod",

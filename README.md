@@ -1102,6 +1102,27 @@ returns the same canonical help metadata carried by a usage event. Argument and 
 include `valueType` (`"string"`, `"number"`, or `"boolean"`) when the schema is one of those inputs,
 and `opaque: true` when a check, refinement, or transform is not expressed by the other fields.
 
+`explainCommand(root, argv, options)` routes like `runCommand`, loads config with the same rules,
+and explains each segment from the root to the leaf without calling `run`. It returns a
+`CommandExplanation` with `ok: true` and an empty `issues` tuple on success, or `ok: false` and
+at least one issue when validation fails. Pass `env` to override `process.env`.
+`renderExplanation(explanation)` returns a string with each adopted value, its source, and the
+shadowed candidates in priority order.
+
+Each `ValueExplanation` has a `status` of `"unset"`, `"set"`, or `"default"`. If `status !== "unset"`,
+`source` is available, and `value` is available as `unknown` unless `redacted` is true. Narrow on
+`source.kind` to read `flag` for `"option"` or the 1-based `position` for `"positional"`. The other
+source kinds are `"env"`, `"config"`, and `"default"`. A CLI option supplied without its required
+value still has a source, but its `value` is `undefined`.
+`.meta({ secret: true })` on an option or positional argument reports `redacted: true` instead of
+exposing a supplied value in provenance. Help omits secret defaults. The environment variable name
+stays visible.
+
+Validation issues in explanations, `HackshValidationError.issues`, and error summaries include
+`config: { scope, file, keyPath }` when a config file supplied the invalid value. An issue that
+points to an element of a repeated option includes its 1-based `index`. Both fields can appear on
+the same issue. Use these fields instead of parsing the human-readable `arg` label.
+
 `summarizeUsage` includes `rootOptions` for a command reached by subcommand routing. Help prints
 those options under `ROOT OPTIONS` after `OPTIONS`. `describeCommandTree` does not reject colliding
 option names. Its nodes omit `rootOptions`.
@@ -1144,8 +1165,10 @@ await showUsage(main, {
 - `HackshPromptError` — interactive prompt failures. Summaries place `reason` and `prompt` on the
   summary itself.
 - `HackshStdinError` — standard input failures (`tty`, `empty`, `invalid-json`, `invalid-value`,
-  `consumed`, `overlapping`, `aborted`, `input-error`). Summaries place `reason` on the summary,
-  plus `line` and `issues` when a JSON value names them. This error does not print usage.
+  `consumed`, `overlapping`, `aborted`, `input-error`). The error carries `reason`, a 1-based `line`
+  for JSON Lines failures, and `issues` for schema failures. Each `StdinIssue` has a `message`
+  and optional `path` and `code` from `ValidationIssueSummary`. Error summaries include these
+  failures as `ValidationIssueSummary` entries. This error does not print usage.
 - `HackshConfigError` — config file failures (`read`, `parse`, `invalid-shape`). Summaries place
   `reason`, `file`, and, when known, `line` and `column` on the summary. The message does not
   include file contents. This error does not print usage.

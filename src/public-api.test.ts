@@ -70,6 +70,7 @@ describe("argument metadata types", () => {
       valueName: "REPO",
       title: "REPO",
       description: "Repository",
+      secret: true,
     });
     const several = z.string().meta({ alias: ["v", "V"], env: false });
     const extra = z.string().meta({ note: { kept: true } });
@@ -89,6 +90,8 @@ describe("argument metadata types", () => {
     void z.string().meta({ env: true });
     // @ts-expect-error valueName is a string
     void z.string().meta({ valueName: false });
+    // @ts-expect-error secret is a boolean
+    void z.string().meta({ secret: "yes" });
     // @ts-expect-error zod/v4 metadata uses the same fields
     void zod4.string().meta({ alias: 1 });
     // @ts-expect-error mini metadata uses the same fields

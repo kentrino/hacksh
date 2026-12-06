@@ -23,11 +23,22 @@ hacksh は各レイヤーの優先順位とスキーマメタデータを把握�
 - 確認手段の提供形態（`parseArgs` 等のプログラム API での provenance 取得、CLI での診断フラグ／サブコマンド、オプトイン合成 0044 との連携）。
 - 0038（Config レイヤー）導入前でも、既存の「CLI 引数 > 環境変数 > デフォルト」に対して先行実装するか。
 
+# Resolution
+
+`explainCommand` は `runCommand` と同じ規則でコマンドを解決して設定を読み、ルートから末端までの各区間を説明する。`run` は呼ばない。`run` が無いコマンドも説明できる。
+
+採用値は `parseCommandArgs` と共通の解決関数が決める。順は CLI、環境変数、プロジェクト設定、ユーザー設定、スキーマの既定値である。各フィールドは `ValueExplanation` で、採用元、候補の入力値、上書きされた候補を持つ。検証やトークン化に失敗すると `ok: false` と `issues` と由来を返す。未知のコマンドは `HackshUsageError`、壊れた設定ファイルは `HackshConfigError`、定義の衝突は `TypeError` になる。
+
+オプションまたは位置引数へ `.meta({ secret: true })` を付けると、値があるとき `value` を出さず `redacted: true` にする。配列、オブジェクト、上書きされた候補も同じである。`renderExplanation` は `[REDACTED]` と書く。`summarizeUsage`、`renderUsage`、`describeCommandTree` は秘密の既定値を出さない。環境変数名は残す。
+
 # Related Files
 
 - `src/parser.ts` — 引数解決
+- `src/provenance.ts` — 採用由来の説明
 - `src/environment.ts` — 環境変数マッピング
 - `src/schema.ts` — スキーマメタデータ
+- `src/usage.ts` — ヘルプからの秘密の既定値の除外
+- `src/run.ts` — `explainCommand`
 - `docs/issues/closed/0030-argument-environment/issue.md`
 - `docs/issues/closed/0038-config-layer/issue.md`
 - `docs/issues/parked/0044-standard-flag-presets/issue.md`

@@ -144,6 +144,7 @@ describe("describeCommandTree", () => {
         valueType: "string",
         opaque: false,
         description: "Source",
+        secret: false,
       },
       {
         name: "FILES",
@@ -151,6 +152,7 @@ describe("describeCommandTree", () => {
         variadic: true,
         valueType: "string",
         opaque: false,
+        secret: false,
       },
     ]);
 
@@ -181,6 +183,7 @@ describe("describeCommandTree", () => {
         description: "Mode",
         choices: ["fast", "safe"],
         env: "TOOL_MODE",
+        secret: false,
       },
     ]);
     expect(tree.commands.map((child) => child.name)).toEqual(["hidden", "show"]);

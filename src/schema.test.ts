@@ -82,6 +82,7 @@ describe.each(implementations)("schema reading with %s", (_name, api) => {
       valueName: undefined,
       env: undefined,
       config: undefined,
+      secret: false,
       choices: undefined,
     });
     expect(readArgInfo(api.catch(api.describe(api.string())))).toMatchObject({
