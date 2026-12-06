@@ -447,12 +447,7 @@ export async function explainCommand(
 ): Promise<CommandExplanation> {
   const env = options?.env ?? process.env;
   const resolved = resolveCommand(root, [...argv]);
-  const loadedConfig = await invocationConfig(root, env, {
-    cwd: options?.cwd,
-    homeDir: options?.homeDir,
-    platform: options?.platform,
-    config: options?.config,
-  });
+  const loadedConfig = await invocationConfig(root, env, options ?? {});
   const segments: CommandExplanation["segments"][number][] = [];
   const issues: ValidationIssue[] = [];
   for (const [index, segment] of resolved.segments.entries()) {

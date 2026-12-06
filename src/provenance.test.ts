@@ -656,8 +656,7 @@ serve
       );
       const loaded = await explainCommand(root, ["child"], {
         env: {},
-        config: true,
-        cwd: work,
+        config: { cwd: work },
         homeDir: home,
         platform: "linux",
       });
@@ -684,7 +683,6 @@ serve
       ]);
       const skipped = await explainCommand(root, ["child"], {
         env: {},
-        cwd: work,
         homeDir: home,
         platform: "linux",
       });
@@ -694,8 +692,7 @@ serve
       await expect(
         explainCommand(root, ["child"], {
           env: {},
-          config: true,
-          cwd: work,
+          config: { cwd: work },
           homeDir: home,
           platform: "linux",
         }),
