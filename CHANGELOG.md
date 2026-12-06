@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.24.0](https://github.com/kentrino/hacksh/compare/v0.23.1...v0.24.0) (2026-12-06)
+
+
+### ⚠ BREAKING CHANGES
+
+* Runtime environment variables HACKSH_OUTPUT, HACKSH_LOG_LEVEL, HACKSH_LOG_FILE, and HACKSH_LOG_DIR are replaced by <CLI_NAME>_OUTPUT, <CLI_NAME>_LOG_LEVEL, <CLI_NAME>_LOG_FILE, and <CLI_NAME>_LOG_DIR derived from the root command's name (unnamed root commands no longer read runtime overrides). resolveOutputMode from hacksh/printer no longer reads HACKSH_OUTPUT unless envPrefix is provided. Command names and subCommands keys must be kebab-case, and named CLIs reserve their <CLI_NAME>_* runtime variables against colliding option env names unless .meta({ env: false }) or an explicit env name is set.
+
+### Features
+
+* add core foundation (runtime env derivation, command tree, structured errors, defineCommandWith, testing harness) ([ffd8db2](https://github.com/kentrino/hacksh/commit/ffd8db254a71b837cf89104eaef84c73edc2f008))
+
 ## [0.23.1](https://github.com/kentrino/hacksh/compare/v0.23.0...v0.23.1) (2026-12-06)
 
 
