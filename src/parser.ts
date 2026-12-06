@@ -5,11 +5,13 @@ import { assertUniqueEnvNames, optionEnvNames, readEnvValue } from "./environmen
 import { HackshValidationError, type HackshIssue, type ValidationIssueReason } from "./errors.ts";
 import { aliasList, kebabCase } from "./options.ts";
 import {
+  namedOptionForm,
   POSITIONALS_KEY,
   readArgInfo,
   readPositionals,
   schemaShape,
   type ArgsSchema,
+  type NamedOptionForm,
   type Positionals,
 } from "./schema.ts";
 
@@ -23,6 +25,7 @@ interface OptionDefinition {
   readonly key: string;
   readonly kebabName: string;
   readonly takesValue: boolean;
+  readonly form: NamedOptionForm;
 }
 
 interface OptionModel {
@@ -34,19 +37,30 @@ interface OptionModel {
 interface KnownOptionToken {
   readonly kind: "known-option";
   readonly index: number;
+  readonly span: number;
+  /** Ancestor index passed to `tokenizeCommandArgs`. Absent when the current command owns the option. */
+  readonly owner: number | undefined;
   readonly definition: OptionDefinition;
   readonly value: string | boolean;
+  /** Flag text from the tokenizer, such as `-V` or `--name`, without a separate value. */
+  readonly rawName: string;
+  readonly inlineValue: boolean;
 }
 
 interface UnknownOptionToken {
   readonly kind: "unknown-option";
   readonly index: number;
+  readonly span: number;
+  /** Original argv element. Several unknown shorts in one element stay one value. */
   readonly value: string;
+  /** Each unknown flag in that element, in order. `-xy` is `["-x", "-y"]`. */
+  readonly rawNames: readonly string[];
 }
 
 interface PositionalToken {
   readonly kind: "positional";
   readonly index: number;
+  readonly span: number;
   readonly value: string;
 }
 
@@ -81,6 +95,7 @@ function optionModel(command: AnyCommandDef): OptionModel {
         key,
         kebabName: kebabCase(key),
         takesValue: info.takesValue,
+        form: namedOptionForm(schema) ?? "single",
       };
       const type = definition.takesValue ? "string" : "boolean";
       for (const name of new Set([key, definition.kebabName])) {
@@ -97,14 +112,95 @@ function optionModel(command: AnyCommandDef): OptionModel {
   return { definitions, parserOptions, aliases: allAliases };
 }
 
+function modelWithAncestors(
+  command: AnyCommandDef,
+  ancestors: readonly AnyCommandDef[],
+): OptionModel & { readonly owners: ReadonlyMap<string, number> } {
+  const self = optionModel(command);
+  const definitions = new Map(self.definitions);
+  const parserOptions = { ...self.parserOptions };
+  const aliases = new Set(self.aliases);
+  const owners = new Map<string, number>();
+  ancestors.forEach((ancestor, owner) => {
+    const model = optionModel(ancestor);
+    for (const [key, definition] of model.definitions) {
+      if (definitions.has(key)) continue;
+      definitions.set(key, definition);
+      owners.set(key, owner);
+    }
+    for (const [name, option] of Object.entries(model.parserOptions)) {
+      if (parserOptions[name] === undefined) parserOptions[name] = option;
+    }
+    for (const alias of model.aliases) aliases.add(alias);
+  });
+  return { definitions, parserOptions, aliases, owners };
+}
+
+function optionSpan(
+  args: readonly string[],
+  index: number,
+  takesValue: boolean,
+  inlineValue: boolean | undefined,
+  value: string | undefined,
+): number {
+  if (!takesValue || inlineValue) return 1;
+  const next = args[index + 1];
+  if (next === undefined || value === undefined) return 1;
+  if (value.startsWith("-") && value !== "-") return 1;
+  return 2;
+}
+
 function commandPositionals(command: AnyCommandDef): Positionals | undefined {
   return command.args ? readPositionals(schemaShape(command.args)) : undefined;
+}
+
+function ordinal(index: number): string {
+  const value = index + 1;
+  const mod100 = value % 100;
+  const mod10 = value % 10;
+  const suffix =
+    mod100 >= 11 && mod100 <= 13
+      ? "th"
+      : mod10 === 1
+        ? "st"
+        : mod10 === 2
+          ? "nd"
+          : mod10 === 3
+            ? "rd"
+            : "th";
+  return `${value}${suffix}`;
+}
+
+function optionArg(kebabName: string, index?: number): string {
+  const name = `--${kebabName}`;
+  return index === undefined ? name : `${name} (${ordinal(index)} value)`;
+}
+
+function jsonObject(raw: string): object | undefined {
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (typeof value === "object" && value !== null && !Array.isArray(value)) return value;
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+function jsonObjectIssue(kebabName: string): HackshIssue {
+  return {
+    arg: optionArg(kebabName),
+    message: "expects a JSON object",
+    reason: "invalid-json",
+    option: kebabName,
+  };
 }
 
 function displayName(command: AnyCommandDef, path: readonly PropertyKey[]): string {
   const [first, index] = path;
   if (typeof first !== "string") return "arguments";
-  if (first !== POSITIONALS_KEY) return `--${kebabCase(first)}`;
+  if (first !== POSITIONALS_KEY) {
+    return optionArg(kebabCase(first), typeof index === "number" ? index : undefined);
+  }
   const positionals = commandPositionals(command);
   if (!positionals || typeof index !== "number") return "arguments";
   const item = positionals.items[index];
@@ -115,8 +211,9 @@ function displayName(command: AnyCommandDef, path: readonly PropertyKey[]): stri
 export function tokenizeCommandArgs(
   command: AnyCommandDef,
   rawArgs: readonly string[],
+  ancestors: readonly AnyCommandDef[] = [],
 ): TokenizedCommandArgs {
-  const model = optionModel(command);
+  const model = modelWithAncestors(command, ancestors);
   const separator = rawArgs.indexOf("--");
   const beforeSeparator = separator === -1 ? [...rawArgs] : rawArgs.slice(0, separator);
   const passthrough = separator === -1 ? [] : rawArgs.slice(separator + 1);
@@ -146,14 +243,14 @@ export function tokenizeCommandArgs(
     tokens: true,
   });
   const tokens: CommandToken[] = [];
-  const unknownIndexes = new Set<number>();
+  const unknownNames = new Map<number, string[]>();
   let help = false;
   let helpIndex: number | undefined;
   let version = false;
   let versionIndex: number | undefined;
   for (const token of parsed.tokens) {
     if (token.kind === "positional") {
-      tokens.push({ kind: "positional", index: token.index, value: token.value });
+      tokens.push({ kind: "positional", index: token.index, span: 1, value: token.value });
       continue;
     }
     if (token.kind !== "option") continue;
@@ -221,19 +318,38 @@ export function tokenizeCommandArgs(
           }
         }
       }
+      const parsedValue = definition.takesValue ? (token.value ?? "") : value;
       tokens.push({
         kind: "known-option",
         index: token.index,
+        span: optionSpan(
+          beforeSeparator,
+          token.index,
+          definition.takesValue,
+          token.inlineValue,
+          definition.takesValue ? token.value : undefined,
+        ),
+        owner: model.owners.get(token.name),
         definition,
-        value: definition.takesValue ? (token.value ?? "") : value,
+        value: parsedValue,
+        rawName: token.rawName,
+        inlineValue: token.inlineValue === true,
       });
-    } else if (!unknownIndexes.has(token.index)) {
-      unknownIndexes.add(token.index);
-      tokens.push({
-        kind: "unknown-option",
-        index: token.index,
-        value: beforeSeparator[token.index]!,
-      });
+    } else {
+      const names = unknownNames.get(token.index);
+      if (names !== undefined) {
+        names.push(token.rawName);
+      } else {
+        const rawNames = [token.rawName];
+        unknownNames.set(token.index, rawNames);
+        tokens.push({
+          kind: "unknown-option",
+          index: token.index,
+          span: 1,
+          value: beforeSeparator[token.index]!,
+          rawNames,
+        });
+      }
     }
   }
 
@@ -248,21 +364,74 @@ export function tokenizeCommandArgs(
   };
 }
 
-export function tokenizedBefore(
+function tokenOwner(token: CommandToken): number | undefined {
+  return token.kind === "known-option" ? token.owner : undefined;
+}
+
+function isOptionToken(token: CommandToken): token is KnownOptionToken | UnknownOptionToken {
+  return token.kind !== "positional";
+}
+
+function sameOwner(group: readonly CommandToken[]): boolean {
+  const owner = tokenOwner(group[0]!);
+  return group.every((token) => tokenOwner(token) === owner);
+}
+
+function inlineClusterValue(token: KnownOptionToken): string | undefined {
+  if (!token.definition.takesValue || !token.inlineValue) return undefined;
+  return typeof token.value === "string" ? token.value : "";
+}
+
+function clusterPieces(
+  token: KnownOptionToken | UnknownOptionToken,
+  rawArgs: readonly string[],
+): string[] {
+  if (token.kind === "unknown-option") return [...token.rawNames];
+  const attached = inlineClusterValue(token);
+  if (attached !== undefined) {
+    const flag = token.rawName.startsWith("--")
+      ? `${token.rawName}=${attached}`
+      : `${token.rawName}${attached}`;
+    return [flag];
+  }
+  if (!token.definition.takesValue || token.span === 1) return [token.rawName];
+  return [token.rawName, rawArgs[token.index + 1]!];
+}
+
+/** Argv elements owned by `owner`. `undefined` keeps the command currently being tokenized. */
+export function ownedArgv(
+  rawArgs: readonly string[],
   tokenized: TokenizedCommandArgs,
-  endIndex: number,
-): TokenizedCommandArgs {
-  const help = tokenized.helpIndex !== undefined && tokenized.helpIndex < endIndex;
-  const version = tokenized.versionIndex !== undefined && tokenized.versionIndex < endIndex;
-  return {
-    tokens: tokenized.tokens.filter((token) => token.index < endIndex),
-    passthrough: [],
-    issues: tokenized.issues.filter(({ index }) => index < endIndex),
-    help,
-    helpIndex: help ? tokenized.helpIndex : undefined,
-    version,
-    versionIndex: version ? tokenized.versionIndex : undefined,
-  };
+  owner: number | undefined,
+): string[] {
+  const covered = new Set<number>();
+  for (const token of tokenized.tokens) {
+    if (token.kind !== "known-option") continue;
+    for (let index = token.index; index < token.index + token.span; index++) covered.add(index);
+  }
+  const pieces: string[] = [];
+  const emitted = new Set<number>();
+  for (const token of tokenized.tokens) {
+    if (emitted.has(token.index)) continue;
+    const group = tokenized.tokens.filter((item) => item.index === token.index);
+    const clustered = group.length > 1 && group.every(isOptionToken) && !sameOwner(group);
+    if (clustered) {
+      for (const item of group) {
+        if (tokenOwner(item) !== owner) continue;
+        pieces.push(...clusterPieces(item, rawArgs));
+        for (let index = item.index + 1; index < item.index + item.span; index++) {
+          emitted.add(index);
+        }
+      }
+      emitted.add(token.index);
+      continue;
+    }
+    if (tokenOwner(token) !== owner) continue;
+    if (token.kind !== "known-option" && covered.has(token.index)) continue;
+    for (let index = token.index; index < token.index + token.span; index++) emitted.add(index);
+    pieces.push(...rawArgs.slice(token.index, token.index + token.span));
+  }
+  return pieces;
 }
 
 function positionalIndex(command: AnyCommandDef, path: readonly PropertyKey[]): number | undefined {
@@ -386,20 +555,54 @@ export async function parseCommandArgs<S extends ArgsSchema>(
     );
   }
 
-  const input: Record<string, string | boolean | string[] | undefined> = {};
+  const input: Record<string, unknown> = {};
   const positionals = commandPositionals(command);
   const positionalValues: string[] = [];
   if (positionals) input[POSITIONALS_KEY] = positionalValues;
   const extraArgs: string[] = [];
+  const repeated = new Map<string, string[]>();
+  const jsonSeen = new Set<string>();
+  const duplicated = new Set<string>();
+  const structuredIssues: HackshIssue[] = [];
   for (const token of tokenized.tokens) {
-    if (token.kind === "known-option") input[token.definition.key] = token.value;
-    else if (token.kind === "unknown-option") extraArgs.push(token.value);
+    if (token.kind === "known-option") {
+      const { key, kebabName, form } = token.definition;
+      if (form === "single") {
+        input[key] = token.value;
+      } else if (form === "repeatable") {
+        const values = repeated.get(key) ?? [];
+        repeated.set(key, values);
+        input[key] = values;
+        const raw = typeof token.value === "string" ? token.value : "";
+        values.push(raw);
+      } else if (jsonSeen.has(key)) {
+        if (!duplicated.has(key)) {
+          duplicated.add(key);
+          structuredIssues.push({
+            arg: optionArg(kebabName),
+            message: "cannot be specified more than once",
+            reason: "duplicate-option",
+            option: kebabName,
+          });
+        }
+      } else {
+        jsonSeen.add(key);
+        const raw = typeof token.value === "string" ? token.value : "";
+        const parsed = jsonObject(raw);
+        if (parsed === undefined) structuredIssues.push(jsonObjectIssue(kebabName));
+        else input[key] = parsed;
+      }
+    } else if (token.kind === "unknown-option") extraArgs.push(token.value);
     else if (
       positionals &&
       (positionals.rest || positionalValues.length < positionals.items.length)
     ) {
       positionalValues.push(token.value);
     } else extraArgs.push(token.value);
+  }
+
+  if (structuredIssues.length > 0) {
+    throw invalidArguments(command, structuredIssues, commandPath);
   }
 
   if (!command.allowUnknownArgs && extraArgs.length > 0) {

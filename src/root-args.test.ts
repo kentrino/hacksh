@@ -1,0 +1,811 @@
+import { describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
+import { z } from "zod";
+import type { AnyCommandDef, CommandDef } from "./command.ts";
+import {
+  defineCommand,
+  defineCommandWith,
+  describeCommandTree,
+  HackshValidationError,
+  renderUsage,
+  runCommand,
+  runMain,
+  summarizeUsage,
+  type UsageOptionSummary,
+} from "./index.ts";
+import type { PrintEvent } from "./printer-api.ts";
+import { runTestCommand } from "./testing.ts";
+
+const repoSchema = z.object({ repo: z.string() });
+
+describe("root args", () => {
+  it("passes root named options to every command", async () => {
+    const seen: unknown[] = [];
+    const create = defineCommand({
+      args: z.object({ name: z.string() }),
+      rootArgs: z.object({ repo: z.string().optional() }),
+      run({ args, rootArgs }) {
+        expectTypeOf(args).toEqualTypeOf<{ name: string }>();
+        expectTypeOf(rootArgs).toEqualTypeOf<{ repo?: string }>();
+        seen.push(rootArgs);
+        expect(args).toEqual({ name: "demo" });
+      },
+    });
+    const root = defineCommand({
+      name: "mycli",
+      args: z.object({ repo: z.string().optional() }),
+      subCommands: { create },
+      run({ rootArgs }) {
+        expectTypeOf(rootArgs).toEqualTypeOf<unknown>();
+        seen.push(rootArgs);
+      },
+    });
+
+    await expect(runCommand(root, [])).resolves.toBe(0);
+    await expect(runCommand(root, ["--repo", "a", "create", "--name", "demo"])).resolves.toBe(0);
+    expect(seen).toEqual([{}, { repo: "a" }]);
+  });
+
+  it("gives an omitted rootArgs the parsed object at runtime", async () => {
+    let seen: unknown;
+    const child = defineCommand({
+      run({ rootArgs }) {
+        expectTypeOf(rootArgs).toEqualTypeOf<unknown>();
+        seen = rootArgs;
+      },
+    });
+    const root = defineCommand({
+      args: repoSchema,
+      subCommands: { child },
+    });
+    await expect(runCommand(root, ["child", "--repo", "app"])).resolves.toBe(0);
+    expect(seen).toEqual({ repo: "app" });
+  });
+
+  it("omits positional arguments from rootArgs", async () => {
+    let seen: unknown;
+    const root = defineCommand({
+      args: z.object({
+        repo: z.string(),
+        positionals: z.tuple([z.string()]),
+      }),
+      run({ args, rootArgs }) {
+        seen = { args, rootArgs };
+      },
+    });
+    await expect(runCommand(root, ["file", "--repo", "app"])).resolves.toBe(0);
+    expect(seen).toEqual({
+      args: { repo: "app", positionals: ["file"] },
+      rootArgs: { repo: "app" },
+    });
+  });
+
+  it("parses a root option once when a child names the same schema", async () => {
+    let seen: unknown;
+    const schema = z.object({
+      repo: z.string().transform((value) => {
+        if (value.startsWith("ok:")) throw new Error("parsed twice");
+        return `ok:${value}`;
+      }),
+    });
+    const child = defineCommand({
+      rootArgs: schema,
+      run({ rootArgs }) {
+        seen = rootArgs;
+      },
+    });
+    const root = defineCommand({
+      args: schema,
+      subCommands: { child },
+    });
+    await expect(runCommand(root, ["child", "--repo", "app"])).resolves.toBe(0);
+    expect(seen).toEqual({ repo: "ok:app" });
+  });
+
+  it("accepts a root option before the subcommand, after it, or in both places", async () => {
+    const seen: unknown[] = [];
+    const child = defineCommand({
+      run({ rootArgs }) {
+        seen.push(rootArgs);
+      },
+    });
+    const root = defineCommand({
+      args: repoSchema,
+      subCommands: { create: child },
+    });
+    await expect(runCommand(root, ["--repo", "before", "create"])).resolves.toBe(0);
+    await expect(runCommand(root, ["create", "--repo", "after"])).resolves.toBe(0);
+    await expect(runCommand(root, ["--repo", "first", "create", "--repo", "second"])).resolves.toBe(
+      0,
+    );
+    expect(seen).toEqual([{ repo: "before" }, { repo: "after" }, { repo: "second" }]);
+    expect(seen[0]).not.toBe(seen[1]);
+  });
+
+  it("keeps intermediate options off descendants", async () => {
+    const seen = vi.fn();
+    const leaf = defineCommand({
+      args: z.object({ name: z.string() }),
+      rootArgs: repoSchema,
+      run({ args, rootArgs, input }) {
+        seen(args, rootArgs, input);
+      },
+    });
+    const mid = defineCommand({
+      args: z.object({ branch: z.string().optional() }),
+      subCommands: { leaf },
+    });
+    const root = defineCommand({
+      name: "mycli",
+      args: repoSchema,
+      subCommands: { mid },
+    });
+
+    await expect(
+      runCommand(root, ["mid", "--branch", "topic", "leaf", "--name", "demo", "--repo", "app"]),
+    ).resolves.toBe(0);
+    expect(seen).toHaveBeenCalledExactlyOnceWith(
+      { name: "demo" },
+      { repo: "app" },
+      expect.objectContaining({
+        argv: ["--name", "demo", "--repo", "app"],
+        unknown: [],
+        passthrough: [],
+      }),
+    );
+
+    const rejected = await runCommand(root, [
+      "mid",
+      "leaf",
+      "--name",
+      "demo",
+      "--repo",
+      "app",
+      "--branch",
+      "topic",
+    ]).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+    expect(rejected).toBeInstanceOf(HackshValidationError);
+    expect(rejected).toMatchObject({
+      usage: { commandPath: ["mid", "leaf"] },
+      issues: [
+        { arg: "--branch", reason: "unexpected-argument" },
+        { arg: "topic", reason: "unexpected-argument" },
+      ],
+    });
+  });
+
+  it("lets an intermediate command and its child reuse an option name", async () => {
+    const seen = vi.fn();
+    const root = defineCommand({
+      subCommands: {
+        mid: defineCommand({
+          args: z.object({ force: z.boolean().default(false) }),
+          subCommands: {
+            leaf: defineCommand({
+              args: z.object({ force: z.boolean().default(false) }),
+              run({ args, rootArgs }) {
+                seen(args, rootArgs);
+              },
+            }),
+          },
+        }),
+      },
+    });
+    await expect(runCommand(root, ["mid", "--force", "leaf", "--force"])).resolves.toBe(0);
+    expect(seen).toHaveBeenCalledExactlyOnceWith({ force: true }, {});
+  });
+
+  it("leaves a descendant option on the command that has not selected that child", async () => {
+    const root = defineCommand({
+      args: z.object({ repo: z.string().optional() }),
+      subCommands: {
+        create: defineCommand({
+          args: z.object({ name: z.string() }),
+          run() {},
+        }),
+      },
+    });
+    const error = await runCommand(root, ["--name", "create"]).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(HackshValidationError);
+    expect(error).toMatchObject({
+      usage: { commandPath: [] },
+      issues: [{ arg: "--name", reason: "unexpected-argument" }],
+    });
+  });
+
+  it("accumulates repeatable root options and rejects a repeated JSON object", async () => {
+    const seen: unknown[] = [];
+    const tags = defineCommand({
+      args: z.object({ tag: z.array(z.string()).optional() }),
+      subCommands: {
+        create: defineCommand({
+          run({ rootArgs }) {
+            seen.push(rootArgs);
+          },
+        }),
+      },
+    });
+    await expect(runCommand(tags, ["--tag", "a", "create", "--tag", "b"])).resolves.toBe(0);
+    expect(seen).toEqual([{ tag: ["a", "b"] }]);
+
+    const meta = defineCommand({
+      args: z.object({ meta: z.record(z.string(), z.string()) }),
+      subCommands: { create: defineCommand({ run() {} }) },
+    });
+    await expect(runCommand(meta, ["create", "--meta", '{"a":"b"}'])).resolves.toBe(0);
+    const duplicate = await runCommand(meta, ["--meta", "{}", "create", "--meta", "{}"]).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+    expect(duplicate).toBeInstanceOf(HackshValidationError);
+    expect(duplicate).toMatchObject({
+      usage: { commandPath: [] },
+      issues: [{ option: "meta", reason: "duplicate-option" }],
+    });
+  });
+
+  it("uses the owning command env name whether the option is written before or after the subcommand", async () => {
+    const seen: unknown[] = [];
+    const root = defineCommand({
+      name: "mycli",
+      args: z.object({
+        repo: z.string().default("fallback"),
+        verbose: z.boolean().default(false),
+      }),
+      subCommands: {
+        create: defineCommand({
+          run({ rootArgs }) {
+            seen.push(rootArgs);
+          },
+        }),
+      },
+    });
+    const env = { MYCLI_REPO: "from-env", MYCLI_CREATE_REPO: "ignored", MYCLI_VERBOSE: "true" };
+    await expect(runCommand(root, ["create"], { env })).resolves.toBe(0);
+    await expect(runCommand(root, ["create", "--repo", "from-cli"], { env })).resolves.toBe(0);
+    await expect(runCommand(root, ["--repo", "before", "create"], { env })).resolves.toBe(0);
+    expect(seen).toEqual([
+      { repo: "from-env", verbose: true },
+      { repo: "from-cli", verbose: true },
+      { repo: "before", verbose: true },
+    ]);
+
+    const invalid = await runCommand(root, ["create"], { env: { MYCLI_VERBOSE: "1" } }).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+    expect(invalid).toBeInstanceOf(HackshValidationError);
+    expect(invalid).toMatchObject({
+      command: root,
+      usage: { commandPath: [] },
+      issues: [{ arg: "MYCLI_VERBOSE", env: "MYCLI_VERBOSE", reason: "invalid-boolean" }],
+    });
+  });
+
+  it("reports an intermediate env failure on that command's path", async () => {
+    const root = defineCommand({
+      name: "mycli",
+      subCommands: {
+        mid: defineCommand({
+          args: z.object({ branch: z.enum(["main", "next"]).optional() }),
+          subCommands: { leaf: defineCommand({ run() {} }) },
+        }),
+      },
+    });
+    const error = await runCommand(root, ["mid", "leaf"], {
+      env: { MYCLI_MID_BRANCH: "topic", MYCLI_MID_LEAF_BRANCH: "nope" },
+    }).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(HackshValidationError);
+    expect(error).toMatchObject({
+      usage: { commandPath: ["mid"] },
+      issues: [{ option: "branch" }],
+    });
+    expect(error).not.toMatchObject({ usage: { commandPath: ["mid", "leaf"] } });
+  });
+
+  it("stops root option scanning at --", async () => {
+    const seen = vi.fn();
+    const root = defineCommand({
+      args: z.object({ repo: z.string().default("fallback") }),
+      subCommands: {
+        create: defineCommand({
+          allowUnknownArgs: true,
+          run({ rootArgs, input }) {
+            seen(rootArgs, input.passthrough);
+          },
+        }),
+      },
+    });
+    await expect(runCommand(root, ["create", "--", "--repo", "hidden"])).resolves.toBe(0);
+    expect(seen).toHaveBeenCalledExactlyOnceWith({ repo: "fallback" }, ["--repo", "hidden"]);
+  });
+
+  it("treats a root -h alias as that option for descendants", async () => {
+    const seen = vi.fn();
+    const events: PrintEvent[] = [];
+    const printer = {
+      print(event: PrintEvent) {
+        events.push(event);
+      },
+    };
+    const root = defineCommand({
+      name: "mycli",
+      args: z.object({
+        host: z.boolean().default(false).meta({ alias: "h", description: "Host mode" }),
+      }),
+      subCommands: {
+        create: defineCommand({
+          run({ rootArgs }) {
+            seen(rootArgs);
+          },
+        }),
+      },
+    });
+    await expect(runCommand(root, ["create", "-h"], { printer, env: {} })).resolves.toBe(0);
+    expect(seen).toHaveBeenCalledExactlyOnceWith({ host: true });
+    expect(events).toEqual([]);
+
+    await expect(runCommand(root, ["create", "--help"], { printer, env: {} })).resolves.toBe(0);
+    const help = events.find((event) => event.type === "usage");
+    expect(help?.type).toBe("usage");
+    if (help?.type !== "usage") return;
+    expect(help.text).toContain("ROOT OPTIONS");
+    expect(help.text).toContain("USAGE create");
+    expect(help.text).toContain("--[no-]host");
+  });
+
+  it("renders root options after OPTIONS and keeps their env names", async () => {
+    const events: PrintEvent[] = [];
+    const root = defineCommand({
+      name: "mycli",
+      args: z.object({
+        repo: z.string().optional().meta({ description: "Repository" }),
+      }),
+      subCommands: {
+        mid: defineCommand({
+          args: z.object({
+            branch: z.string().optional().meta({ description: "Branch" }),
+          }),
+          subCommands: {
+            leaf: defineCommand({
+              args: z.object({ force: z.boolean().default(false) }),
+              description: "Create",
+            }),
+          },
+        }),
+      },
+    });
+    const printer = {
+      print(event: PrintEvent) {
+        events.push(event);
+      },
+    };
+    await expect(runCommand(root, ["mid", "leaf", "--help"], { env: {}, printer })).resolves.toBe(
+      0,
+    );
+    const leafHelp = events.find((event) => event.type === "usage");
+    expect(leafHelp?.type).toBe("usage");
+    if (leafHelp?.type !== "usage") return;
+    expect(leafHelp.text.indexOf("\nOPTIONS\n")).toBeLessThan(
+      leafHelp.text.indexOf("\nROOT OPTIONS\n"),
+    );
+    expect(leafHelp.text).toContain("--[no-]force");
+    expect(leafHelp.text).toContain("--repo=<repo>  Repository (Env: MYCLI_REPO)");
+    expect(leafHelp.text).not.toContain("--branch");
+    expect(leafHelp.usage.rootOptions).toEqual([
+      expect.objectContaining({ name: "repo", env: "MYCLI_REPO" }),
+    ]);
+    expect(leafHelp.usage.options.map((option) => option.name)).toEqual(["force"]);
+
+    events.length = 0;
+    await expect(runCommand(root, ["mid", "--help"], { env: {}, printer })).resolves.toBe(0);
+    const midHelp = events.find((event) => event.type === "usage");
+    expect(midHelp?.type).toBe("usage");
+    if (midHelp?.type !== "usage") return;
+    expect(midHelp.text).toContain("--branch=<branch>  Branch (Env: MYCLI_MID_BRANCH)");
+    expect(midHelp.usage.options.map((option) => option.name)).toEqual(["branch"]);
+    expect(midHelp.usage.rootOptions.map((option) => option.name)).toEqual(["repo"]);
+
+    expect(summarizeUsage(root).rootOptions).toEqual([]);
+    expect(renderUsage(root)).not.toContain("ROOT OPTIONS");
+    const tree = describeCommandTree(root);
+    expect(tree).not.toHaveProperty("rootOptions");
+    expect(tree.commands[0]).not.toHaveProperty("rootOptions");
+    expectTypeOf(summarizeUsage(root).rootOptions).toEqualTypeOf<readonly UsageOptionSummary[]>();
+  });
+
+  it("rejects root option collisions when the tree runs", async () => {
+    const long = defineCommand({
+      name: "tool",
+      args: z.object({ repo: z.string().optional() }),
+      subCommands: {
+        create: defineCommand({ args: z.object({ repo: z.string().optional() }) }),
+      },
+    });
+    await expect(runCommand(long, ["create"])).rejects.toThrow(
+      /Option `--repo` on `create` collides with `--repo` on `tool`/,
+    );
+
+    const kebab = defineCommand({
+      args: z.object({ dryRun: z.boolean().default(false) }),
+      subCommands: {
+        create: defineCommand({ args: z.object({ "dry-run": z.boolean().default(false) }) }),
+      },
+    });
+    await expect(runCommand(kebab, ["create"])).rejects.toThrow(/`--dry-run`/);
+
+    const alias = defineCommand({
+      name: "tool",
+      args: z.object({ repo: z.string().optional().meta({ alias: "R" }) }),
+      subCommands: {
+        create: defineCommand({
+          args: z.object({ name: z.string().optional().meta({ alias: "R" }) }),
+        }),
+      },
+    });
+    await expect(runCommand(alias, ["create"])).rejects.toThrow(
+      /Option `-R` on `create` collides with `-R` on `tool`/,
+    );
+
+    const mid = defineCommand({
+      subCommands: {
+        leaf: defineCommand({ args: z.object({ repo: z.string().optional() }) }),
+      },
+    });
+    const nested = defineCommand({
+      name: "tool",
+      args: z.object({ repo: z.string().optional() }),
+      subCommands: { mid },
+    });
+    await expect(runCommand(nested, ["mid", "leaf"])).rejects.toThrow(
+      /Option `--repo` on `mid leaf` collides with `--repo` on `tool`/,
+    );
+
+    const siblings = defineCommand({
+      subCommands: {
+        add: defineCommand({
+          args: z.object({ force: z.boolean().default(false) }),
+          run() {},
+        }),
+        remove: defineCommand({
+          args: z.object({ force: z.boolean().default(false) }),
+          run() {},
+        }),
+      },
+    });
+    await expect(runCommand(siblings, ["add"])).resolves.toBe(0);
+    await expect(runCommand(siblings, ["remove", "--force"])).resolves.toBe(0);
+
+    const plain = {
+      name: "tool",
+      args: z.object({ verbose: z.boolean().default(false) }),
+      subCommands: {
+        child: {
+          args: z.object({ noVerbose: z.string().optional() }),
+          run() {},
+        },
+      },
+    };
+    await expect(runCommand(plain, ["child"])).rejects.toThrow(
+      /Option `--no-verbose` on `child` collides with `--no-verbose` on `tool`/,
+    );
+  });
+
+  it("rejects a root that declares rootArgs and a descendant key the root does not define", async () => {
+    await expect(
+      runCommand({ rootArgs: z.object({ repo: z.string() }), run() {} }, []),
+    ).rejects.toThrow(/cannot define rootArgs/);
+
+    const defined = defineCommand({
+      rootArgs: repoSchema,
+      run() {},
+    });
+    await expect(runCommand(defined as AnyCommandDef, [])).rejects.toThrow(
+      /cannot define rootArgs/,
+    );
+
+    await expect(
+      runCommand(
+        {
+          name: "tool",
+          args: repoSchema,
+          subCommands: {
+            mid: {
+              subCommands: {
+                leaf: {
+                  rootArgs: z.object({ repo: z.string(), missing: z.string() }),
+                  run() {},
+                },
+              },
+            },
+          },
+        },
+        ["mid", "leaf", "--repo", "app"],
+      ),
+    ).rejects.toThrow(
+      /Command `mid leaf` rootArgs key `missing` is not defined on the root command/,
+    );
+  });
+
+  it("validates rootArgs with the args schema rules and ignores its positionals", () => {
+    expect(() =>
+      defineCommand({
+        rootArgs: z.object({ help: z.string() }),
+        run() {},
+      }),
+    ).toThrow(/conflicts with the builtin --help/);
+    expect(() =>
+      defineCommand({
+        rootArgs: z.object({
+          repo: z.string().meta({ alias: "r" }),
+          name: z.string().meta({ alias: "r" }),
+        }),
+      }),
+    ).toThrow(/Duplicate alias `r`/);
+    expect(() =>
+      defineCommand({
+        rootArgs: z.object({
+          repo: z.string(),
+          positionals: z.tuple([z.string()]),
+        }),
+        subCommands: { child: defineCommand({ run() {} }) },
+      }),
+    ).not.toThrow();
+  });
+
+  it("does not mutate the command definition across calls", async () => {
+    const seen: unknown[] = [];
+    const child = defineCommand({
+      run({ rootArgs }) {
+        seen.push(rootArgs);
+      },
+    });
+    const root = defineCommand({
+      name: "mycli",
+      args: repoSchema,
+      subCommands: { create: child },
+    });
+    await expect(runCommand(root, ["create", "--repo", "a"])).resolves.toBe(0);
+    await expect(runCommand(root, ["--repo", "b", "create"])).resolves.toBe(0);
+    expect(seen).toEqual([{ repo: "a" }, { repo: "b" }]);
+    expect(root.subCommands?.create).toBe(child);
+    expect(child).not.toHaveProperty("name");
+  });
+
+  it("keeps an empty option value given as its own argument", async () => {
+    const seen: unknown[] = [];
+    const root = defineCommand({
+      args: z.object({ name: z.string(), other: z.string().optional() }),
+      run({ args }) {
+        seen.push(args);
+      },
+    });
+    await expect(runCommand(root, ["--name", ""])).resolves.toBe(0);
+    await expect(runCommand(root, ["--name", "", "--other", "x"])).resolves.toBe(0);
+    await expect(runCommand(root, ["--name="])).resolves.toBe(0);
+    expect(seen).toEqual([{ name: "" }, { name: "", other: "x" }, { name: "" }]);
+
+    const child = defineCommand({
+      args: z.object({ name: z.string() }),
+      run({ args, rootArgs }) {
+        seen.push({ args, rootArgs });
+      },
+    });
+    const nested = defineCommand({
+      args: repoSchema,
+      subCommands: { create: child },
+    });
+    await expect(runCommand(nested, ["create", "--name", "a", "--repo", ""])).resolves.toBe(0);
+    expect(seen[3]).toEqual({ args: { name: "a" }, rootArgs: { repo: "" } });
+  });
+
+  it("splits a short cluster across the root and the child", async () => {
+    const seen = vi.fn();
+    const root = defineCommand({
+      args: z.object({
+        verbose: z.boolean().default(false).meta({ alias: "V" }),
+      }),
+      subCommands: {
+        create: defineCommand({
+          args: z.object({
+            force: z.boolean().default(false).meta({ alias: "f" }),
+            extra: z.boolean().default(false).meta({ alias: "x" }),
+            label: z.string().optional().meta({ alias: "l" }),
+          }),
+          run({ args, rootArgs }) {
+            seen(args, rootArgs);
+          },
+        }),
+      },
+    });
+    await expect(runCommand(root, ["create", "-Vf"])).resolves.toBe(0);
+    await expect(runCommand(root, ["create", "-Vfx"])).resolves.toBe(0);
+    await expect(runCommand(root, ["create", "-Vl", "demo"])).resolves.toBe(0);
+    await expect(runCommand(root, ["create", "-Vlinline"])).resolves.toBe(0);
+    expect(seen).toHaveBeenNthCalledWith(1, { force: true, extra: false }, { verbose: true });
+    expect(seen).toHaveBeenNthCalledWith(2, { force: true, extra: true }, { verbose: true });
+    expect(seen).toHaveBeenNthCalledWith(
+      3,
+      { force: false, extra: false, label: "demo" },
+      { verbose: true },
+    );
+    expect(seen).toHaveBeenNthCalledWith(
+      4,
+      { force: false, extra: false, label: "inline" },
+      { verbose: true },
+    );
+
+    const unknownSeen = vi.fn();
+    const unknownRoot = defineCommand({
+      allowUnknownArgs: true,
+      args: z.object({ verbose: z.boolean().default(false).meta({ alias: "V" }) }),
+      subCommands: {
+        create: defineCommand({
+          args: z.object({ positionals: z.tuple([z.string()]) }),
+          run({ args, rootArgs, input }) {
+            unknownSeen(args, rootArgs, input.unknown);
+          },
+        }),
+      },
+    });
+    await expect(runCommand(unknownRoot, ["create", "a", "-Vx"])).resolves.toBe(0);
+    expect(unknownSeen).toHaveBeenCalledExactlyOnceWith({ positionals: ["a"] }, { verbose: true }, [
+      "-x",
+    ]);
+
+    const rejected = await runCommand(root, ["create", "-Vq"]).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+    expect(rejected).toBeInstanceOf(HackshValidationError);
+    expect(rejected).toMatchObject({
+      usage: { commandPath: ["create"] },
+      issues: [{ arg: "-q", reason: "unexpected-argument" }],
+    });
+  });
+
+  it("types rootArgs from the schema for defineCommandWith", async () => {
+    const defineApp = defineCommandWith<{ tenant: string }>();
+    let seen: unknown;
+    const child = defineApp({
+      rootArgs: repoSchema,
+      run({ data, rootArgs }) {
+        expectTypeOf(data.tenant).toEqualTypeOf<string>();
+        expectTypeOf(rootArgs).toEqualTypeOf<{ repo: string }>();
+        seen = { data, rootArgs };
+      },
+    });
+    const root = defineApp({
+      args: repoSchema,
+      subCommands: { child },
+    });
+    await expect(
+      runCommand(root, ["child", "--repo", "app"], { data: { tenant: "acme" } }),
+    ).resolves.toBe(0);
+    expect(seen).toEqual({ data: { tenant: "acme" }, rootArgs: { repo: "app" } });
+  });
+});
+
+type CommandRoot<T> = T extends CommandDef<any, any, any, infer R> ? R : never;
+
+function acceptedRootArgs(): void {
+  const child = defineCommand({
+    rootArgs: repoSchema,
+    run({ rootArgs }) {
+      expectTypeOf(rootArgs).toEqualTypeOf<{ repo: string }>();
+    },
+  });
+  const plain = defineCommand({
+    run({ rootArgs }) {
+      expectTypeOf(rootArgs).toEqualTypeOf<unknown>();
+    },
+  });
+  const positioned = defineCommand({
+    rootArgs: z.object({
+      repo: z.string(),
+      positionals: z.tuple([z.string()]),
+    }),
+    run({ rootArgs }) {
+      expectTypeOf(rootArgs).toEqualTypeOf<{ repo: string }>();
+    },
+  });
+  const root = defineCommand({
+    args: repoSchema,
+    subCommands: { child, plain, positioned },
+  });
+  void runCommand(root, []);
+  void runMain(root, { argv: [] });
+  void runTestCommand(root, []);
+
+  const leaf = defineCommand({
+    rootArgs: repoSchema,
+    run({ rootArgs }) {
+      expectTypeOf(rootArgs.repo).toEqualTypeOf<string>();
+    },
+  });
+  const mid = defineCommand({
+    subCommands: { leaf },
+    run({ rootArgs }) {
+      expectTypeOf(rootArgs).toEqualTypeOf<unknown>();
+    },
+  });
+  expectTypeOf<CommandRoot<typeof mid>>().toEqualTypeOf<{ repo: string }>();
+  const nested = defineCommand({
+    args: repoSchema,
+    subCommands: { mid },
+  });
+  void runCommand(nested, []);
+  void runMain(nested, { argv: [] });
+  void runTestCommand(nested, []);
+
+  void runCommand(defineCommand({ subCommands: { plain } }), []);
+  void runCommand(
+    defineCommand({ args: z.object({ other: z.string() }), subCommands: { plain } }),
+    [],
+  );
+
+  const defineApp = defineCommandWith<{ tenant: string }>();
+  const appChild = defineApp({
+    rootArgs: repoSchema,
+    run({ data, rootArgs }) {
+      expectTypeOf(data.tenant).toEqualTypeOf<string>();
+      expectTypeOf(rootArgs).toEqualTypeOf<{ repo: string }>();
+    },
+  });
+  const app = defineApp({
+    args: repoSchema,
+    subCommands: { appChild },
+  });
+  void runCommand(app, [], { data: { tenant: "acme" } });
+  void runMain(app, { argv: [], data: { tenant: "acme" } });
+  void runTestCommand(app, [], { data: { tenant: "acme" } });
+}
+
+function rejectedRootArgs(): void {
+  const needsMissing = defineCommand({
+    rootArgs: z.object({ missing: z.string() }),
+    run({ rootArgs }) {
+      expectTypeOf(rootArgs.missing).toEqualTypeOf<string>();
+    },
+  });
+  const mid = defineCommand({ subCommands: { needsMissing } });
+  const missingRoot = defineCommand({
+    args: repoSchema,
+    subCommands: { mid },
+  });
+  // @ts-expect-error root args do not include missing
+  void runCommand(missingRoot, []);
+  // @ts-expect-error root args do not include missing
+  void runMain(missingRoot, { argv: [] });
+  // @ts-expect-error root args do not include missing
+  void runTestCommand(missingRoot, []);
+
+  const needsRepo = defineCommand({
+    rootArgs: z.object({ repo: z.string() }),
+    run() {},
+  });
+  const optionalRoot = defineCommand({
+    args: z.object({ repo: z.string().optional() }),
+    subCommands: { needsRepo },
+  });
+  // @ts-expect-error optional repo does not satisfy required repo
+  void runCommand(optionalRoot, []);
+  // @ts-expect-error optional repo does not satisfy required repo
+  void runMain(optionalRoot, { argv: [] });
+  // @ts-expect-error optional repo does not satisfy required repo
+  void runTestCommand(optionalRoot, []);
+
+  // @ts-expect-error a command that declares rootArgs is not a root command
+  void runCommand(needsRepo, []);
+}
+
+void acceptedRootArgs;
+void rejectedRootArgs;

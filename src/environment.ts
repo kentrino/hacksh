@@ -1,15 +1,10 @@
 import { assertValidCommandName, type AnyCommandDef } from "./command.ts";
 import { kebabCase } from "./options.ts";
 import { runtimeEnvNames } from "./runtime-env.ts";
-import {
-  isArrayInput,
-  isObjectInput,
-  POSITIONALS_KEY,
-  readArgInfo,
-  schemaShape,
-} from "./schema.ts";
+import { namedOptionForm, POSITIONALS_KEY, readArgInfo, schemaShape } from "./schema.ts";
 
 const commandPaths = new WeakMap<AnyCommandDef, readonly string[] | undefined>();
+const commandRoots = new WeakMap<AnyCommandDef, AnyCommandDef>();
 
 export function registerCommandPath(
   command: AnyCommandDef,
@@ -21,7 +16,8 @@ export function registerCommandPath(
 /**
  * Copy a child the same way runtime routing does.
  * `parentEnvPath` is `commandEnvPath(parent)`. The copy receives `name ?? key`, inherited
- * `allowUnknownArgs`, and a registered env path. The caller's child object is left unchanged.
+ * `allowUnknownArgs`, a registered env path, and the root command used by help.
+ * The caller's child object is left unchanged.
  */
 export function descendCommand(
   parent: AnyCommandDef,
@@ -35,7 +31,13 @@ export function descendCommand(
     allowUnknownArgs: child.allowUnknownArgs ?? parent.allowUnknownArgs,
   };
   registerCommandPath(descended, parentEnvPath === undefined ? undefined : [...parentEnvPath, key]);
+  commandRoots.set(descended, commandRoots.get(parent) ?? parent);
   return descended;
+}
+
+/** Root recorded for a command copy produced by `descendCommand`. Undefined for the root itself. */
+export function commandRootOf(command: AnyCommandDef): AnyCommandDef | undefined {
+  return commandRoots.get(command);
 }
 
 export function commandEnvPath(command: AnyCommandDef): readonly string[] | undefined {
@@ -63,7 +65,7 @@ export function optionEnvNames(
   if (!command.args) return names;
   for (const [key, schema] of Object.entries(schemaShape(command.args))) {
     if (key === POSITIONALS_KEY) continue;
-    if (isArrayInput(schema) || isObjectInput(schema)) continue;
+    if (namedOptionForm(schema) !== "single") continue;
     const configured = readArgInfo(schema).env;
     if (configured === false) continue;
     if (typeof configured === "string") {

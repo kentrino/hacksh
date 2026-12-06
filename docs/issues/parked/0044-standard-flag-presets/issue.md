@@ -27,4 +27,4 @@ hacksh は予約フラグを増やさない方針をとっており、`--verbose
 - `src/options.ts` — 出力形式・ログレベルの解決
 - `src/run.ts` — `runMain` / `runCommand`
 - `docs/issues/parked/0006-shared-command-hooks/issue.md`
-- `docs/issues/open/0035-parent-command-options/issue.md`
+- `docs/issues/closed/0035-parent-command-options/issue.md`

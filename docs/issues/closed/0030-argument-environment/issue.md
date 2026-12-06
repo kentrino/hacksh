@@ -36,5 +36,5 @@ theme: reliable-invocation
 - `src/printer.ts` — 既存の `HACKSH_OUTPUT` の読み取り
 - `src/usage.ts` — `summarizeUsage` と OPTIONS の表示
 - `src/options.ts` — `kebabCase`
-- `docs/issues/open/0007-structured-named-options/issue.md` — 配列オプションの CLI 表現
+- `docs/issues/closed/0007-structured-named-options/issue.md` — 配列オプションの CLI 表現
 - `docs/issues/closed/0008-machine-readable-definition/issue.md`

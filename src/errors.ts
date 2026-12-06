@@ -29,7 +29,9 @@ export type ValidationIssueReason =
   | "invalid-boolean"
   | "unexpected-argument"
   | "missing-argument"
-  | "invalid-value";
+  | "invalid-value"
+  | "invalid-json"
+  | "duplicate-option";
 
 /**
  * One argument failure before it is summarized.

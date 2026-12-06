@@ -1,9 +1,10 @@
 import type { AnyCommandDef } from "./command.ts";
-import { commandEnvPath, descendCommand, optionEnvNames } from "./environment.ts";
+import { commandRootOf, commandEnvPath, descendCommand, optionEnvNames } from "./environment.ts";
 import { summarizeErrors } from "./errors.ts";
 import { aliasList, kebabCase } from "./options.ts";
 import type { Printer, PrintStream } from "./printer.ts";
 import {
+  namedOptionForm,
   POSITIONALS_KEY,
   readArgInfo,
   readInputShape,
@@ -21,13 +22,23 @@ function details(
   defaultValue: unknown,
   choices: readonly string[] | undefined,
   envName?: string,
+  note?: string,
 ): string {
-  const parts = [description];
+  const parts = [description, note];
   if (choices) parts.push(`(Choices: ${choices.join(", ")})`);
   if (required) parts.push("(Required)");
   if (defaultValue !== undefined) parts.push(`(Default: ${formatDefault(defaultValue)})`);
   if (envName !== undefined) parts.push(`(Env: ${envName})`);
   return parts.filter(Boolean).join(" ");
+}
+
+function optionNote(
+  repeatable: boolean,
+  valueType: InputValueType | undefined,
+): string | undefined {
+  if (repeatable) return "(Repeatable)";
+  if (valueType === "json") return "(JSON object)";
+  return undefined;
 }
 
 function formatDefault(value: unknown): string {
@@ -68,6 +79,8 @@ export interface UsageOptionSummary {
   /** True when the schema adds a check, refinement, or transform that the other fields do not express. */
   opaque: boolean;
   required: boolean;
+  /** True when each occurrence adds a scalar array element. Omission leaves the key absent. */
+  repeatable: boolean;
   description?: string;
   choices?: readonly string[];
   defaultValue?: unknown;
@@ -88,6 +101,12 @@ export interface UsageSummary {
   synopsis: string;
   arguments: readonly UsageArgumentSummary[];
   options: readonly UsageOptionSummary[];
+  /**
+   * Named options of the root command.
+   * Empty when `command` is the root or was not reached by subcommand routing.
+   * `describeCommandTree` does not copy this field.
+   */
+  rootOptions: readonly UsageOptionSummary[];
   commands: readonly UsageCommandSummary[];
 }
 
@@ -100,6 +119,7 @@ export interface UsageSummary {
  * Arguments after `--` are passthrough for every command and are not a field here.
  * `opaque` is true when the args object itself has a check, refinement, or transform.
  * Field-level checks are `opaque` on `arguments` and `options` instead.
+ * `options` are this command's own options. The root node's `options` are the root options.
  * `describeCommandTree` does not reject duplicate environment names. `runCommand` checks the path it actually routes.
  */
 export interface CommandTreeNode {
@@ -192,7 +212,10 @@ function describeCommand(command: AnyCommandDef): DescribedCommand {
       const aliases =
         info.alias === undefined ? [] : aliasList(info.alias).map((item) => `-${item}`);
       const name = kebabCase(key);
-      const valueName = info.valueName ?? name;
+      const form = namedOptionForm(schema);
+      const fields = inputFields(schema);
+      const valueType = form && (form === "json" ? "json" : fields.valueType);
+      const valueName = info.valueName ?? (form === "json" ? "JSON" : name);
       const envName = envNames.get(key);
       return {
         name,
@@ -200,8 +223,10 @@ function describeCommand(command: AnyCommandDef): DescribedCommand {
         takesValue: info.takesValue,
         negatable: !info.takesValue,
         ...(info.takesValue ? { valueName } : {}),
-        ...inputFields(schema),
+        ...(valueType === undefined ? {} : { valueType }),
+        opaque: fields.opaque,
         required: info.required,
+        repeatable: form === "repeatable",
         ...(info.description === undefined ? {} : { description: info.description }),
         ...(info.choices === undefined ? {} : { choices: info.choices }),
         ...(info.defaultValue === undefined
@@ -243,6 +268,11 @@ export function describeCommandTree(root: AnyCommandDef): CommandTreeNode {
   return describeLevel(root, []);
 }
 
+function rootOptionsOf(command: AnyCommandDef): readonly UsageOptionSummary[] {
+  const root = commandRootOf(command);
+  return root === undefined ? [] : describeCommand(root).options;
+}
+
 /** Build a serializable help summary without retaining command or schema objects. */
 export function summarizeUsage(command: AnyCommandDef): UsageSummary {
   const described = describeCommand(command);
@@ -269,8 +299,32 @@ export function summarizeUsage(command: AnyCommandDef): UsageSummary {
     synopsis: `${described.name} [OPTIONS]${syntax.length ? ` ${syntax.join(" ")}` : ""}`,
     arguments: described.arguments,
     options: described.options,
+    rootOptions: rootOptionsOf(command),
     commands,
   };
+}
+
+function appendOptions(
+  lines: string[],
+  title: string,
+  options: readonly UsageOptionSummary[],
+): void {
+  if (options.length === 0) return;
+  lines.push("", title, "");
+  for (const option of options) {
+    const flags = option.flags.map((flag) => {
+      if (!flag.startsWith("--")) return flag;
+      if (option.takesValue) {
+        return `${flag}=<${option.valueName}>${option.repeatable ? "..." : ""}`;
+      }
+      if (option.negatable) return `--[no-]${flag.slice(2)}`;
+      return flag;
+    });
+    const note = optionNote(option.repeatable, option.valueType);
+    lines.push(
+      `  ${flags.join(", ")}  ${details(option.description, option.required, option.defaultValue, option.choices, option.env, note)}`.trimEnd(),
+    );
+  }
 }
 
 function formatUsage(summary: UsageSummary): string {
@@ -287,20 +341,8 @@ function formatUsage(summary: UsageSummary): string {
     }
   }
 
-  if (summary.options.length > 0) {
-    lines.push("", "OPTIONS", "");
-    for (const option of summary.options) {
-      const flags = option.flags.map((flag) => {
-        if (!flag.startsWith("--")) return flag;
-        if (option.takesValue) return `${flag}=<${option.valueName}>`;
-        if (option.negatable) return `--[no-]${flag.slice(2)}`;
-        return flag;
-      });
-      lines.push(
-        `  ${flags.join(", ")}  ${details(option.description, option.required, option.defaultValue, option.choices, option.env)}`.trimEnd(),
-      );
-    }
-  }
+  appendOptions(lines, "OPTIONS", summary.options);
+  appendOptions(lines, "ROOT OPTIONS", summary.rootOptions);
 
   if (summary.commands.length > 0) {
     lines.push("", "COMMANDS", "");

@@ -206,11 +206,16 @@ With `zod/mini`, use `.check(mini.meta({ ... }))`.
 aliases, duplicate aliases, and option-only metadata (`alias`, `env`, `valueName`) on positional
 schemas.
 
+For repeatable named options, use a scalar array. For example, `tag: z.array(z.string())` collects
+`--tag a --tag b` as `["a", "b"]`. A `z.object(...)` or `z.record(...)` option accepts one JSON
+object, such as `--filter '{"env":"prod"}'`. `defineCommand` rejects named options whose input is an
+array of objects or records, even with wrappers such as `.optional()`, `.default()`, or `.nullable()`.
+
 ### Environment variables
 
-Every named option of a command tree whose root has a `name` can also be set from an environment
-variable. The name joins the root name, the subcommand keys on the route, and the option key in
-upper snake case.
+Named options other than arrays, objects, and records can also be set from environment variables.
+If the root command has a `name`, the default variable name joins the root name, the subcommand
+keys on the route, and the option key in upper snake case.
 
 ```ts
 const deploy = defineCommand({
@@ -323,11 +328,14 @@ Command `name` values (when provided) and `subCommands` keys must be kebab-case:
 letters, digits, and single internal hyphens starting with a letter
 (`/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/`, such as `my-cli`, `run-migrations`, or `v2`).
 
-Parent options precede the subcommand (`worktree --repo owner/repo new --name feature`). A selected
-subcommand prevents the parent `run` handler from running. `worktree new --help` displays help for
-`new`. Set `hidden: true` on a subcommand to omit its name and description from its parent's help
-listing, including usage shown for an unknown command. Hidden commands remain available by name and
-their own `--help` output remains available. If every subcommand is hidden, help keeps the generic
+Root options belong to the root command. Write them before a subcommand or after it.
+`worktree --repo owner/repo new --name feature` and `worktree new --repo owner/repo` both set
+`repo`. A descendant reads those named options as `rootArgs`. Options defined on an intermediate
+command stay on that command. A selected subcommand prevents the parent `run` handler from running.
+`worktree new --help` displays help for `new` and lists root options under `ROOT OPTIONS`. Set
+`hidden: true` on a subcommand to omit its name and description from its parent's help listing,
+including usage shown for an unknown command. Hidden commands remain available by name and their
+own `--help` output remains available. If every subcommand is hidden, help keeps the generic
 `<COMMAND>` syntax but omits the empty `COMMANDS` section.
 
 ## The run context
@@ -336,8 +344,11 @@ Every `run` handler receives a `CommandContext` with:
 
 - `args` — validated output inferred from the command's `args` schema.
 - `input` — the raw selected command segment (`argv`), accepted unknown tokens (`unknown`), and
-  tokens after `--` (`passthrough`). For a routed child, `input.argv` excludes parent options and
+  tokens after `--` (`passthrough`). For a routed child, `input.argv` excludes root options and
   subcommand names.
+- `rootArgs`. The root command's named options, without positional arguments. Every command in the
+  run receives that value. Omit the `rootArgs` schema to type it as `unknown`. Set `rootArgs` to
+  the root schema to infer the named output.
 - `command` — the resolved command definition. An unnamed subcommand is represented by a completed
   copy whose `name` is its key; the original definition is not mutated.
 - `exec` — runs external commands under the invocation's environment, printer, and cancellation.
@@ -849,7 +860,9 @@ the semantic events that the command emits.
 infer arbitrary result types. `CommandDef<S, Children>` describes the argument schema and child
 commands, without a result type parameter. The third type parameter is invocation data and defaults
 to `unknown`. `defineCommandWith<Data>()` types that value as `Data` for each `runCommand` or
-`runMain` call. `runCommand(command, argv, options)` returns
+`runMain` call. The fourth type parameter is the root named options required by descendant
+`rootArgs` schemas. `runCommand`, `runMain`, and `runTestCommand` accept a root command only when
+its own named options satisfy that parameter. `runCommand(command, argv, options)` returns
 `Promise<number>`: an integer exit code from 0 through 255, with `undefined`, help, version, and
 execution without a handler normalized to 0. Invalid return values reject with `TypeError`.
 Thrown exceptions, argument errors, and output failures reject the promise. `runCommand` never
@@ -1004,6 +1017,10 @@ and awaits the printer. Its optional `stream` defaults to `"stdout"`. `summarize
 returns the same canonical help metadata carried by a usage event. Argument and option summaries
 include `valueType` (`"string"`, `"number"`, or `"boolean"`) when the schema is one of those inputs,
 and `opaque: true` when a check, refinement, or transform is not expressed by the other fields.
+
+`summarizeUsage` includes `rootOptions` for a command reached by subcommand routing. Help prints
+those options under `ROOT OPTIONS` after `OPTIONS`. `describeCommandTree` does not reject colliding
+option names. Its nodes omit `rootOptions`.
 
 `describeCommandTree(command)` returns that command and its nested subcommands as `CommandTreeNode`
 values. Each node has the invocation `commandPath`, `hidden`, `runnable`, the resolved

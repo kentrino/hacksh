@@ -1,4 +1,4 @@
-import type { CommandDef } from "./command.ts";
+import type { AnyCommandDef, CommandDef, ResolvedRootNamedArgs } from "./command.ts";
 import { commandErrorExitCode, reportCommandError } from "./command-error.ts";
 import { HackshError } from "./errors.ts";
 import {
@@ -27,7 +27,7 @@ import type {
   WaitOptions,
 } from "./prompts.ts";
 import { runCommand, type RunCommandOptions } from "./run.ts";
-import type { ArgsSchema } from "./schema.ts";
+import type { ArgsSchema, EmptyArgs } from "./schema.ts";
 
 const violations = new WeakMap<object, Error>();
 
@@ -254,8 +254,12 @@ function outputStream(): TerminalOutput {
   };
 }
 
-export async function runTestCommand<Data = unknown>(
-  root: CommandDef<ArgsSchema, Record<string, any>, Data>,
+export async function runTestCommand<
+  S extends ArgsSchema = EmptyArgs,
+  Children extends Record<string, AnyCommandDef> = Record<string, AnyCommandDef>,
+  Data = unknown,
+>(
+  root: CommandDef<S, Children, Data, ResolvedRootNamedArgs<S>>,
   argv: string[],
   ...[options]: OptionsArg<RunCommandOptions<NoInfer<Data>>>
 ): Promise<TestCommandResult> {

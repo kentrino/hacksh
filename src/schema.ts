@@ -170,9 +170,54 @@ export function isArrayInput(schema: $ZodType): boolean {
   return definition(unwrapInput(schema)).type === "array";
 }
 
-/** Whether the schema accepts an object after removing supported input wrappers. */
-export function isObjectInput(schema: $ZodType): boolean {
-  return definition(unwrapInput(schema)).type === "object";
+/**
+ * How a named option is written on the command line.
+ * `single` options take one scalar. `json` options take one JSON object.
+ * `repeatable` options collect scalar values and stay absent when omitted.
+ */
+export type NamedOptionForm = "single" | "json" | "repeatable";
+
+function isScalarElement(schema: $ZodType, active: Set<$ZodType>): boolean {
+  const current = unwrapInput(schema);
+  const def = definition(current);
+  if (def.type === "string" || def.type === "number") return true;
+  if (def.type === "enum") return allStrings(enumValues(current));
+  if (def.type === "literal") return allStrings(def.values);
+  if (def.type !== "union" || !Array.isArray(def.options) || active.has(current)) return false;
+  const options = def.options as readonly $ZodType[];
+  active.add(current);
+  const scalar = options.length > 0 && options.every((option) => isScalarElement(option, active));
+  active.delete(current);
+  return scalar;
+}
+
+/** Classify the unwrapped input, or return `undefined` for an unsupported named option. */
+export function namedOptionForm(schema: $ZodType): NamedOptionForm | undefined {
+  const def = definition(unwrapInput(schema));
+  if (def.type === "tuple" || def.type === "map" || def.type === "set") return undefined;
+  if (def.type === "object" || def.type === "record") return "json";
+  if (def.type === "array") {
+    return isScalarElement(def.element as $ZodType, new Set()) ? "repeatable" : undefined;
+  }
+  return "single";
+}
+
+/** Phrase after "cannot use" for a named option `namedOptionForm` rejects. */
+export function unsupportedNamedOptionPhrase(schema: $ZodType): string {
+  const def = definition(unwrapInput(schema));
+  if (def.type === "tuple") return "a tuple schema";
+  if (def.type === "map") return "a map schema";
+  if (def.type === "set") return "a set schema";
+  if (def.type === "array") {
+    const element = definition(unwrapInput(def.element as $ZodType));
+    if (element.type === "boolean") return "an array of booleans";
+    if (element.type === "array") return "an array of arrays";
+    if (element.type === "object" || element.type === "record") {
+      return `an array of ${element.type}s; only scalar arrays are supported`;
+    }
+    return `an array of ${element.type} values`;
+  }
+  return `a ${def.type} schema`;
 }
 
 function unwrapInput(schema: $ZodType): $ZodType {
@@ -196,7 +241,7 @@ export function schemaShape(schema: ArgsSchema): Record<string, $ZodType> {
   return schema._zod.def.shape as Record<string, $ZodType>;
 }
 
-export type InputValueType = "string" | "number" | "boolean";
+export type InputValueType = "string" | "number" | "boolean" | "json";
 
 export interface InputShape {
   readonly valueType: InputValueType | undefined;
@@ -276,6 +321,13 @@ export function readInputShape(schema: $ZodType): InputShape {
       opaque = true;
       current = def.in as $ZodType;
       continue;
+    }
+    if (def.type === "object" || def.type === "record") {
+      return { valueType: "json", opaque };
+    }
+    if (def.type === "array") {
+      const element = readInputShape(def.element as $ZodType);
+      return { valueType: element.valueType, opaque: opaque || element.opaque };
     }
     if (!isSimpleBase(current, def)) opaque = true;
     return { valueType: valueTypeOf(current, def), opaque };
