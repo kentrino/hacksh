@@ -910,6 +910,35 @@ describe("public usage API", () => {
     expect(usage).not.toContain("internal");
   });
 
+  it("shows an optional command placeholder when a command defines both run and subcommands", () => {
+    const command = defineCommand({
+      name: "tool",
+      run() {},
+      subCommands: {
+        group: defineCommand({
+          run() {},
+          subCommands: {
+            leaf: defineCommand({ run() {} }),
+          },
+        }),
+        required: defineCommand({
+          subCommands: {
+            leaf: defineCommand({ run() {} }),
+          },
+        }),
+      },
+    });
+
+    expect(summarizeUsage(command).synopsis).toBe("tool [OPTIONS] [COMMAND]");
+    expect(renderUsage(command)).toContain("USAGE tool [OPTIONS] [COMMAND]");
+    expect(summarizeUsage(command, { commandPath: ["group"] }).synopsis).toBe(
+      "tool group [OPTIONS] [COMMAND]",
+    );
+    expect(summarizeUsage(command, { commandPath: ["required"] }).synopsis).toBe(
+      "tool required [OPTIONS] <COMMAND>",
+    );
+  });
+
   it.each([
     [
       "zod",
