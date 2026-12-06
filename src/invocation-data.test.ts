@@ -11,6 +11,7 @@ import {
   showUsage,
   summarizeUsage,
   type CommandDef,
+  type NamedCommandDef,
   type DefineCommand,
 } from "./index.ts";
 import type { EmptyArgs } from "./schema.ts";
@@ -159,7 +160,7 @@ describe("invocation data", () => {
 });
 
 function rejectedInvocationData(
-  dataRoot: CommandDef<EmptyArgs, {}, AppData>,
+  dataRoot: NamedCommandDef<EmptyArgs, {}, AppData>,
   narrow: DefineCommand<TenantData>,
   wide: CommandDef<EmptyArgs, {}, AppData>,
 ): void {
@@ -172,7 +173,7 @@ function rejectedInvocationData(
   // @ts-expect-error data is required
   void runMain(dataRoot);
   // @ts-expect-error a plain command does not accept invocation data
-  void runCommand(defineCommand({}), [], { data: { tenant: "acme" } });
+  void runCommand(defineCommand({ name: "command" }), [], { data: { tenant: "acme" } });
   // @ts-expect-error a plain command cannot take a child that requires AppData
   defineCommand({ subCommands: { wide } });
   // @ts-expect-error a narrower parent cannot take a child that requires wider data

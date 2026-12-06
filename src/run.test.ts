@@ -2,7 +2,11 @@ import { afterEach, describe, expect, expectTypeOf, it, vi } from "vite-plus/tes
 import { z } from "zod";
 import {
   defineCommand,
+  defineCommandWith,
+  describeCommandTree,
   parseArgs,
+  renderUsage,
+  summarizeUsage,
   runCommand,
   runMain,
   HackshError,
@@ -11,7 +15,9 @@ import {
   HackshValidationError,
   explainCommand,
   type CommandDef,
+  type NamedCommandDef,
 } from "./index.ts";
+import type { EmptyArgs } from "./schema.ts";
 import { runTestCommand } from "./testing.ts";
 import type { PrintEvent, Printer } from "./printer-api.ts";
 
@@ -169,10 +175,11 @@ describe("command routing", () => {
 
   it("rejects a root command without a name from every entry point and route", async () => {
     const run = vi.fn();
+    // The entry point types reject a nameless root, so cast to reach the runtime check.
     const nameless = defineCommand({
       subCommands: { child: defineCommand({ run }) },
       run,
-    });
+    }) as NamedCommandDef;
     const message = /The root command must define a name/;
     for (const argv of [[], ["child"], ["missing"], ["--help"], ["--version"]]) {
       await expect(runCommand(nameless, argv)).rejects.toThrow(message);
@@ -185,6 +192,53 @@ describe("command routing", () => {
     expect(() => defineCommand({ run })).not.toThrow();
   });
 });
+
+function rootCommandNameTypes(name: string): void {
+  const named = defineCommand({ name: "tool", run() {} });
+  expectTypeOf(named).toEqualTypeOf<NamedCommandDef<EmptyArgs, {}>>();
+  void runMain(named);
+  void runCommand(named, []);
+  void runTestCommand(named, []);
+  void explainCommand(named, []);
+
+  const fromVariable = defineCommand({ name, subCommands: { child: defineCommand({ run() {} }) } });
+  void runCommand(fromVariable, []);
+
+  const withRootArgs = defineCommandWith<{ tenant: string }>()({
+    name: "tool",
+    args: z.object({ repo: z.string() }),
+    rootArgs: z.object({ repo: z.string() }),
+    run({ args, rootArgs, data }) {
+      expectTypeOf(args).toEqualTypeOf<{ repo: string }>();
+      expectTypeOf(rootArgs).toEqualTypeOf<{ repo: string }>();
+      expectTypeOf(data).toEqualTypeOf<{ tenant: string }>();
+    },
+  });
+  expectTypeOf(withRootArgs).toExtend<NamedCommandDef<any, {}, any, any>>();
+
+  const nameless = defineCommand({ run() {} });
+  expectTypeOf(nameless).toEqualTypeOf<CommandDef<EmptyArgs, {}>>();
+  // @ts-expect-error the root command must define a name
+  void runMain(nameless);
+  // @ts-expect-error the root command must define a name
+  void runCommand(nameless, []);
+  // @ts-expect-error the root command must define a name
+  void runTestCommand(nameless, []);
+  // @ts-expect-error the root command must define a name
+  void explainCommand(nameless, []);
+  // @ts-expect-error the root command must define a name
+  void runMain(defineCommand({ name: undefined }));
+
+  const annotated: CommandDef = named;
+  // @ts-expect-error a CommandDef annotation drops the name
+  void runCommand(annotated, []);
+
+  void parseArgs(nameless, []);
+  void summarizeUsage(nameless);
+  void renderUsage(nameless);
+  void describeCommandTree(nameless);
+}
+void rootCommandNameTypes;
 
 describe("returned exit status", () => {
   it.each([0, 1, 42, 255])("returns status %i from sync and async handlers", async (code) => {

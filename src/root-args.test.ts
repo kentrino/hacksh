@@ -1,6 +1,6 @@
 import { describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
 import { z } from "zod";
-import type { AnyCommandDef, CommandDef } from "./command.ts";
+import type { CommandDef, NamedCommandDef } from "./command.ts";
 import {
   defineCommand,
   defineCommandWith,
@@ -512,7 +512,7 @@ describe("root args", () => {
       rootArgs: repoSchema,
       run() {},
     });
-    await expect(runCommand(defined as AnyCommandDef, [])).rejects.toThrow(
+    await expect(runCommand(defined as NamedCommandDef, [])).rejects.toThrow(
       /cannot define rootArgs/,
     );
 
@@ -723,6 +723,7 @@ function acceptedRootArgs(): void {
     },
   });
   const root = defineCommand({
+    name: "tool",
     args: repoSchema,
     subCommands: { child, plain, positioned },
   });
@@ -744,6 +745,7 @@ function acceptedRootArgs(): void {
   });
   expectTypeOf<CommandRoot<typeof mid>>().toEqualTypeOf<{ repo: string }>();
   const nested = defineCommand({
+    name: "tool",
     args: repoSchema,
     subCommands: { mid },
   });
@@ -751,9 +753,9 @@ function acceptedRootArgs(): void {
   void runMain(nested, { argv: [] });
   void runTestCommand(nested, []);
 
-  void runCommand(defineCommand({ subCommands: { plain } }), []);
+  void runCommand(defineCommand({ name: "tool", subCommands: { plain } }), []);
   void runCommand(
-    defineCommand({ args: z.object({ other: z.string() }), subCommands: { plain } }),
+    defineCommand({ name: "tool", args: z.object({ other: z.string() }), subCommands: { plain } }),
     [],
   );
 
@@ -766,6 +768,7 @@ function acceptedRootArgs(): void {
     },
   });
   const app = defineApp({
+    name: "tool",
     args: repoSchema,
     subCommands: { appChild },
   });
@@ -783,6 +786,7 @@ function rejectedRootArgs(): void {
   });
   const mid = defineCommand({ subCommands: { needsMissing } });
   const missingRoot = defineCommand({
+    name: "tool",
     args: repoSchema,
     subCommands: { mid },
   });
@@ -798,6 +802,7 @@ function rejectedRootArgs(): void {
     run() {},
   });
   const optionalRoot = defineCommand({
+    name: "tool",
     args: z.object({ repo: z.string().optional() }),
     subCommands: { needsRepo },
   });
@@ -808,8 +813,13 @@ function rejectedRootArgs(): void {
   // @ts-expect-error optional repo does not satisfy required repo
   void runTestCommand(optionalRoot, []);
 
+  const namedNeedsRepo = defineCommand({
+    name: "tool",
+    rootArgs: z.object({ repo: z.string() }),
+    run() {},
+  });
   // @ts-expect-error a command that declares rootArgs is not a root command
-  void runCommand(needsRepo, []);
+  void runCommand(namedNeedsRepo, []);
 }
 
 void acceptedRootArgs;

@@ -3,6 +3,7 @@ export type {
   CommandContext,
   CommandDef,
   DefineCommand,
+  NamedCommandDef,
   ResolvedRootNamedArgs,
 } from "./command.ts";
 export {

@@ -375,7 +375,7 @@ const main = defineCommand({
 ```
 
 The root command passed to `runCommand`, `runMain`, `runTestCommand`, or `explainCommand` must
-define a `name`; otherwise the call throws `TypeError`. A subcommand's name is its `subCommands`
+define a `name`; otherwise the call is a type error and throws `TypeError` at runtime. A subcommand's name is its `subCommands`
 key, so its own `name` is optional. Command `name` values (when provided) and `subCommands` keys
 must be kebab-case: lowercase ASCII
 letters, digits, and single internal hyphens starting with a letter
@@ -948,7 +948,10 @@ commands, without a result type parameter. The third type parameter is invocatio
 to `unknown`. `defineCommandWith<Data>()` types that value as `Data` for each `runCommand` or
 `runMain` call. The fourth type parameter is the root named options required by descendant
 `rootArgs` schemas. `runCommand`, `runMain`, and `runTestCommand` accept a root command only when
-its own named options satisfy that parameter. `runCommand(command, argv, options)` returns
+its own named options satisfy that parameter. When the definition sets a string `name`,
+`defineCommand` returns `NamedCommandDef`, which keeps `name: string`; the four entry points accept
+only a `NamedCommandDef` root, so a root without `name` is a type error as well as a runtime
+`TypeError`. `runCommand(command, argv, options)` returns
 `Promise<number>`: an integer exit code from 0 through 255, with `undefined`, help, version, and
 execution without a handler normalized to 0. Invalid return values reject with `TypeError`.
 Thrown exceptions, argument errors, and output failures reject the promise. `runCommand` never

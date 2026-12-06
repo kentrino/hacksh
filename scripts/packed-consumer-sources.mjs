@@ -456,6 +456,7 @@ const schema = z.object({
   format: z.enum(["json", "yaml"]).optional().meta({ alias: "f", valueName: "FORMAT" }),
 });
 const command = defineCommand({
+  name: "packed-consumer",
   args: schema,
   run({ command, args, input }) {
     const same: CommandDef<typeof schema> = command;
@@ -476,13 +477,14 @@ class AppError extends HackshError {
   readonly detail = "application failure";
 }
 const appError: HackshError = new AppError("failed", { cause: new Error("cause") });
-const numeric = defineCommand({ run: () => 42 });
+const numeric = defineCommand({ name: "numeric", run: () => 42 });
 const numericExecution = runCommand(numeric, []);
 const numericResult: Promise<number> = numericExecution;
 const numericExact: Equal<typeof numericExecution, typeof numericResult> = true;
 const asyncLeaf = defineCommand({ async run() { return 7; } });
-const failure = defineCommand({ run(): never { throw appError; } });
+const failure = defineCommand({ name: "failure", run(): never { throw appError; } });
 const routed = defineCommand({
+  name: "packed-consumer",
   run: () => 0,
   subCommands: {
     group: defineCommand({ subCommands: { numeric, "async-leaf": asyncLeaf, failure } }),
@@ -491,10 +493,10 @@ const routed = defineCommand({
 const routedExecution = runCommand(routed, []);
 const routedResult: Promise<number> = routedExecution;
 const routedExact: Equal<typeof routedExecution, typeof routedResult> = true;
-const voidExecution = runCommand(defineCommand({ run() {} }), []);
+const voidExecution = runCommand(defineCommand({ name: "packed-consumer", run() {} }), []);
 const voidResult: Promise<number> = voidExecution;
 const voidExact: Equal<typeof voidExecution, typeof voidResult> = true;
-const asyncVoidExecution = runCommand(defineCommand({ async run() {} }), []);
+const asyncVoidExecution = runCommand(defineCommand({ name: "packed-consumer", async run() {} }), []);
 const asyncVoidResult: Promise<number> = asyncVoidExecution;
 const asyncVoidExact: Equal<typeof asyncVoidExecution, typeof asyncVoidResult> = true;
 const typedCommand: CommandDef<typeof schema> = {
@@ -588,6 +590,7 @@ const environmentOptions = [
   { value: "production", priority: 1, label: "Production" },
 ] as const;
 const promptCommand = defineCommand({
+  name: "packed-consumer",
   async run({ prompt }) {
     const selected = await prompt.select({
       message: "Environment",
@@ -720,6 +723,7 @@ const testingAnswers: readonly StubPromptAnswer[] = [{ kind: "confirm", value: t
 const testingExec: StubExec = createStubExec(() => ({ stdout: "ok\\n" }));
 const testingPrompt = createStubPrompter(testingAnswers);
 const testingCommand = defineCommand({
+  name: "packed-consumer",
   async run({ prompt, exec }) {
     const confirmed: boolean = await prompt.confirm({ message: "Go" });
     const ran: ExecSuccess = await exec("tool", []);
@@ -731,7 +735,7 @@ const testingResult: Promise<TestCommandResult> = runTestCommand(testingCommand,
   exec: testingExec,
 });
 const defineChecked = defineCommandWith<{ id: string }>();
-const checked = defineChecked({ run: ({ data }) => data.id.length });
+const checked = defineChecked({ name: "packed-consumer", run: ({ data }) => data.id.length });
 // @ts-expect-error invocation data is required
 void runTestCommand(checked, []);
 const checkedResult: Promise<TestCommandResult> = runTestCommand(checked, [], { data: { id: "a" } });
@@ -744,14 +748,16 @@ const rootArgsLeaf = defineCommand({
   },
 });
 const rootArgsMid = defineCommand({ subCommands: { leaf: rootArgsLeaf } });
-const rootArgsRoot = defineCommand({ args: rootSchema, subCommands: { mid: rootArgsMid } });
+const rootArgsRoot = defineCommand({ name: "packed-consumer", args: rootSchema, subCommands: { mid: rootArgsMid } });
 const rootArgsRun: Promise<number> = runCommand(rootArgsRoot, ["mid", "leaf", "--repo", "app"]);
 const rootArgsMain: Promise<void> = runMain(rootArgsRoot, { argv: ["mid", "leaf"] });
 const rootArgsTest: Promise<TestCommandResult> = runTestCommand(rootArgsRoot, ["mid", "leaf"]);
 // @ts-expect-error root args do not include the option this command reads
-void runCommand(defineCommand({ subCommands: { leaf: rootArgsLeaf } }), []);
+void runCommand(defineCommand({ name: "packed-consumer", subCommands: { leaf: rootArgsLeaf } }), []);
 // @ts-expect-error a command that declares rootArgs is not a root command
-void runCommand(rootArgsLeaf, []);
+void runCommand(defineCommand({ name: "packed-consumer", rootArgs: rootSchema, run() {} }), []);
+// @ts-expect-error the root command must define a name
+void runMain(defineCommand({ run() {} }));
 void [
   parsed,
   rendered,

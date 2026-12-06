@@ -70,6 +70,20 @@ export interface CommandDef<
   run?(context: CommandContext<S, Data, Root>): number | void | Promise<number | void>;
 }
 
+/**
+ * A command definition that sets `name`.
+ * `defineCommand` returns it when the definition has a string `name`.
+ * `runMain`, `runCommand`, `runTestCommand`, and `explainCommand` accept only this as the root.
+ */
+export interface NamedCommandDef<
+  S extends ArgsSchema = EmptyArgs,
+  Children extends Record<string, AnyCommandDef> = Record<string, AnyCommandDef>,
+  in Data = unknown,
+  in Root = unknown,
+> extends CommandDef<S, Children, Data, Root> {
+  name: string;
+}
+
 export type AnyCommandDef = CommandDef<ArgsSchema, Record<string, any>, any, any>;
 
 type ChildCommand<Data> = CommandDef<ArgsSchema, Record<string, AnyCommandDef>, Data, any>;
@@ -109,32 +123,53 @@ type CommandBody<
   Children extends Record<string, AnyCommandDef>,
   Data,
   Root,
-> = Omit<CommandDef<S, Children, Data, Root>, "rootArgs">;
+  Name extends string | undefined,
+> = Omit<CommandDef<S, Children, Data, Root>, "rootArgs" | "name"> & { name?: Name };
 
 type WithRootArgs<
   S extends ArgsSchema,
   Children extends Record<string, ChildCommand<Data>>,
   Data,
   RootSchema extends ArgsSchema,
-> = CommandBody<S, Children, Data, ResolvedRootNamedArgs<RootSchema>> & { rootArgs: RootSchema };
+  Name extends string | undefined,
+> = CommandBody<S, Children, Data, ResolvedRootNamedArgs<RootSchema>, Name> & {
+  rootArgs: RootSchema;
+};
 
 type WithoutRootArgs<
   S extends ArgsSchema,
   Children extends Record<string, ChildCommand<Data>>,
   Data,
-> = CommandBody<S, Children, Data, unknown> & { rootArgs?: undefined };
+  Name extends string | undefined,
+> = CommandBody<S, Children, Data, unknown, Name> & { rootArgs?: undefined };
+
+/** `NamedCommandDef` when the definition sets a string `name`, otherwise `CommandDef`. */
+type DefinedCommand<
+  S extends ArgsSchema,
+  Children extends Record<string, AnyCommandDef>,
+  Data,
+  Root,
+  Name,
+> = [Name] extends [string]
+  ? NamedCommandDef<S, Children, Data, Root>
+  : CommandDef<S, Children, Data, Root>;
 
 export interface DefineCommand<Data> {
   <
     RootSchema extends ArgsSchema,
     S extends ArgsSchema = EmptyArgs,
     Children extends Record<string, ChildCommand<Data>> = {},
+    Name extends string | undefined = undefined,
   >(
-    def: WithRootArgs<S, Children, Data, RootSchema>,
-  ): NoInfer<CommandDef<S, Children, Data, BubbledRoot<RootSchema, Children>>>;
-  <S extends ArgsSchema = EmptyArgs, Children extends Record<string, ChildCommand<Data>> = {}>(
-    def: WithoutRootArgs<S, Children, Data>,
-  ): NoInfer<CommandDef<S, Children, Data, BubbledRoot<undefined, Children>>>;
+    def: WithRootArgs<S, Children, Data, RootSchema, Name>,
+  ): NoInfer<DefinedCommand<S, Children, Data, BubbledRoot<RootSchema, Children>, Name>>;
+  <
+    S extends ArgsSchema = EmptyArgs,
+    Children extends Record<string, ChildCommand<Data>> = {},
+    Name extends string | undefined = undefined,
+  >(
+    def: WithoutRootArgs<S, Children, Data, Name>,
+  ): NoInfer<DefinedCommand<S, Children, Data, BubbledRoot<undefined, Children>, Name>>;
 }
 
 const COMMAND_NAME_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;

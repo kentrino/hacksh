@@ -4,6 +4,7 @@ import {
   assertValidCommandName,
   type AnyCommandDef,
   type CommandDef,
+  type NamedCommandDef,
   type ResolvedRootNamedArgs,
 } from "./command.ts";
 import { assertUniqueConfigKeys, loadConfig, type LoadedConfig } from "./config.ts";
@@ -432,7 +433,7 @@ function publishField(field: ResolvedField): ValueExplanation {
  * Config loads with the same rules as `runCommand`. Validation returns `ok: false`.
  */
 export async function explainCommand(
-  root: AnyCommandDef,
+  root: NamedCommandDef<ArgsSchema, Record<string, any>, any, any>,
   argv: readonly string[],
   options?: ExplainCommandOptions,
 ): Promise<CommandExplanation> {
@@ -572,7 +573,7 @@ export async function runCommand<
   Children extends Record<string, AnyCommandDef> = Record<string, AnyCommandDef>,
   Data = unknown,
 >(
-  root: CommandDef<S, Children, Data, ResolvedRootNamedArgs<S>>,
+  root: NamedCommandDef<S, Children, Data, ResolvedRootNamedArgs<S>>,
   argv: string[],
   ...[options]: OptionsArg<RunCommandOptions<NoInfer<Data>>>
 ): Promise<number> {
@@ -629,7 +630,7 @@ export async function runMain<
   Children extends Record<string, AnyCommandDef> = Record<string, AnyCommandDef>,
   Data = unknown,
 >(
-  command: CommandDef<S, Children, Data, ResolvedRootNamedArgs<S>>,
+  command: NamedCommandDef<S, Children, Data, ResolvedRootNamedArgs<S>>,
   ...[options]: OptionsArg<RunMainOptions<NoInfer<Data>>>
 ): Promise<void> {
   const output = prepareOutput(command, options ?? {}, options?.env ?? process.env);

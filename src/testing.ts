@@ -1,4 +1,4 @@
-import type { AnyCommandDef, CommandDef, ResolvedRootNamedArgs } from "./command.ts";
+import type { AnyCommandDef, NamedCommandDef, ResolvedRootNamedArgs } from "./command.ts";
 import { commandErrorExitCode, reportCommandError } from "./command-error.ts";
 import { HackshError } from "./errors.ts";
 import {
@@ -307,7 +307,7 @@ export async function runTestCommand<
   Children extends Record<string, AnyCommandDef> = Record<string, AnyCommandDef>,
   Data = unknown,
 >(
-  root: CommandDef<S, Children, Data, ResolvedRootNamedArgs<S>>,
+  root: NamedCommandDef<S, Children, Data, ResolvedRootNamedArgs<S>>,
   argv: string[],
   ...[options]: OptionsArg<TestInvocationOptions<NoInfer<Data>>>
 ): Promise<TestCommandResult> {
