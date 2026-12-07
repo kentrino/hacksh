@@ -983,7 +983,7 @@ local function:
 ```ts
 import { runMain } from "hacksh";
 
-const mainEntry = (argv: string[] = ["--verbose"]) => runMain(main, { argv });
+const mainEntry = (argv: readonly string[] = ["--verbose"]) => runMain(main, { argv });
 await mainEntry(); // uses the local default
 await mainEntry([]); // explicitly supplies no arguments
 ```

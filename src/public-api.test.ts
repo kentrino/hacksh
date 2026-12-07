@@ -5,6 +5,7 @@ import * as mini from "zod/mini";
 import {
   defineCommand,
   runCommand,
+  runMain,
   HackshError,
   HackshExitError,
   HackshPromptError,
@@ -63,6 +64,7 @@ import {
   type TerminalMode,
   type TerminalOutput,
 } from "./printer-api.ts";
+import { runTestCommand } from "./testing.ts";
 
 describe("argument metadata types", () => {
   it("types alias, env, and valueName without closing other metadata keys", () => {
@@ -397,6 +399,54 @@ describe("public parsing API", () => {
       | undefined
     >();
     expectTypeOf<UsageOptionSummary["env"]>().toEqualTypeOf<string | undefined>();
+  });
+});
+
+describe("readonly argv", () => {
+  it("accepts readonly argv without changing it", async () => {
+    const schema = z.object({ dryRun: z.boolean().default(false) });
+    const command = defineCommand({ name: "command", args: schema, run: () => 0 });
+    const argv: readonly string[] = Object.freeze(["--dry-run"]);
+    const mutable: string[] = ["--dry-run"];
+
+    expectTypeOf(runCommand).parameter(1).toEqualTypeOf<readonly string[]>();
+    expectTypeOf(parseArgs).parameter(1).toEqualTypeOf<readonly string[]>();
+    expectTypeOf(runTestCommand).parameter(1).toEqualTypeOf<readonly string[]>();
+    expectTypeOf<RunMainOptions["argv"]>().toEqualTypeOf<readonly string[] | undefined>();
+
+    await expect(runCommand(command, argv)).resolves.toBe(0);
+    await expect(runCommand(command, mutable)).resolves.toBe(0);
+    await expect(parseArgs(command, argv)).resolves.toEqual({ dryRun: true });
+    await expect(parseArgs(command, mutable)).resolves.toEqual({ dryRun: true });
+    await expect(runTestCommand(command, argv)).resolves.toMatchObject({ exitCode: 0 });
+    await expect(runTestCommand(command, mutable)).resolves.toMatchObject({ exitCode: 0 });
+    const initialExitCode = process.exitCode;
+    try {
+      await runMain(command, { argv });
+      await runMain(command, { argv: mutable });
+    } finally {
+      process.exitCode = initialExitCode;
+    }
+
+    expect(argv).toEqual(["--dry-run"]);
+    expect(mutable).toEqual(["--dry-run"]);
+  });
+
+  it("passes a copy of argv to the command input", async () => {
+    let received: string[] | undefined;
+    const command = defineCommand({
+      name: "command",
+      allowUnknownArgs: true,
+      run: ({ input }) => {
+        received = input.argv;
+        input.argv.push("--changed");
+        return 0;
+      },
+    });
+    const argv = ["--flag"];
+    await expect(runCommand(command, argv)).resolves.toBe(0);
+    expect(received).not.toBe(argv);
+    expect(argv).toEqual(["--flag"]);
   });
 });
 
