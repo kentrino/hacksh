@@ -26,7 +26,6 @@ import type {
   TextOptions,
   WaitOptions,
 } from "./prompts.ts";
-import type { PrinterChoice } from "./output.ts";
 import { runCommand, type RunCommandOptions } from "./run.ts";
 import type { ArgsSchema, EmptyArgs } from "./schema.ts";
 
@@ -238,17 +237,12 @@ export interface TestCommandResult {
 
 type OptionsArg<O> = {} extends O ? [options?: O] : [options: O];
 
-// Omit on the printer/symbols union would merge its members, so re-add the union after omitting them.
-type TestInvocationOptions<Data> = Omit<
-  RunCommandOptions<Data>,
-  "config" | "stdin" | "printer" | "symbols"
-> &
-  PrinterChoice & {
-    /** Omit or pass `false` to disable loading. Pass `{ cwd }` to search a real project directory. */
-    config?: RunCommandOptions["config"];
-    /** Text or a supplied input stream. Omit for immediate EOF. */
-    stdin?: TerminalInput | string;
-  };
+type TestInvocationOptions<Data> = Omit<RunCommandOptions<Data>, "config" | "stdin"> & {
+  /** Omit or pass `false` to disable loading. Pass `{ cwd }` to search a real project directory. */
+  config?: RunCommandOptions["config"];
+  /** Text or a supplied input stream. Omit for immediate EOF. */
+  stdin?: TerminalInput | string;
+};
 
 function chunkedInput(chunks: readonly Uint8Array[], isTTY: boolean): TerminalInput {
   type Listener = (...args: unknown[]) => void;

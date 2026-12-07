@@ -855,28 +855,48 @@ describe("public usage API", () => {
     expectTypeOf(createPrettyPrinter).parameter(0).toEqualTypeOf<PrettyPrinterOptions>();
   });
 
-  it("accepts either a printer or built-in symbols, not both", () => {
+  it("accepts printer and symbols as independent optional fields", () => {
     const printer: Printer = { print() {} };
     const maybePrinter = undefined as Printer | undefined;
+    const json = false as boolean;
     const commandOptions: RunCommandOptions[] = [
       {},
       { symbols: "ascii" },
       { printer },
-      { printer: undefined, symbols: "ascii" },
       { printer: maybePrinter },
-      { printer: createPrettyPrinter({ color: true, symbols: "ascii" }) },
+      { printer: json ? printer : undefined, symbols: "ascii" },
+      { printer, symbols: "ascii" },
     ];
     const mainOptions: RunMainOptions[] = [
       { symbols: "ascii" },
       { printer },
-      { printer: undefined, symbols: "ascii" },
-      { printer: maybePrinter },
+      { printer: json ? printer : undefined, symbols: "ascii" },
     ];
-    // @ts-expect-error printer and symbols cannot be combined
-    const commandBoth: RunCommandOptions = { printer, symbols: "ascii" };
-    // @ts-expect-error printer and symbols cannot be combined
-    const mainBoth: RunMainOptions = { printer, symbols: "ascii" };
-    expect([commandOptions, mainOptions, commandBoth, mainBoth]).toHaveLength(4);
+    const forwardCommand = (opts: RunCommandOptions): RunCommandOptions[] => [
+      { ...opts, printer },
+      { ...opts, symbols: "ascii" },
+    ];
+    const forwardMain = (opts: RunMainOptions): RunMainOptions[] => [
+      { ...opts, printer },
+      { ...opts, symbols: "ascii" },
+    ];
+    interface ExtendedCommandOptions extends RunCommandOptions {
+      extra?: string;
+    }
+    interface ExtendedMainOptions extends RunMainOptions {
+      extra?: string;
+    }
+    const extended: [ExtendedCommandOptions, ExtendedMainOptions] = [
+      { extra: "x", symbols: "ascii" },
+      { extra: "x", printer },
+    ];
+    expect([
+      commandOptions,
+      mainOptions,
+      forwardCommand({}),
+      forwardMain({}),
+      extended,
+    ]).toHaveLength(5);
   });
 
   it("omits hidden subcommands from parent and nested listings", async () => {

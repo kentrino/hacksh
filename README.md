@@ -938,8 +938,8 @@ block. All six log levels are displayed by default.
 ```
 
 Text output uses Unicode symbols by default. Set `symbols: "ascii"` on `runMain` or `runCommand` for
-ASCII marks and bars. `symbols` applies only to the built-in renderer, so it cannot be combined with
-`printer`. Color follows the terminal mode. Each event is colored only when its stream
+ASCII marks and bars. `symbols` applies only to the built-in renderer and is ignored when
+`printer` is set. Color follows the terminal mode. Each event is colored only when its stream
 flag is on. Any non-empty `NO_COLOR` disables color, and so does a non-empty `CI`.
 The symbol set does not change `output.json`. An invocation does not add automatic start or end
 messages. The renderer presents only the semantic events that the command emits.

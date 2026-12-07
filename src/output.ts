@@ -9,18 +9,11 @@ import {
   type TerminalOutput,
 } from "./printer.ts";
 
-/** Use the built-in pretty output, or supply a printer. */
-export type PrinterChoice =
-  | {
-      printer?: undefined;
-      /** Symbols for the built-in pretty output. Defaults to "unicode". */
-      symbols?: SymbolSet;
-    }
-  | { printer: Printer; symbols?: never };
-
-export type OutputOptions = OutputBaseOptions & PrinterChoice;
-
-interface OutputBaseOptions {
+export interface OutputOptions {
+  /** Printer for all output. When set, it replaces the built-in pretty output. */
+  printer?: Printer;
+  /** Symbols for the built-in pretty output. Defaults to "unicode". Ignored when `printer` is set. */
+  symbols?: SymbolSet;
   /** Minimum log level emitted to the primary output printer. Defaults to "trace". */
   logLevel?: LogLevel;
   /** Additional file or per-run directory log destination(s). */
