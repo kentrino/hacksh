@@ -1,3 +1,6 @@
+packages:
+  - examples
+
 catalogMode: prefer
 
 catalog:
