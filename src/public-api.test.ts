@@ -58,6 +58,7 @@ import {
   type PromptPrintEvent,
   type PromptState,
   type ResolveTerminalModeOptions,
+  type SymbolSet,
   type TerminalInput,
   type TerminalMode,
   type TerminalOutput,
@@ -841,17 +842,41 @@ describe("public usage API", () => {
       stdin?: TerminalInput;
       stdout?: TerminalOutput;
       stderr?: TerminalOutput;
-      unicode?: boolean;
+      symbols?: SymbolSet;
     };
     expectTypeOf<Pick<RunCommandOptions, keyof RunOutputFields>>().toEqualTypeOf<RunOutputFields>();
     expectTypeOf<Pick<RunMainOptions, keyof RunOutputFields>>().toEqualTypeOf<RunOutputFields>();
     expectTypeOf<PrettyPrinterOptions>().toEqualTypeOf<{
       color: boolean | { stdout: boolean; stderr: boolean };
-      unicode: boolean;
+      symbols?: "unicode" | "ascii";
       stdout?: TerminalOutput;
       stderr?: { write(text: string): unknown };
     }>();
     expectTypeOf(createPrettyPrinter).parameter(0).toEqualTypeOf<PrettyPrinterOptions>();
+  });
+
+  it("accepts either a printer or built-in symbols, not both", () => {
+    const printer: Printer = { print() {} };
+    const maybePrinter = undefined as Printer | undefined;
+    const commandOptions: RunCommandOptions[] = [
+      {},
+      { symbols: "ascii" },
+      { printer },
+      { printer: undefined, symbols: "ascii" },
+      { printer: maybePrinter },
+      { printer: createPrettyPrinter({ color: true, symbols: "ascii" }) },
+    ];
+    const mainOptions: RunMainOptions[] = [
+      { symbols: "ascii" },
+      { printer },
+      { printer: undefined, symbols: "ascii" },
+      { printer: maybePrinter },
+    ];
+    // @ts-expect-error printer and symbols cannot be combined
+    const commandBoth: RunCommandOptions = { printer, symbols: "ascii" };
+    // @ts-expect-error printer and symbols cannot be combined
+    const mainBoth: RunMainOptions = { printer, symbols: "ascii" };
+    expect([commandOptions, mainOptions, commandBoth, mainBoth]).toHaveLength(4);
   });
 
   it("omits hidden subcommands from parent and nested listings", async () => {

@@ -8,7 +8,7 @@ export {
   formatLogRecordText,
 } from "./log-file.ts";
 export type { FileLogPrinter, FileLogPrinterOptions } from "./log-file.ts";
-export type { PrettyPrinterOptions } from "./pretty.ts";
+export type { PrettyPrinterOptions, SymbolSet } from "./pretty.ts";
 export type {
   AutocompletePromptState,
   ErrorPrintEvent,

@@ -1,6 +1,6 @@
 import type { LogDestination } from "./log-file.ts";
 import type { LogLevel } from "./logger.ts";
-import { createPrettyPrinter } from "./pretty.ts";
+import { createPrettyPrinter, type SymbolSet } from "./pretty.ts";
 import {
   resolveTerminalMode,
   type Printer,
@@ -9,9 +9,18 @@ import {
   type TerminalOutput,
 } from "./printer.ts";
 
-export interface OutputOptions {
-  /** Use Unicode presentation symbols in pretty output. Defaults to true. */
-  unicode?: boolean;
+/** Use the built-in pretty output, or supply a printer. */
+export type PrinterChoice =
+  | {
+      printer?: undefined;
+      /** Symbols for the built-in pretty output. Defaults to "unicode". */
+      symbols?: SymbolSet;
+    }
+  | { printer: Printer; symbols?: never };
+
+export type OutputOptions = OutputBaseOptions & PrinterChoice;
+
+interface OutputBaseOptions {
   /** Minimum log level emitted to the primary output printer. Defaults to "trace". */
   logLevel?: LogLevel;
   /** Additional file or per-run directory log destination(s). */
@@ -59,7 +68,7 @@ export function selectOutputPrinter(
   const useConsole = options.stdout === undefined && options.stderr === undefined;
   return createPrettyPrinter({
     color: mode.color,
-    unicode: options.unicode ?? true,
+    symbols: options.symbols ?? "unicode",
     stdout: options.stdout ?? (useConsole ? consoleWriter("log", stdout) : stdout),
     stderr: options.stderr ?? (useConsole ? consoleWriter("error", process.stderr) : stderr),
   });

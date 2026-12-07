@@ -42,7 +42,7 @@ describe("file and directory log destinations", () => {
 
     await expect(
       runCommand(command, [], {
-        unicode: false,
+        symbols: "ascii",
         env: { NO_COLOR: "1" },
         stdout: { isTTY: false, write: () => undefined },
         stderr: { isTTY: false, write: (chunk) => void stderr.push(chunk) },

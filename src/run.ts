@@ -399,7 +399,6 @@ type DataOption<Data> = unknown extends Data
 type OptionsArg<O> = {} extends O ? [options?: O] : [options: O];
 
 type RunCommandFields = {
-  printer?: Printer;
   signal?: AbortSignal;
   prompt?: Prompter;
   exec?: Exec;
@@ -525,7 +524,7 @@ interface PreparedOutput extends PrintQueue {
 
 function prepareOutput(
   root: AnyCommandDef,
-  options: OutputOptions & { printer?: Printer },
+  options: OutputOptions,
   env: Readonly<Record<string, string | undefined>>,
 ): PreparedOutput {
   const envPrefix = commandEnvPrefix(root.name);
@@ -620,7 +619,6 @@ export type RunMainOptions<Data = unknown> = OutputOptions &
   ConfigRunOptions & {
     onError?: (error: HackshError) => void | Promise<void>;
     argv?: string[];
-    printer?: Printer;
   } & DataOption<Data>;
 
 const SIGNAL_EXIT_CODES = { SIGINT: 130, SIGTERM: 143 } as const;

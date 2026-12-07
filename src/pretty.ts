@@ -111,10 +111,14 @@ const markStyles: Record<PrettyMark, TextStyle> = {
   execSkip: "gray",
 };
 
+/** Symbol set for marks, the rail, choices, and the spinner. */
+export type SymbolSet = "unicode" | "ascii";
+
 export interface PrettyPrinterOptions {
   /** One flag for both streams, or a flag per stream. */
   color: boolean | StreamColors;
-  unicode: boolean;
+  /** Symbols for marks, the rail, choices, and the spinner. Defaults to "unicode". */
+  symbols?: SymbolSet;
   stdout?: TerminalOutput;
   stderr?: OutputWriter;
 }
@@ -332,7 +336,7 @@ interface ActivePrompt {
 export function createPrettyPrinter(options: PrettyPrinterOptions): Printer {
   const stdout = options.stdout ?? process.stdout;
   const stderr = options.stderr ?? process.stderr;
-  const symbols = options.unicode ? unicodeSymbols : asciiSymbols;
+  const symbols = options.symbols === "ascii" ? asciiSymbols : unicodeSymbols;
   const colors =
     typeof options.color === "boolean"
       ? { stdout: options.color, stderr: options.color }

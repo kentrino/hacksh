@@ -185,13 +185,13 @@ describe("invocation output selection", () => {
       stderr: { isTTY: true, write: (text) => void colored.push(text) },
     });
     await runCommand(command, [], {
-      unicode: false,
+      symbols: "ascii",
       env: { NO_COLOR: "1" },
       stdout,
       stderr: { isTTY: true, write: (text) => void ascii.push(text) },
     });
     await runCommand(command, [], {
-      unicode: false,
+      symbols: "ascii",
       env: { CI: "1" },
       stdout,
       stderr: { isTTY: true, write: (text) => void ci.push(text) },

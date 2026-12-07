@@ -776,7 +776,7 @@ frames, so the built-in renderer writes a static message to stdout.
 Logger and output events remain visible during the wait. The built-in renderer replaces an animated
 wait with the original message and a success or failure mark. Use `end: "vanish"` to clear the
 animated display without leaving a line.
-With `unicode: false`, the spinner and rail use ASCII. Only one prompt or wait may be
+With `symbols: "ascii"`, the spinner and rail use ASCII. Only one prompt or wait may be
 active per invocation. Nested waits, input prompts, and terminal-owning external
 commands are rejected with `overlapping`; captured `exec` calls remain available.
 
@@ -937,10 +937,11 @@ block. All six log levels are displayed by default.
 ▲  [deploy] Cache was not cleared
 ```
 
-Text output uses Unicode symbols by default. Set `unicode: false` on `runMain` or `runCommand` for
-ASCII marks and bars. Color follows the terminal mode. Each event is colored only when its stream
-flag is on. Any non-empty `NO_COLOR` disables color, and so does a non-empty `CI`. Unicode
-selection does not change `output.json`. An invocation does not add automatic start or end
+Text output uses Unicode symbols by default. Set `symbols: "ascii"` on `runMain` or `runCommand` for
+ASCII marks and bars. `symbols` applies only to the built-in renderer, so it cannot be combined with
+`printer`. Color follows the terminal mode. Each event is colored only when its stream
+flag is on. Any non-empty `NO_COLOR` disables color, and so does a non-empty `CI`.
+The symbol set does not change `output.json`. An invocation does not add automatic start or end
 messages. The renderer presents only the semantic events that the command emits.
 
 ## Programmatic API and errors
@@ -1126,8 +1127,9 @@ events carry `kind: "text"` with `text` or `kind: "json"` with `data`. Printer c
 drained before `runCommand` or `runMain` completes or exits. A printer rejection rejects
 `runCommand`.
 
-Use `createPrettyPrinter({ color, unicode, stdout, stderr })` to reuse the built-in text
+Use `createPrettyPrinter({ color, symbols, stdout, stderr })` to reuse the built-in text
 renderer with custom writable targets. `color` is one boolean or a `{ stdout, stderr }` pair.
+`symbols` is `"unicode"` (the default) or `"ascii"`.
 The renderer has no public theme API. Replacing the fixed presentation requires a custom `Printer`.
 Wrappers can import `resolveTerminalMode` from `hacksh/printer`. It accepts
 `ResolveTerminalModeOptions` (`env`, `stdinIsTTY`, `stdoutIsTTY`, and `stderrIsTTY`) and returns a
@@ -1203,7 +1205,7 @@ const args = await parseArgs(main, ["42", "--repo", "owner/repo"]);
 
 const text: string = renderUsage(main); // does not write output
 await showUsage(main, {
-  printer: createPrettyPrinter({ color: false, unicode: true }),
+  printer: createPrettyPrinter({ color: false }),
   stream: "stderr",
 });
 ```

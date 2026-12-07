@@ -584,7 +584,7 @@ const parsed: Promise<z.output<typeof schema>> = parseArgs(command, [
 const rendered: string = renderUsage(command);
 const summarized: UsageSummary = summarizeUsage(command);
 const sharedUsage: Equal<UsagePrintEvent["usage"], UsageSummary> = true;
-const shown: Promise<void> = showUsage(command, { printer: createPrettyPrinter({ color: false, unicode: true }) });
+const shown: Promise<void> = showUsage(command, { printer: createPrettyPrinter({ color: false, symbols: "unicode" }) });
 const logLevel: LogLevel = "info";
 const log: LogDestination = { file: "consumer.log" };
 const main: (argv?: string[]) => Promise<void> = (argv = []) =>
@@ -758,7 +758,7 @@ const terminalOptions: ResolveTerminalModeOptions = {
 const terminalMode: TerminalMode = resolveTerminalMode(terminalOptions);
 const pretty: Printer = createPrettyPrinter({
   color: terminalMode.color,
-  unicode: true,
+  symbols: "ascii",
   stdout: { write: (_text) => undefined },
   stderr: { write: (_text) => undefined },
 });
