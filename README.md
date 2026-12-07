@@ -776,7 +776,7 @@ frames, so the built-in renderer writes a static message to stdout.
 Logger and output events remain visible during the wait. The built-in renderer replaces an animated
 wait with the original message and a success or failure mark. Use `end: "vanish"` to clear the
 animated display without leaving a line.
-With `symbols: "ascii"`, the spinner and rail use ASCII. Only one prompt or wait may be
+With `printer: createPrettyPrinter({ symbols: "ascii" })`, the spinner and rail use ASCII. Only one prompt or wait may be
 active per invocation. Nested waits, input prompts, and terminal-owning external
 commands are rejected with `overlapping`; captured `exec` calls remain available.
 
@@ -937,9 +937,8 @@ block. All six log levels are displayed by default.
 ▲  [deploy] Cache was not cleared
 ```
 
-Text output uses Unicode symbols by default. Set `symbols: "ascii"` on `runMain` or `runCommand` for
-ASCII marks and bars. `symbols` applies only to the built-in renderer and is ignored when
-`printer` is set. Color follows the terminal mode. Each event is colored only when its stream
+Text output uses Unicode symbols by default. For ASCII marks and bars, pass
+`printer: createPrettyPrinter({ symbols: "ascii" })` to `runMain` or `runCommand`. Color follows the terminal mode. Each event is colored only when its stream
 flag is on. Any non-empty `NO_COLOR` disables color, and so does a non-empty `CI`.
 The symbol set does not change `output.json`. An invocation does not add automatic start or end
 messages. The renderer presents only the semantic events that the command emits.
@@ -1128,8 +1127,15 @@ drained before `runCommand` or `runMain` completes or exits. A printer rejection
 `runCommand`.
 
 Use `createPrettyPrinter({ color, symbols, stdout, stderr })` to reuse the built-in text
-renderer with custom writable targets. `color` is one boolean or a `{ stdout, stderr }` pair.
-`symbols` is `"unicode"` (the default) or `"ascii"`.
+renderer with custom writable targets. Every option is optional. `color` is one boolean or a
+`{ stdout, stderr }` pair; when omitted, each stream is colored by the `resolveTerminalMode` rules,
+using `process.env` and whether the stream the printer writes to is a TTY.
+`symbols` is `"unicode"` (the default) or `"ascii"`. When `stdout` and `stderr` are both omitted,
+the printer writes through the console like the built-in output, so `runMain(cli)` and
+`runMain(cli, { printer: createPrettyPrinter() })` print the same thing. When only one is omitted,
+that stream is written to `process.stdout` or `process.stderr` directly.
+When a run receives `printer`, the printer decides color, symbols, and destinations; the run's
+`env`, `stdout`, and `stderr` options do not affect how it renders.
 The renderer has no public theme API. Replacing the fixed presentation requires a custom `Printer`.
 Wrappers can import `resolveTerminalMode` from `hacksh/printer`. It accepts
 `ResolveTerminalModeOptions` (`env`, `stdinIsTTY`, `stdoutIsTTY`, and `stderrIsTTY`) and returns a

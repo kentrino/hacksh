@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
 import { defineCommand, runCommand, runMain } from "./index.ts";
-import type { PrintEvent } from "./printer-api.ts";
+import { createPrettyPrinter, type PrintEvent } from "./printer-api.ts";
 import { selectOutputPrinter } from "./output.ts";
 
 afterEach(() => vi.restoreAllMocks());
@@ -175,8 +175,9 @@ describe("invocation output selection", () => {
       },
     });
     const colored: string[] = [];
-    const ascii: string[] = [];
+    const noColor: string[] = [];
     const ci: string[] = [];
+    const ascii: string[] = [];
 
     const stdout = { isTTY: true, write: () => undefined };
     await runCommand(command, [], {
@@ -185,23 +186,29 @@ describe("invocation output selection", () => {
       stderr: { isTTY: true, write: (text) => void colored.push(text) },
     });
     await runCommand(command, [], {
-      symbols: "ascii",
       env: { NO_COLOR: "1" },
       stdout,
-      stderr: { isTTY: true, write: (text) => void ascii.push(text) },
+      stderr: { isTTY: true, write: (text) => void noColor.push(text) },
     });
     await runCommand(command, [], {
-      symbols: "ascii",
       env: { CI: "1" },
       stdout,
       stderr: { isTTY: true, write: (text) => void ci.push(text) },
     });
+    await runCommand(command, [], {
+      printer: createPrettyPrinter({
+        color: false,
+        symbols: "ascii",
+        stdout,
+        stderr: { write: (text) => void ascii.push(text) },
+      }),
+    });
 
     expect(colored[0]).toContain("\u001b[");
     expect(colored[0]).toContain("✔");
+    expect(noColor).toEqual(["✔  [command] done\n"]);
+    expect(ci).toEqual(["✔  [command] done\n"]);
     expect(ascii).toEqual(["+  [command] done\n"]);
-    expect(ci).toEqual(["+  [command] done\n"]);
-    expect(ci[0]).not.toContain("\u001b[");
   });
 
   it("renders help and validation errors as uncolored text under CI", async () => {

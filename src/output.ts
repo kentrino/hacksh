@@ -1,6 +1,6 @@
 import type { LogDestination } from "./log-file.ts";
 import type { LogLevel } from "./logger.ts";
-import { createPrettyPrinter, type SymbolSet } from "./pretty.ts";
+import { createPrettyPrinter } from "./pretty.ts";
 import {
   resolveTerminalMode,
   type Printer,
@@ -12,8 +12,6 @@ import {
 export interface OutputOptions {
   /** Printer for all output. When set, it replaces the built-in pretty output. */
   printer?: Printer;
-  /** Symbols for the built-in pretty output. Defaults to "unicode". Ignored when `printer` is set. */
-  symbols?: SymbolSet;
   /** Minimum log level emitted to the primary output printer. Defaults to "trace". */
   logLevel?: LogLevel;
   /** Additional file or per-run directory log destination(s). */
@@ -22,21 +20,6 @@ export interface OutputOptions {
   stdin?: TerminalInput;
   stdout?: TerminalOutput;
   stderr?: TerminalOutput;
-}
-
-function consoleWriter(method: "log" | "error", stream: TerminalOutput): TerminalOutput {
-  return {
-    get isTTY() {
-      return stream.isTTY;
-    },
-    get columns() {
-      return stream.columns;
-    },
-    write(text) {
-      if (!text.endsWith("\n")) return stream.write(text);
-      console[method](text.slice(0, -1));
-    },
-  };
 }
 
 /** Resolve the automatic output policy and select its printer for one operation. */
@@ -58,11 +41,8 @@ export function selectOutputPrinter(
     });
   if (override) return override;
 
-  const useConsole = options.stdout === undefined && options.stderr === undefined;
-  return createPrettyPrinter({
-    color: mode.color,
-    symbols: options.symbols ?? "unicode",
-    stdout: options.stdout ?? (useConsole ? consoleWriter("log", stdout) : stdout),
-    stderr: options.stderr ?? (useConsole ? consoleWriter("error", process.stderr) : stderr),
-  });
+  if (options.stdout === undefined && options.stderr === undefined) {
+    return createPrettyPrinter({ color: mode.color });
+  }
+  return createPrettyPrinter({ color: mode.color, stdout, stderr });
 }

@@ -4,6 +4,7 @@ import { formatExecCommand } from "./exec.ts";
 import type { LogLevel, LogRecord } from "./logger.ts";
 import {
   eventStream,
+  resolveTerminalMode,
   type AutocompletePromptState,
   type ConfirmPromptState,
   type OutputPrintEvent,
@@ -115,8 +116,11 @@ const markStyles: Record<PrettyMark, TextStyle> = {
 export type SymbolSet = "unicode" | "ascii";
 
 export interface PrettyPrinterOptions {
-  /** One flag for both streams, or a flag per stream. */
-  color: boolean | StreamColors;
+  /**
+   * One flag for both streams, or a flag per stream.
+   * Omit it to decide per stream from `CI`, `NO_COLOR`, and whether the stream is a TTY.
+   */
+  color?: boolean | StreamColors;
   /** Symbols for marks, the rail, choices, and the spinner. Defaults to "unicode". */
   symbols?: SymbolSet;
   stdout?: TerminalOutput;
@@ -332,15 +336,42 @@ interface ActivePrompt {
   cursor?: TerminalPosition & { visible: boolean };
 }
 
+function consoleWriter(method: "log" | "error", stream: TerminalOutput): TerminalOutput {
+  return {
+    get isTTY() {
+      return stream.isTTY;
+    },
+    get columns() {
+      return stream.columns;
+    },
+    write(text) {
+      if (!text.endsWith("\n")) return stream.write(text);
+      console[method](text.slice(0, -1));
+    },
+  };
+}
+
+function isTTYWriter(writer: OutputWriter): boolean {
+  return (writer as { readonly isTTY?: unknown }).isTTY === true;
+}
+
 /** Create the fixed human-readable renderer used for pretty output. */
-export function createPrettyPrinter(options: PrettyPrinterOptions): Printer {
-  const stdout = options.stdout ?? process.stdout;
-  const stderr = options.stderr ?? process.stderr;
+export function createPrettyPrinter(options: PrettyPrinterOptions = {}): Printer {
+  const useConsole = options.stdout === undefined && options.stderr === undefined;
+  const stdout =
+    options.stdout ?? (useConsole ? consoleWriter("log", process.stdout) : process.stdout);
+  const stderr =
+    options.stderr ?? (useConsole ? consoleWriter("error", process.stderr) : process.stderr);
   const symbols = options.symbols === "ascii" ? asciiSymbols : unicodeSymbols;
   const colors =
-    typeof options.color === "boolean"
-      ? { stdout: options.color, stderr: options.color }
-      : options.color;
+    options.color === undefined
+      ? resolveTerminalMode({
+          stdoutIsTTY: isTTYWriter(stdout),
+          stderrIsTTY: isTTYWriter(stderr),
+        }).color
+      : typeof options.color === "boolean"
+        ? { stdout: options.color, stderr: options.color }
+        : options.color;
   let activePrompt: ActivePrompt | undefined;
 
   function promptHeaderLines(

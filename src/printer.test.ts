@@ -1,6 +1,6 @@
 import { styleText } from "node:util";
 import xterm from "@xterm/headless";
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   createPrettyPrinter,
   resolveTerminalMode,
@@ -123,6 +123,91 @@ describe("terminal mode", () => {
         stderrIsTTY: true,
       }),
     ).toEqual({ interactive: true, color: allColor });
+  });
+});
+
+describe("pretty printer defaults", () => {
+  const saved = { CI: process.env.CI, NO_COLOR: process.env.NO_COLOR };
+
+  function setEnv(env: { CI?: string; NO_COLOR?: string }) {
+    for (const key of ["CI", "NO_COLOR"] as const) {
+      if (env[key] === undefined) delete process.env[key];
+      else process.env[key] = env[key];
+    }
+  }
+
+  afterEach(() => {
+    setEnv(saved);
+    vi.restoreAllMocks();
+  });
+
+  function ttyWriters(stdoutIsTTY: boolean, stderrIsTTY: boolean) {
+    const stdout: string[] = [];
+    const stderr: string[] = [];
+    return {
+      stdout,
+      stderr,
+      writers: {
+        stdout: { isTTY: stdoutIsTTY, write: (value: string) => void stdout.push(value) },
+        stderr: { isTTY: stderrIsTTY, write: (value: string) => void stderr.push(value) },
+      },
+    };
+  }
+
+  it("colors only the streams that are TTYs when color is omitted", () => {
+    setEnv({});
+    const tty = ttyWriters(true, true);
+    const piped = ttyWriters(true, false);
+    const plain = memoryWriters();
+    for (const output of [tty, piped, plain]) {
+      void createPrettyPrinter(output.writers).print({
+        type: "exec-output",
+        stream: "stdout",
+        text: "hi",
+      });
+    }
+    expect(tty.stderr.join("")).toContain("\u001b[");
+    expect(piped.stderr).toEqual(["│  hi\n"]);
+    expect(plain.stderr).toEqual(["│  hi\n"]);
+  });
+
+  it.each([
+    ["NO_COLOR", { NO_COLOR: "1" }],
+    ["CI", { CI: "1" }],
+  ] as const)("disables automatic color under %s", (_name, env) => {
+    setEnv(env);
+    const output = ttyWriters(true, true);
+    void createPrettyPrinter(output.writers).print({
+      type: "exec-output",
+      stream: "stdout",
+      text: "hi",
+    });
+    expect(output.stderr).toEqual(["│  hi\n"]);
+  });
+
+  it("writes through the console when both streams are omitted", () => {
+    setEnv({ NO_COLOR: "1" });
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const write = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    const printer = createPrettyPrinter();
+    void printer.print({ type: "output", kind: "text", text: "done\n" });
+    void printer.print({ type: "output", kind: "text", text: "partial" });
+    void printer.print({ type: "exec-output", stream: "stdout", text: "hi" });
+    expect(log.mock.calls).toEqual([["done"]]);
+    expect(write.mock.calls).toEqual([["partial"]]);
+    expect(error.mock.calls).toEqual([["│  hi"]]);
+  });
+
+  it("writes the omitted stream directly when only one stream is given", () => {
+    setEnv({ NO_COLOR: "1" });
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    const stdout: string[] = [];
+    const printer = createPrettyPrinter({ stdout: { write: (text) => void stdout.push(text) } });
+    void printer.print({ type: "exec-output", stream: "stdout", text: "hi" });
+    expect(write.mock.calls).toEqual([["│  hi\n"]]);
+    expect(error).not.toHaveBeenCalled();
   });
 });
 

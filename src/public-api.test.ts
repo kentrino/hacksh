@@ -898,61 +898,44 @@ describe("public usage API", () => {
       stdin?: TerminalInput;
       stdout?: TerminalOutput;
       stderr?: TerminalOutput;
-      symbols?: SymbolSet;
     };
     expectTypeOf<Pick<RunCommandOptions, keyof RunOutputFields>>().toEqualTypeOf<RunOutputFields>();
     expectTypeOf<Pick<RunMainOptions, keyof RunOutputFields>>().toEqualTypeOf<RunOutputFields>();
     expectTypeOf<PrettyPrinterOptions>().toEqualTypeOf<{
-      color: boolean | { stdout: boolean; stderr: boolean };
+      color?: boolean | { stdout: boolean; stderr: boolean };
       symbols?: "unicode" | "ascii";
       stdout?: TerminalOutput;
       stderr?: { write(text: string): unknown };
     }>();
-    expectTypeOf(createPrettyPrinter).parameter(0).toEqualTypeOf<PrettyPrinterOptions>();
+    expectTypeOf(createPrettyPrinter)
+      .parameter(0)
+      .toEqualTypeOf<PrettyPrinterOptions | undefined>();
+    expectTypeOf<SymbolSet>().toEqualTypeOf<"unicode" | "ascii">();
   });
 
-  it("accepts printer and symbols as independent optional fields", () => {
-    const printer: Printer = { print() {} };
-    const maybePrinter = undefined as Printer | undefined;
-    const json = false as boolean;
+  it("rejects symbols as a run option and takes them from the printer", () => {
+    const printer = createPrettyPrinter({ symbols: "ascii" });
     const commandOptions: RunCommandOptions[] = [
-      {},
+      // @ts-expect-error symbols belong to createPrettyPrinter, not the run options
       { symbols: "ascii" },
       { printer },
-      { printer: maybePrinter },
-      { printer: json ? printer : undefined, symbols: "ascii" },
-      { printer, symbols: "ascii" },
     ];
     const mainOptions: RunMainOptions[] = [
+      // @ts-expect-error symbols belong to createPrettyPrinter, not the run options
       { symbols: "ascii" },
       { printer },
-      { printer: json ? printer : undefined, symbols: "ascii" },
     ];
-    const forwardCommand = (opts: RunCommandOptions): RunCommandOptions[] => [
-      { ...opts, printer },
-      { ...opts, symbols: "ascii" },
-    ];
-    const forwardMain = (opts: RunMainOptions): RunMainOptions[] => [
-      { ...opts, printer },
-      { ...opts, symbols: "ascii" },
-    ];
-    interface ExtendedCommandOptions extends RunCommandOptions {
-      extra?: string;
-    }
-    interface ExtendedMainOptions extends RunMainOptions {
-      extra?: string;
-    }
-    const extended: [ExtendedCommandOptions, ExtendedMainOptions] = [
-      { extra: "x", symbols: "ascii" },
-      { extra: "x", printer },
-    ];
-    expect([
-      commandOptions,
-      mainOptions,
-      forwardCommand({}),
-      forwardMain({}),
-      extended,
-    ]).toHaveLength(5);
+    const command = defineCommand({ name: "tool" });
+    const typeOnly = () => {
+      // @ts-expect-error symbols belong to createPrettyPrinter, not the run options
+      void runMain(command, { symbols: "ascii" });
+      // @ts-expect-error symbols belong to createPrettyPrinter, not the run options
+      void runCommand(command, [], { symbols: "ascii" });
+      // @ts-expect-error symbols belong to createPrettyPrinter, not the run options
+      void runTestCommand(command, [], { symbols: "ascii" });
+      void runMain(command, { printer });
+    };
+    expect([commandOptions, mainOptions, typeOnly]).toHaveLength(3);
   });
 
   it("omits hidden subcommands from parent and nested listings", async () => {
