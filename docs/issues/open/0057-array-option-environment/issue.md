@@ -11,6 +11,14 @@ The only hint is that help omits `(Env: …)` for that option. A user who sets t
 
 After this is resolved, array and object options either read the environment through a defined encoding or are excluded in a way the user and author can see.
 
+# Expected vs Actual
+
+What a reader of the README and the call site predicts, compared with the current behavior:
+
+| Invocation | Expected | Actual |
+|---|---|---|
+| `CONVERT_DRY_RUN=true CONVERT_TAG=v1 convert` | `dryRun: true`, `tag: ["v1"]` | `dryRun: true`, `tag: []`; `CONVERT_TAG` is ignored without a message |
+
 # Rules
 
 - An environment variable that a user would reasonably set for an option is not silently ignored.

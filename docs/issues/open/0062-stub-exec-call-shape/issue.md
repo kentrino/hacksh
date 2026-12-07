@@ -11,6 +11,14 @@ The same invocation is described by two shapes, and `command` refers to a nested
 
 After this is resolved, a test inspects an exec call with the same names it sees on `ExecResult`.
 
+# Expected vs Actual
+
+What a reader of the README and the call site predicts, compared with the current behavior:
+
+| Invocation | Expected | Actual |
+|---|---|---|
+| `exec.calls` after `exec("make", ["build"])` | `[{ command: "make", args: ["build"], options }]` | `[{ file: "make", args: ["build"], options: undefined }]` |
+
 # Rules
 
 - One shape for "the command that was run" across `ExecResult`, exec print events, and test stubs.

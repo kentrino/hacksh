@@ -11,6 +11,15 @@ Boolean options accept only `true` and `false` as explicit values (`--all=yes` f
 
 After this is resolved, help lists every flag the parser accepts and the values a boolean option accepts.
 
+# Expected vs Actual
+
+What a reader of the README and the call site predicts, compared with the current behavior:
+
+| Invocation | Expected | Actual |
+|---|---|---|
+| `greet --help` | OPTIONS includes `-h, --help` (and `-v, --version`) | only user-defined options are listed |
+| `pick --all=yes` | unclear from help: accepted as true, or rejected | rejected with `invalid-boolean`; help shows only `--[no-]all` |
+
 # Rules
 
 - Help and the machine-readable definition (0008) derive the built-in flags from the same source the parser uses.

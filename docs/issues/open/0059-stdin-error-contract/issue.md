@@ -11,6 +11,15 @@ When a command that requires piped input is run from a terminal, reading fails w
 
 After this is resolved, the outcome of reading stdin repeatedly, and the exit code for missing piped input, follow the same conventions as the rest of hacksh's errors.
 
+# Expected vs Actual
+
+What a reader of the README and the call site predicts, compared with the current behavior:
+
+| Invocation | Expected | Actual |
+|---|---|---|
+| `readText()` after `readJsonLines` has read to EOF | returns `""`, like a Node stream after EOF | throws `HackshStdinError` (`consumed`), exit 1 |
+| `pipe ingest` run from a terminal without piped input | usage error, exit 2 | `HackshStdinError` (`tty`), exit 1 |
+
 # Rules
 
 - Distinguish "already fully read" from "abandoned part-way" and "read concurrently".

@@ -14,6 +14,15 @@ The same process environment is therefore read with two different conventions, d
 
 After this is resolved, option environment variables and hacksh's own variables follow one documented rule for empty values, and the accepted boolean spellings are explicit.
 
+# Expected vs Actual
+
+What a reader of the README and the call site predicts, compared with the current behavior:
+
+| Invocation | Expected | Actual |
+|---|---|---|
+| `PICK_ALL=1 pick` | `all = true` | `invalid-boolean`, exit 2 |
+| `PICK_NAME= pick` | treated as unset, like `CI=` or `NO_COLOR=` | `name = ""` |
+
 # Rules
 
 - One rule for empty values across all environment variables hacksh reads.

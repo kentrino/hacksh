@@ -11,6 +11,14 @@ Because the return value is a bare value object, adding fields later (unknown ar
 
 After this is resolved, the result of `parseArgs` can be predicted from its name and grow without breaking callers.
 
+# Expected vs Actual
+
+What a reader of the README and the call site predicts, compared with the current behavior:
+
+| Invocation | Expected | Actual |
+|---|---|---|
+| `await parseArgs(report, ["--limit", "5"])` | `{ args: { limit: 5 }, ... }` | `{ limit: 5 }` |
+
 # Rules
 
 - Use the same field names as `CommandContext` for the same concepts (see 0050).

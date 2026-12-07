@@ -13,6 +13,15 @@ The README also says `runCommand` normalizes "execution without a handler" to 0 
 
 After this is resolved, the programmatic entry points share one error contract that can be predicted from their signatures, and the README matches the implementation.
 
+# Expected vs Actual
+
+What a reader of the README and the call site predicts, compared with the current behavior:
+
+| Invocation | Expected | Actual |
+|---|---|---|
+| `const code = await runCommand(main, ["nope"], { printer })` | resolves to `2` and sends an error event to `printer`, as with `runTestCommand` | rejects with `HackshUsageError` (`unknown-command`); `printer` receives nothing |
+| `runCommand(main, [])` on a root without `run` | prints help and resolves to `2`, or resolves to `0` as the README says | rejects with `HackshUsageError` (`missing-command`) |
+
 # Rules
 
 - `runCommand`, `runTestCommand`, and `runMain` convert the same `HackshError` to the same exit code.

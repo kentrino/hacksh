@@ -11,6 +11,14 @@ A command author who omits `version` expects the flag to be unavailable, and an 
 
 After this is resolved, the presence of `--version`/`-v` and the source of the printed version follow from the command definition.
 
+# Expected vs Actual
+
+What a reader of the README and the call site predicts, compared with the current behavior:
+
+| Invocation | Expected | Actual |
+|---|---|---|
+| `greet --version` / `greet -v` on a root without `version` | usage error for an unknown option, exit 2 | exit 0, printing the version of the nearest ancestor `package.json`, or an empty version if none is found |
+
 # Rules
 
 - Omitting `version` does not silently produce a version flag with an unrelated or empty value.
