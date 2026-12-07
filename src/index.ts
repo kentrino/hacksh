@@ -52,7 +52,6 @@ export type { AppPaths, ResolveAppPathsOptions } from "./paths.ts";
 export type { Output } from "./command-output.ts";
 export type {
   LogDestination,
-  LogDestinationBase,
   LogDirDestination,
   LogFileDestination,
   LogFileFormat,

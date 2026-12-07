@@ -448,6 +448,12 @@ describe("readonly argv", () => {
     expect(received).not.toBe(argv);
     expect(argv).toEqual(["--flag"]);
   });
+
+  it("does not export the log destination base type", () => {
+    // @ts-expect-error LogDestinationBase is not a public export
+    type Base = import("./index.ts").LogDestinationBase;
+    expectTypeOf<Base>().toBeAny();
+  });
 });
 
 describe("public logger API", () => {

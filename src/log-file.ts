@@ -17,7 +17,7 @@ export interface LogRunInfo {
   readonly pid: number;
 }
 
-export interface LogDestinationBase {
+interface LogDestinationBase {
   /** File output format. Defaults to "jsonl". */
   format?: LogFileFormat;
   /** Minimum log level written to this destination. Defaults to "trace". */
