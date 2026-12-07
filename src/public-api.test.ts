@@ -486,7 +486,7 @@ describe("public logger API", () => {
     void bothDest;
     expectTypeOf<LogKind>().toEqualTypeOf<"message" | "step" | "success">();
     expectTypeOf<HackshErrorKind>().toEqualTypeOf<
-      "config" | "error" | "prompt" | "stdin" | "usage" | "validation" | "thrown"
+      "config" | "error" | "exec" | "exit" | "prompt" | "stdin" | "usage" | "validation" | "thrown"
     >();
     expectTypeOf<LogPrintEvent["record"]>().toEqualTypeOf<LogRecord>();
     expectTypeOf<PromptPrintEvent>().toMatchTypeOf<PrintEvent>();

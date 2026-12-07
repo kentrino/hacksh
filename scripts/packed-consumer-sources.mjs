@@ -427,7 +427,7 @@ import {
   type HackshConfigErrorOptions,
   type HackshExecErrorOptions,
   type HackshPromptErrorOptions,
-  type HackshPromptErrorReason,
+  type PromptErrorReason,
   type HackshStdinErrorOptions,
   type HackshUsageErrorOptions,
   type HackshValidationErrorOptions,
@@ -472,14 +472,14 @@ const errorConstructorContracts: [
 void errorConstructorContracts;
 const routeContracts: [
   Equal<Pick<HackshUsageError, "route">, { readonly route?: UsageErrorRoute }>,
-  Equal<Pick<HackshErrorSummary, "route">, { readonly route?: UsageErrorRoute }>,
+  Equal<Pick<Extract<HackshErrorSummary, { kind: "usage" }>, "route">, { readonly route?: UsageErrorRoute }>,
 ] = [true, true];
 void routeContracts;
 type ExplainedIssue = Awaited<ReturnType<typeof explainCommand>>["issues"][number];
 const validationContracts: [
   Equal<ValidationIssue, ExplainedIssue>,
   Equal<HackshValidationError["issues"], readonly ValidationIssue[]>,
-  Equal<Extract<HackshErrorSummary, { kind: "validation" }>["issues"], readonly ValidationIssue[] | undefined>,
+  Equal<Extract<HackshErrorSummary, { kind: "validation" }>["issues"], readonly ValidationIssue[]>,
   Equal<Extract<HackshErrorSummary, { kind: "stdin" }>["issues"], readonly StdinIssueSummary[] | undefined>,
   Equal<StdinIssueSummary, {
     readonly message: string;
@@ -749,7 +749,7 @@ const execCommand = defineCommand({
 });
 const execFailure = (error: unknown): ExecFailure | undefined =>
   error instanceof HackshExecError ? error.result : undefined;
-const promptReason: HackshPromptErrorReason = "non-interactive";
+const promptReason: PromptErrorReason = "non-interactive";
 const terminalOptions: ResolveTerminalModeOptions = {
   stdinIsTTY: false,
   stdoutIsTTY: true,

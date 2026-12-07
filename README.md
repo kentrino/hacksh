@@ -1102,6 +1102,21 @@ the version string. Error events contain a schema-free summary with an explicit 
 `Error` fields, custom enumerable properties, and recursively canonical causes. A usage error adds
 `reason` and, when the command path is known, `route` with `commandPath`. An unknown command also
 adds `token` and the visible `candidates`. A prompt error adds `reason` and `prompt` on the summary.
+`HackshErrorSummary` is a union discriminated by `kind`: `error`, `usage`, `validation`, `config`,
+`prompt`, `stdin`, `exec`, `exit`, or `thrown`. Narrow on `kind` before reading the fields of that
+kind; the same property names on other errors stay in `properties`.
+
+```ts
+const printer: Printer = {
+  print(event) {
+    if (event.type !== "error") return;
+    if (event.error.kind === "prompt") console.error(event.error.prompt.kind, event.error.reason);
+    if (event.error.kind === "exec") console.error(event.error.reason);
+    if (event.error.kind === "exit") console.error(event.error.exitCode);
+  },
+};
+```
+
 A validation error uses `reason` `invalid-arguments` and lists issues. Each issue has a hacksh
 `reason` and may name `option`, `positional`, or `env`. Zod's `code`, `path`, and `details` stay on
 the issue and can change with the Zod version. Summaries omit Zod's raw `input`. Log events contain
@@ -1223,9 +1238,10 @@ code first, followed by an optional message and options.
   `reason`, `file`, and, when known, `line` and `column` on the summary. The message does not
   include file contents. Summaries omit the cause. This error does not print usage.
 - `HackshExecError` — external command failures when `reject` is not `false`, with the full failure
-  in `error.result`.
+  in `error.result`. Summaries have `kind: "exec"` and place only `result.reason` on the summary as
+  `reason`.
 - `HackshExitError` — thrown by a command handler to exit with a specific status code (`0`–`255`)
-  and optional message.
+  and optional message. Summaries have `kind: "exit"` and place `exitCode` on the summary.
 
 ### Test a command
 
