@@ -320,7 +320,7 @@ async function executeCommand<Data>(
   }
   signal.throwIfAborted();
   const commandPath = [...resolved.commandPath];
-  const category = resolved.segments.flatMap(({ name }) => (name === undefined ? [] : [name]));
+  const category = [...(root.name === undefined ? [] : [root.name]), ...commandPath];
   output.setCategory(category);
   const stdin = createStdin(output.input, output.terminal, signal);
   const execContext: ExecContext = {

@@ -646,8 +646,8 @@ object per line) and also supports ANSI-free `"text"`. Each destination has its 
 threshold (defaulting to `"trace"`) and creates its file lazily on the first matching log record.
 
 Properties passed to an individual call override properties bound by `with`. `getChild` appends a
-category segment; hacksh automatically starts the category with the named root and each resolved
-subcommand. Missing placeholders, and placeholders whose values cannot be converted to text,
+category segment; hacksh automatically starts the category with the named root's `name` and the
+`subCommands` key of each resolved subcommand (a subcommand's own `name` is not used). Missing placeholders, and placeholders whose values cannot be converted to text,
 remain unchanged without discarding their properties. Passing an `Error` to `error` or `fatal`
 uses its message and adds a canonical, schema-free error summary as `properties.error`. Error
 values nested in other log properties are summarized the same way before custom printers receive
