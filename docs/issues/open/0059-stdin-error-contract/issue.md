@@ -15,10 +15,10 @@ After this is resolved, the outcome of reading stdin repeatedly, and the exit co
 
 What a reader of the README and the call site predicts, compared with the current behavior:
 
-| Invocation | Expected | Actual |
-|---|---|---|
-| `readText()` after `readJsonLines` has read to EOF | returns `""`, like a Node stream after EOF | throws `HackshStdinError` (`consumed`), exit 1 |
-| `pipe ingest` run from a terminal without piped input | usage error, exit 2 | `HackshStdinError` (`tty`), exit 1 |
+| Invocation                                            | Expected                                   | Actual                                         |
+| ----------------------------------------------------- | ------------------------------------------ | ---------------------------------------------- |
+| `readText()` after `readJsonLines` has read to EOF    | returns `""`, like a Node stream after EOF | throws `HackshStdinError` (`consumed`), exit 1 |
+| `pipe ingest` run from a terminal without piped input | usage error, exit 2                        | `HackshStdinError` (`tty`), exit 1             |
 
 # Rules
 

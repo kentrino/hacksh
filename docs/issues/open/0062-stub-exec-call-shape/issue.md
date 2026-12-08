@@ -15,8 +15,8 @@ After this is resolved, a test inspects an exec call with the same names it sees
 
 What a reader of the README and the call site predicts, compared with the current behavior:
 
-| Invocation | Expected | Actual |
-|---|---|---|
+| Invocation                                   | Expected                                          | Actual                                                    |
+| -------------------------------------------- | ------------------------------------------------- | --------------------------------------------------------- |
 | `exec.calls` after `exec("make", ["build"])` | `[{ command: "make", args: ["build"], options }]` | `[{ file: "make", args: ["build"], options: undefined }]` |
 
 # Rules

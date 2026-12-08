@@ -15,8 +15,8 @@ After this is resolved, array and object options either read the environment thr
 
 What a reader of the README and the call site predicts, compared with the current behavior:
 
-| Invocation | Expected | Actual |
-|---|---|---|
+| Invocation                                    | Expected                      | Actual                                                                |
+| --------------------------------------------- | ----------------------------- | --------------------------------------------------------------------- |
 | `CONVERT_DRY_RUN=true CONVERT_TAG=v1 convert` | `dryRun: true`, `tag: ["v1"]` | `dryRun: true`, `tag: []`; `CONVERT_TAG` is ignored without a message |
 
 # Rules

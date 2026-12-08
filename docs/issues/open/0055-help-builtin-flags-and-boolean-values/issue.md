@@ -15,10 +15,10 @@ After this is resolved, help lists every flag the parser accepts and the values 
 
 What a reader of the README and the call site predicts, compared with the current behavior:
 
-| Invocation | Expected | Actual |
-|---|---|---|
-| `greet --help` | OPTIONS includes `-h, --help` (and `-v, --version`) | only user-defined options are listed |
-| `pick --all=yes` | unclear from help: accepted as true, or rejected | rejected with `invalid-boolean`; help shows only `--[no-]all` |
+| Invocation       | Expected                                            | Actual                                                        |
+| ---------------- | --------------------------------------------------- | ------------------------------------------------------------- |
+| `greet --help`   | OPTIONS includes `-h, --help` (and `-v, --version`) | only user-defined options are listed                          |
+| `pick --all=yes` | unclear from help: accepted as true, or rejected    | rejected with `invalid-boolean`; help shows only `--[no-]all` |
 
 # Rules
 

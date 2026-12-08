@@ -15,8 +15,8 @@ After this is resolved, the presence of `--version`/`-v` and the source of the p
 
 What a reader of the README and the call site predicts, compared with the current behavior:
 
-| Invocation | Expected | Actual |
-|---|---|---|
+| Invocation                                                 | Expected                                  | Actual                                                                                                    |
+| ---------------------------------------------------------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | `greet --version` / `greet -v` on a root without `version` | usage error for an unknown option, exit 2 | exit 0, printing the version of the nearest ancestor `package.json`, or an empty version if none is found |
 
 # Rules

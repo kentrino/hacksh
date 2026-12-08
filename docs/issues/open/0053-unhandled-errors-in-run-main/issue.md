@@ -15,10 +15,10 @@ After this is resolved, every failure that reaches `runMain` produces a predicta
 
 What a reader of the README and the call site predicts, compared with the current behavior:
 
-| Invocation | Expected | Actual |
-|---|---|---|
-| `run` returns `300` under `runMain` | exits with `44` (300 mod 256), like a shell | uncaught `TypeError` with a full Node stack trace, exit 1 |
-| `run` throws `new Error("boom")` under `runMain` | prints `boom` on stderr and exits 1; stack only at debug level | full Node stack trace, exit 1 |
+| Invocation                                       | Expected                                                       | Actual                                                    |
+| ------------------------------------------------ | -------------------------------------------------------------- | --------------------------------------------------------- |
+| `run` returns `300` under `runMain`              | exits with `44` (300 mod 256), like a shell                    | uncaught `TypeError` with a full Node stack trace, exit 1 |
+| `run` throws `new Error("boom")` under `runMain` | prints `boom` on stderr and exits 1; stack only at debug level | full Node stack trace, exit 1                             |
 
 # Rules
 

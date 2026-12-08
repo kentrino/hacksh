@@ -13,8 +13,8 @@ After this is resolved, repeating a non-repeatable option follows one documented
 
 What a reader of the README and the call site predicts, compared with the current behavior:
 
-| Invocation | Expected | Actual |
-|---|---|---|
+| Invocation               | Expected                                                         | Actual                 |
+| ------------------------ | ---------------------------------------------------------------- | ---------------------- |
 | `pick --name a --name b` | `duplicate-option` usage error, exit 2, as with `--filter` twice | `name = "b"`, no error |
 
 # Rules

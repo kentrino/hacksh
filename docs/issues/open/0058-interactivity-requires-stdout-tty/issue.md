@@ -15,8 +15,8 @@ After this is resolved, piping the command's data output does not disable prompt
 
 What a reader of the README and the call site predicts, compared with the current behavior:
 
-| Invocation | Expected | Actual |
-|---|---|---|
+| Invocation                                       | Expected                                       | Actual                                                                               |
+| ------------------------------------------------ | ---------------------------------------------- | ------------------------------------------------------------------------------------ |
 | `release --token s3cr3t \| jq .` from a terminal | prompts still work because stdin is a terminal | the first `prompt.select` fails with `non-interactive`, exit 1, with no reason given |
 
 # Rules
