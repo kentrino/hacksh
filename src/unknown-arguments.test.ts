@@ -49,8 +49,8 @@ describe("unknown argument policy", () => {
       const command = defineCommand({
         name: "command",
         allowUnknownArgs,
-        run: ({ input }) => {
-          capture(input);
+        run: ({ rawArgs }) => {
+          capture(rawArgs);
         },
       });
       await runCommand(command, ["--", "--help", "--version", "a b", "--"], { printer });
@@ -68,8 +68,8 @@ describe("unknown argument policy", () => {
       name: "command",
       allowUnknownArgs: true,
       args: z.object({ positionals: z.tuple([z.string()]), known: z.boolean().default(false) }),
-      run: ({ args, input }) => {
-        capture({ args, input });
+      run: ({ args, rawArgs }) => {
+        capture({ args, rawArgs });
       },
     });
     await runCommand(command, ["--unknown", "first", "--known", "tail", "-x", "--", "last"], {
@@ -77,7 +77,7 @@ describe("unknown argument policy", () => {
     });
     expect(capture).toHaveBeenCalledWith({
       args: { positionals: ["first"], known: true },
-      input: {
+      rawArgs: {
         argv: ["--unknown", "first", "--known", "tail", "-x", "--", "last"],
         unknown: ["--unknown", "tail", "-x"],
         passthrough: ["last"],
@@ -88,8 +88,8 @@ describe("unknown argument policy", () => {
   it("inherits through several levels and allows children to override without mutation", async () => {
     const leaf = defineCommand({
       name: "command",
-      run: ({ input }) => {
-        expect(input.unknown).toEqual(["--extra"]);
+      run: ({ rawArgs }) => {
+        expect(rawArgs.unknown).toEqual(["--extra"]);
       },
     });
     const strict = defineCommand({ allowUnknownArgs: false, subCommands: { leaf } });
@@ -107,8 +107,8 @@ describe("unknown argument policy", () => {
   });
 
   it("validates parents independently of a permissive child", async () => {
-    const run = vi.fn(({ input }) => {
-      expect(input.unknown).toEqual(["--typo"]);
+    const run = vi.fn(({ rawArgs }) => {
+      expect(rawArgs.unknown).toEqual(["--typo"]);
     });
     const root = defineCommand({
       name: "command",
@@ -143,9 +143,29 @@ describe("unknown argument policy", () => {
     const command = defineCommand({ args: z.object({ value: z.string().default("ok") }) });
     await expect(parseArgs(command, ["--typo"])).rejects.toThrow(HackshValidationError);
     await expect(parseArgs({ ...command, allowUnknownArgs: true }, ["--typo"])).resolves.toEqual({
-      value: "ok",
+      args: { value: "ok" },
+      rawArgs: { argv: ["--typo"], unknown: ["--typo"], passthrough: [] },
     });
-    await expect(parseArgs(command, ["--", "--typo"])).resolves.toEqual({ value: "ok" });
+    await expect(parseArgs(command, ["--", "--typo"])).resolves.toEqual({
+      args: { value: "ok" },
+      rawArgs: { argv: ["--", "--typo"], unknown: [], passthrough: ["--typo"] },
+    });
+  });
+
+  it("keeps unknown tokens in order and passthrough separate in standalone parseArgs", async () => {
+    const command = defineCommand({
+      allowUnknownArgs: true,
+      args: z.object({ positionals: z.tuple([z.string()]), known: z.boolean().default(false) }),
+    });
+    const argv = ["--unknown", "first", "--known", "tail", "-x", "--", "last"];
+    const { args, rawArgs } = await parseArgs(command, argv);
+    expect(args).toEqual({ positionals: ["first"], known: true });
+    expect(rawArgs).toEqual({
+      argv,
+      unknown: ["--unknown", "tail", "-x"],
+      passthrough: ["last"],
+    });
+    expect(rawArgs.argv).not.toBe(argv);
   });
 
   it("rejects invalid policy definitions", () => {

@@ -1,6 +1,6 @@
 import { parseArgs as parseNodeArgs } from "node:util";
 import { safeParseAsync, type $ZodIssue, type output } from "zod/v4/core";
-import type { AnyCommandDef, CommandDef } from "./command.ts";
+import type { AnyCommandDef, CommandDef, RawArgs } from "./command.ts";
 import { assertUniqueConfigKeys, lookupConfigValue, type LoadedConfig } from "./config.ts";
 import {
   assertUniqueEnvNames,
@@ -963,25 +963,33 @@ export interface ParseArgsOptions {
   readonly config?: LoadedConfig;
 }
 
+/** Result of `parseArgs`: validated values and the raw argument tokens. */
+export interface ParseArgsResult<S extends ArgsSchema> {
+  args: output<S>;
+  rawArgs: RawArgs;
+}
+
 export async function parseArgs<S extends ArgsSchema>(
   command: CommandDef<S, Record<string, AnyCommandDef>, any>,
   argv: readonly string[],
   options?: ParseArgsOptions,
-): Promise<output<S>> {
+): Promise<ParseArgsResult<S>> {
   const envPath = commandEnvPath(command.name, []);
   if (options?.env !== undefined) {
     assertUniqueEnvNames([{ command, path: envPath }], { reserveRuntimeEnv: false });
   }
   if (options?.config !== undefined) assertUniqueConfigKeys(command);
-  return (
-    await parseCommandArgs(
-      command,
-      argv,
-      tokenizeCommandArgs(command, argv),
-      options?.env,
-      envPath,
-      undefined,
-      options?.config,
-    )
-  ).args;
+  const parsed = await parseCommandArgs(
+    command,
+    argv,
+    tokenizeCommandArgs(command, argv),
+    options?.env,
+    envPath,
+    undefined,
+    options?.config,
+  );
+  return {
+    args: parsed.args,
+    rawArgs: { argv: [...argv], unknown: parsed.extraArgs, passthrough: parsed.passthrough },
+  };
 }

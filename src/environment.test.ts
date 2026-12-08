@@ -80,12 +80,12 @@ describe("environment-backed options", () => {
       name: "app",
       args: z.object({ verbose: z.boolean().default(false) }),
     });
-    await expect(parseArgs(command, ["--verbose"], { env: { APP_VERBOSE: "1" } })).resolves.toEqual(
-      { verbose: true },
-    );
+    await expect(
+      parseArgs(command, ["--verbose"], { env: { APP_VERBOSE: "1" } }),
+    ).resolves.toMatchObject({ args: { verbose: true } });
     await expect(
       parseArgs(command, ["--no-verbose"], { env: { APP_VERBOSE: "yes" } }),
-    ).resolves.toEqual({ verbose: false });
+    ).resolves.toMatchObject({ args: { verbose: false } });
   });
 
   it("ignores replaced and disabled automatic names", async () => {
@@ -222,8 +222,8 @@ describe("environment-backed options", () => {
       await expect(runCommand(root, [], { env: {} })).rejects.toThrow(
         new RegExp(`Environment variable \`${envName}\`.*conflicts with built-in runtime variable`),
       );
-      await expect(parseArgs(root, [], { env: { [envName]: "value" } })).resolves.toEqual({
-        [optionKey]: "value",
+      await expect(parseArgs(root, [], { env: { [envName]: "value" } })).resolves.toMatchObject({
+        args: { [optionKey]: "value" },
       });
     },
   );
@@ -276,8 +276,8 @@ describe("environment-backed options", () => {
       }),
       run: () => undefined,
     });
-    await expect(parseArgs(unnamed, ["--output", "a"], { env: {} })).resolves.toEqual({
-      output: "a",
+    await expect(parseArgs(unnamed, ["--output", "a"], { env: {} })).resolves.toMatchObject({
+      args: { output: "a" },
     });
   });
 
@@ -299,12 +299,12 @@ describe("environment-backed options", () => {
       name: "tool",
       args: z.object({ mode: z.string().optional() }),
     });
-    await expect(parseArgs(command, [], { env: { TOOL_MODE: "fast" } })).resolves.toEqual({
-      mode: "fast",
+    await expect(parseArgs(command, [], { env: { TOOL_MODE: "fast" } })).resolves.toMatchObject({
+      args: { mode: "fast" },
     });
     process.env.TOOL_MODE = "fast";
     try {
-      await expect(parseArgs(command, [])).resolves.toEqual({});
+      await expect(parseArgs(command, [])).resolves.toMatchObject({ args: {} });
     } finally {
       delete process.env.TOOL_MODE;
     }

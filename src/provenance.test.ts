@@ -208,7 +208,7 @@ describe("explainCommand for a single segment", () => {
     });
     await expect(
       parseArgs(command, ["--profile", "from-cli", "out", "hidden"], { env, config }),
-    ).resolves.toMatchObject({ profile: "from-cli", port: 8080 });
+    ).resolves.toMatchObject({ args: { profile: "from-cli", port: 8080 } });
 
     const fromEnv = await explainCommand(command, ["out", "hidden"], { env, config });
     expect(byName(fromEnv.segments[0]!, "profile").source).toEqual({

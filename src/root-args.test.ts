@@ -124,8 +124,8 @@ describe("root args", () => {
     const leaf = defineCommand({
       args: z.object({ name: z.string() }),
       rootArgs: repoSchema,
-      run({ args, rootArgs, input }) {
-        seen(args, rootArgs, input);
+      run({ args, rootArgs, rawArgs }) {
+        seen(args, rootArgs, rawArgs);
       },
     });
     const mid = defineCommand({
@@ -321,8 +321,8 @@ describe("root args", () => {
       subCommands: {
         create: defineCommand({
           allowUnknownArgs: true,
-          run({ rootArgs, input }) {
-            seen(rootArgs, input.passthrough);
+          run({ rootArgs, rawArgs }) {
+            seen(rootArgs, rawArgs.passthrough);
           },
         }),
       },
@@ -934,8 +934,8 @@ describe("root args", () => {
       subCommands: {
         create: defineCommand({
           args: z.object({ positionals: z.tuple([z.string()]) }),
-          run({ args, rootArgs, input }) {
-            unknownSeen(args, rootArgs, input.unknown);
+          run({ args, rootArgs, rawArgs }) {
+            unknownSeen(args, rootArgs, rawArgs.unknown);
           },
         }),
       },

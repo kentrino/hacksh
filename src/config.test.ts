@@ -376,25 +376,19 @@ describe("config precedence", () => {
   it("uses CLI, then env, then project, then user, then the schema default", async () => {
     const config = layers({ profile: "project", port: 8080 }, { profile: "user" });
     await expect(parseArgs(command, [], { config })).resolves.toMatchObject({
-      profile: "project",
-      port: 8080,
-      ignored: "local",
+      args: { profile: "project", port: 8080, ignored: "local" },
     });
     await expect(
       parseArgs(command, [], { config: layers(undefined, { profile: "user" }) }),
-    ).resolves.toMatchObject({
-      profile: "user",
-    });
+    ).resolves.toMatchObject({ args: { profile: "user" } });
     await expect(
       parseArgs(command, [], { env: { HACKSH_CFG_PROFILE: "env" }, config }),
-    ).resolves.toMatchObject({ profile: "env" });
+    ).resolves.toMatchObject({ args: { profile: "env" } });
     await expect(
       parseArgs(command, ["--profile", "cli"], { env: { HACKSH_CFG_PROFILE: "env" }, config }),
-    ).resolves.toMatchObject({
-      profile: "cli",
-    });
+    ).resolves.toMatchObject({ args: { profile: "cli" } });
     await expect(parseArgs(command, [], { config: layers({}, {}) })).resolves.toMatchObject({
-      profile: "fallback",
+      args: { profile: "fallback" },
     });
   });
 
@@ -407,18 +401,14 @@ describe("config precedence", () => {
       unused: SECRET,
     });
     await expect(parseArgs(command, ["from-cli"], { config })).resolves.toMatchObject({
-      tag: ["a", "b"],
-      meta: { a: 1 },
-      positionals: ["from-cli"],
+      args: { tag: ["a", "b"], meta: { a: 1 }, positionals: ["from-cli"] },
     });
     await expect(parseArgs(command, ["from-cli", "--tag", "c"], { config })).resolves.toMatchObject(
-      {
-        tag: ["c"],
-      },
+      { args: { tag: ["c"] } },
     );
     await expect(
       parseArgs(command, ["from-cli", "--meta", '{"a":2}'], { config }),
-    ).resolves.toMatchObject({ meta: { a: 2 } });
+    ).resolves.toMatchObject({ args: { meta: { a: 2 } } });
     expect(JSON.stringify(await parseArgs(command, ["from-cli"], { config }))).not.toContain(
       SECRET,
     );
@@ -427,7 +417,7 @@ describe("config precedence", () => {
   it("reads a custom key path and labels a bad config value with its file", async () => {
     await expect(
       parseArgs(command, [], { config: layers({ auth: { token: "t" } }) }),
-    ).resolves.toMatchObject({ token: "t" });
+    ).resolves.toMatchObject({ args: { token: "t" } });
     const invalid = await parseArgs(command, [], {
       config: layers({ profile: 1, unused: SECRET }),
     }).catch((error: unknown) => error);

@@ -69,7 +69,7 @@ describe("command routing", () => {
         index + 1,
         expect.objectContaining({
           args: { name },
-          input: expect.objectContaining({ argv: ["--name", name] }),
+          rawArgs: expect.objectContaining({ argv: ["--name", name] }),
         }),
       );
     }
@@ -529,7 +529,7 @@ describe("help and version", () => {
     });
     await expect(runCommand(root, ["child", "--version"])).resolves.toBe(0);
     expect(childRun).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ input: expect.objectContaining({ unknown: ["--version"] }) }),
+      expect.objectContaining({ rawArgs: expect.objectContaining({ unknown: ["--version"] }) }),
     );
   });
 
@@ -540,7 +540,7 @@ describe("help and version", () => {
     await expect(runCommand(root, ["--", "--help", "-v"])).resolves.toBe(0);
     expect(rootRun).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
-        input: expect.objectContaining({ passthrough: ["--help", "-v"] }),
+        rawArgs: expect.objectContaining({ passthrough: ["--help", "-v"] }),
       }),
     );
     expect(log).not.toHaveBeenCalled();
@@ -554,7 +554,7 @@ describe("help and version", () => {
     await expect(runCommand(withChild, ["child", "--", "--help", "-v"])).resolves.toBe(0);
     expect(childRun).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
-        input: expect.objectContaining({ passthrough: ["--help", "-v"] }),
+        rawArgs: expect.objectContaining({ passthrough: ["--help", "-v"] }),
       }),
     );
     expect(log).not.toHaveBeenCalled();

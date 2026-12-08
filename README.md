@@ -305,17 +305,17 @@ those directories. Spreading the context with `{ ...ctx }` preserves `paths`.
 
 A command rejects unknown options and excess positional arguments before its `run` handler or
 schema transforms execute. For ordinary commands, declare the accepted arguments in `args`;
-there is no need to inspect `input.unknown` manually. Errors are `HackshValidationError` instances,
+there is no need to inspect `rawArgs.unknown` manually. Errors are `HackshValidationError` instances,
 with each rejected token in `issues[].arg`.
 
-Everything after `--` is always collected unchanged in `input.passthrough`, independently of this policy.
+Everything after `--` is always collected unchanged in `rawArgs.passthrough`, independently of this policy.
 Use that explicit boundary when forwarding arguments to another executable:
 
 ```ts
 const forward = defineCommand({
   name: "git-forward",
-  async run({ exec, input, output }) {
-    const { stdout } = await exec("git", input.passthrough);
+  async run({ exec, rawArgs, output }) {
+    const { stdout } = await exec("git", rawArgs.passthrough);
     output.println(stdout);
   },
 });
@@ -327,22 +327,23 @@ For a wrapper that also accepts undeclared arguments before `--`, set `allowUnkn
 ```ts
 const wrapper = defineCommand({
   allowUnknownArgs: true,
-  async run({ input, exec }) {
-    await exec("some-tool", [...input.unknown, ...input.passthrough]);
+  async run({ rawArgs, exec }) {
+    await exec("some-tool", [...rawArgs.unknown, ...rawArgs.passthrough]);
   },
 });
 ```
 
-`input.unknown` preserves the order of unknown option tokens and excess positional values. Unknown
+`rawArgs.unknown` preserves the order of unknown option tokens and excess positional values. Unknown
 options do not consume a following value: if the schema has an unfilled positional slot, that
 value fills it. Known options are still parsed and validated. Use `--` when a child's arguments
-must not be interpreted by this command. A handler that does not use `input.passthrough` ignores those
-arguments; commands that require rejecting them can check `input.passthrough.length` explicitly.
+must not be interpreted by this command. A handler that does not use `rawArgs.passthrough` ignores those
+arguments; commands that require rejecting them can check `rawArgs.passthrough.length` explicitly.
 
 `allowUnknownArgs` defaults to `false`, inherits down the selected subcommand route, and can be
 overridden by each child. A child's setting does not change validation of its parent's arguments.
 Definitions are not mutated, so reusing a child under another root does not retain inherited settings.
 Standalone `parseArgs` uses the supplied command's setting and does not resolve a parent route.
+Its result carries the same `rawArgs.unknown` and `rawArgs.passthrough` tokens.
 
 Once routing succeeds, help and root version output take precedence over argument validation,
 including unknown arguments. Routing errors such as an unknown subcommand still fail. A child's
@@ -397,9 +398,10 @@ own `--help` output remains available. If every subcommand is hidden, help keeps
 Every `run` handler receives a `CommandContext` with:
 
 - `args` — validated output inferred from the command's `args` schema.
-- `input` — the raw selected command segment (`argv`), accepted unknown tokens (`unknown`), and
-  tokens after `--` (`passthrough`). For a routed child, `input.argv` excludes root options and
-  subcommand names.
+- `rawArgs` — the unparsed CLI argument tokens (`RawArgs`): the selected command segment (`argv`),
+  accepted unknown tokens (`unknown`), and tokens after `--` (`passthrough`). For a routed child,
+  `rawArgs.argv` excludes root options and subcommand names. This is not standard input (`stdin`)
+  or prompt input.
 - `rootArgs`. The root command's named options, without positional arguments. Every command in the
   run receives that value. Omit the `rootArgs` schema to type it as `unknown`. Set `rootArgs` to
   the root schema to infer the named output.
@@ -1148,8 +1150,10 @@ Wrappers can import `resolveTerminalMode` from `hacksh/printer`. It accepts
 ### Standalone parsing and help
 
 For parsing and usage rendering without execution, use the composition APIs. `parseArgs`
-parses exactly the supplied command definition and argument segment, returns its schema output only,
-and throws `HackshValidationError` on failure. It remains asynchronous to support async Zod
+parses exactly the supplied command definition and argument segment and resolves to a
+`ParseArgsResult`: `args` is the schema output, and `rawArgs` has the same shape as `ctx.rawArgs`
+(`argv` is a copy of the supplied segment, `unknown` holds tokens kept by `allowUnknownArgs: true`,
+and `passthrough` holds tokens after `--`). It throws `HackshValidationError` on failure. It remains asynchronous to support async Zod
 refinements and transformations. It does not route subcommands, act on help or version tokens, or
 bypass validation; callers that resolve commands themselves must pass the selected command and
 its segment. `renderUsage` returns a string synchronously with no output side effects. `showUsage`
@@ -1209,9 +1213,10 @@ command. Calling `describeCommandTree` on a subcommand treats that subcommand as
 import { parseArgs, renderUsage, showUsage } from "hacksh";
 import { createPrettyPrinter } from "hacksh/printer";
 
-const args = await parseArgs(main, ["42", "--repo", "owner/repo"]);
+const { args, rawArgs } = await parseArgs(main, ["42", "--repo", "owner/repo", "--", "-v"]);
 // args is inferred from the schema as:
 // { positionals: [string]; repo?: string }
+// rawArgs.passthrough is ["-v"]
 
 const text: string = renderUsage(main); // does not write output
 await showUsage(main, {

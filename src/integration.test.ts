@@ -47,14 +47,14 @@ describe("consumer-equivalent commands", () => {
       name: "command",
       args: z.object({ path: z.string().optional(), focus: z.boolean().default(true) }),
       allowUnknownArgs: true,
-      run: ({ args, input }) => {
-        capture({ args, input });
+      run: ({ args, rawArgs }) => {
+        capture({ args, rawArgs });
       },
     });
     await runCommand(command, ["--path", ".", "--no-focus", "--model=o3", "--", "--sandbox"]);
     expect(capture).toHaveBeenCalledWith({
       args: { path: ".", focus: false },
-      input: {
+      rawArgs: {
         argv: ["--path", ".", "--no-focus", "--model=o3", "--", "--sandbox"],
         unknown: ["--model=o3"],
         passthrough: ["--sandbox"],
@@ -71,8 +71,8 @@ describe("consumer-equivalent commands", () => {
       subCommands: {
         new: defineCommand({
           args: z.object({ name: z.string() }),
-          run: ({ args, input }) => {
-            capture({ args, input });
+          run: ({ args, rawArgs }) => {
+            capture({ args, rawArgs });
           },
         }),
       },
@@ -81,7 +81,7 @@ describe("consumer-equivalent commands", () => {
     await runCommand(command, ["--repo", "x", "new", "--name", "feature"]);
     expect(capture).toHaveBeenCalledWith({
       args: { name: "feature" },
-      input: { argv: ["--name", "feature"], unknown: [], passthrough: [] },
+      rawArgs: { argv: ["--name", "feature"], unknown: [], passthrough: [] },
     });
     expect(parentRun).not.toHaveBeenCalled();
   });
@@ -111,14 +111,14 @@ describe("consumer-equivalent commands", () => {
       name: "command",
       args: z.object({ positionals: z.tuple([z.string(), z.string().optional()]) }),
       allowUnknownArgs: true,
-      run: ({ args, input }) => {
-        capture({ args, input });
+      run: ({ args, rawArgs }) => {
+        capture({ args, rawArgs });
       },
     });
     await runCommand(command, ["a", "b", "c"]);
     expect(capture).toHaveBeenCalledWith({
       args: { positionals: ["a", "b"] },
-      input: { argv: ["a", "b", "c"], unknown: ["c"], passthrough: [] },
+      rawArgs: { argv: ["a", "b", "c"], unknown: ["c"], passthrough: [] },
     });
   });
 
@@ -142,14 +142,14 @@ describe("consumer-equivalent commands", () => {
       name: "command",
       args,
       allowUnknownArgs: true,
-      run: ({ args: parsed, input }) => {
-        capture({ parsed, input });
+      run: ({ args: parsed, rawArgs }) => {
+        capture({ parsed, rawArgs });
       },
     });
     await runCommand(command, ["fixed", "one", "two", "--extra", "--", "tail"]);
     expect(capture).toHaveBeenCalledWith({
       parsed: { positionals: ["fixed", "one", "two"] },
-      input: {
+      rawArgs: {
         argv: ["fixed", "one", "two", "--extra", "--", "tail"],
         unknown: ["--extra"],
         passthrough: ["tail"],

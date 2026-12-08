@@ -33,4 +33,4 @@ What a reader of the README and the call site predicts, compared with the curren
 - `src/parser.ts` — `parseArgs`, `parseCommandArgs`
 - `src/run.ts` — `explainCommand`
 - `README.md` — composition APIs
-- `docs/issues/open/0050-rename-context-input/issue.md`
+- `docs/issues/closed/0050-rename-context-input/issue.md`

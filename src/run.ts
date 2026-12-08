@@ -344,7 +344,7 @@ async function executeCommand<Data>(
       }),
     args: parsed.args,
     rootArgs,
-    input: {
+    rawArgs: {
       argv: resolved.rawArgs,
       unknown: parsed.extraArgs,
       passthrough: parsed.passthrough,

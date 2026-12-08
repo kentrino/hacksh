@@ -38,6 +38,8 @@ import {
   type NamedCommandDef,
   type RootCommandDef,
   type CommandContext,
+  type ParseArgsResult,
+  type RawArgs,
   type LoadedConfig,
   type ShowUsageOptions,
   type UsageOptionSummary,
@@ -309,28 +311,29 @@ describe("public command execution API", () => {
       args: z.object({ count: z.coerce.number() }),
       run(context) {
         expectTypeOf(context.args).toEqualTypeOf<{ count: number }>();
-        expectTypeOf(context.input).toEqualTypeOf<{
+        expectTypeOf(context.rawArgs).toEqualTypeOf<RawArgs>();
+        expectTypeOf<RawArgs>().toEqualTypeOf<{
           argv: string[];
           unknown: string[];
           passthrough: string[];
         }>();
         expectTypeOf<
-          Extract<keyof typeof context, "cmd" | "rawArgs" | "extraArgs" | "passthrough">
+          Extract<keyof typeof context, "cmd" | "input" | "extraArgs" | "passthrough">
         >().toEqualTypeOf<never>();
-        captured = { args: context.args, input: context.input };
+        captured = { args: context.args, rawArgs: context.rawArgs };
       },
     });
     const argv = ["--count", "2", "--unknown", "--", "--forwarded"];
     await expect(runCommand(command, argv)).resolves.toBe(0);
     expect(captured).toEqual({
       args: { count: 2 },
-      input: { argv, unknown: ["--unknown"], passthrough: ["--forwarded"] },
+      rawArgs: { argv, unknown: ["--unknown"], passthrough: ["--forwarded"] },
     });
   });
 });
 
 describe("public parsing API", () => {
-  it("returns only validated zod output and awaits async validation", async () => {
+  it("returns validated zod output under args and awaits async validation", async () => {
     const command = defineCommand({
       args: z.object({
         count: z.coerce.number().transform(async (value) => value * 2),
@@ -338,8 +341,18 @@ describe("public parsing API", () => {
       }),
     });
     const parsed = parseArgs(command, ["--count", "3"]);
-    expectTypeOf(parsed).toEqualTypeOf<Promise<{ count: number; label: string }>>();
-    await expect(parsed).resolves.toEqual({ count: 6, label: "default" });
+    expectTypeOf(parsed).toEqualTypeOf<
+      Promise<ParseArgsResult<NonNullable<typeof command.args>>>
+    >();
+    expectTypeOf<Awaited<typeof parsed>["args"]>().toEqualTypeOf<{
+      count: number;
+      label: string;
+    }>();
+    expectTypeOf<Awaited<typeof parsed>["rawArgs"]>().toEqualTypeOf<RawArgs>();
+    await expect(parsed).resolves.toEqual({
+      args: { count: 6, label: "default" },
+      rawArgs: { argv: ["--count", "3"], unknown: [], passthrough: [] },
+    });
   });
 
   it("infers zod/mini output and throws existing validation errors", async () => {
@@ -347,8 +360,8 @@ describe("public parsing API", () => {
       args: mini.object({ value: mini._default(mini.string(), "mini") }),
     });
     const parsed = parseArgs(command, []);
-    expectTypeOf(parsed).toEqualTypeOf<Promise<{ value: string }>>();
-    await expect(parsed).resolves.toEqual({ value: "mini" });
+    expectTypeOf<Awaited<typeof parsed>["args"]>().toEqualTypeOf<{ value: string }>();
+    await expect(parsed).resolves.toMatchObject({ args: { value: "mini" } });
 
     const invalid = defineCommand({ args: z.object({ count: z.coerce.number() }) });
     await expect(parseArgs(invalid, ["--count", "bad"])).rejects.toBeInstanceOf(
@@ -381,13 +394,18 @@ describe("public parsing API", () => {
     });
 
     await expect(parseArgs(root, ["child", "--value", "selected"])).resolves.toEqual({
-      rootValue: "root",
+      args: { rootValue: "root" },
+      rawArgs: {
+        argv: ["child", "--value", "selected"],
+        unknown: ["child", "--value", "selected"],
+        passthrough: [],
+      },
     });
-    await expect(parseArgs(root, ["unknown", "--value", "ignored"])).resolves.toEqual({
-      rootValue: "root",
+    await expect(parseArgs(root, ["unknown", "--value", "ignored"])).resolves.toMatchObject({
+      args: { rootValue: "root" },
     });
-    await expect(parseArgs(child, ["--value", "selected"])).resolves.toEqual({
-      value: "selected",
+    await expect(parseArgs(child, ["--value", "selected"])).resolves.toMatchObject({
+      args: { value: "selected" },
     });
     expect(childRun).not.toHaveBeenCalled();
   });
@@ -402,12 +420,19 @@ describe("public parsing API", () => {
     await expect(parseArgs(command, ["--version"])).rejects.toBeInstanceOf(HackshValidationError);
   });
 
-  it("honors the separator while returning only schema output", async () => {
+  it("honors the separator and returns arguments after it as passthrough", async () => {
     const command = defineCommand({ args: z.object({ value: z.string() }) });
 
     await expect(
       parseArgs(command, ["--value", "before", "--", "--value", "after"]),
-    ).resolves.toEqual({ value: "before" });
+    ).resolves.toEqual({
+      args: { value: "before" },
+      rawArgs: {
+        argv: ["--value", "before", "--", "--value", "after"],
+        unknown: [],
+        passthrough: ["--value", "after"],
+      },
+    });
     await expect(parseArgs(command, ["--", "--value", "after"])).rejects.toBeInstanceOf(
       HackshValidationError,
     );
@@ -439,8 +464,8 @@ describe("readonly argv", () => {
 
     await expect(runCommand(command, argv)).resolves.toBe(0);
     await expect(runCommand(command, mutable)).resolves.toBe(0);
-    await expect(parseArgs(command, argv)).resolves.toEqual({ dryRun: true });
-    await expect(parseArgs(command, mutable)).resolves.toEqual({ dryRun: true });
+    await expect(parseArgs(command, argv)).resolves.toMatchObject({ args: { dryRun: true } });
+    await expect(parseArgs(command, mutable)).resolves.toMatchObject({ args: { dryRun: true } });
     await expect(runTestCommand(command, argv)).resolves.toMatchObject({ exitCode: 0 });
     await expect(runTestCommand(command, mutable)).resolves.toMatchObject({ exitCode: 0 });
     const initialExitCode = process.exitCode;
@@ -455,14 +480,14 @@ describe("readonly argv", () => {
     expect(mutable).toEqual(["--dry-run"]);
   });
 
-  it("passes a copy of argv to the command input", async () => {
+  it("passes a copy of argv to the command rawArgs", async () => {
     let received: string[] | undefined;
     const command = defineCommand({
       name: "command",
       allowUnknownArgs: true,
-      run: ({ input }) => {
-        received = input.argv;
-        input.argv.push("--changed");
+      run: ({ rawArgs }) => {
+        received = rawArgs.argv;
+        rawArgs.argv.push("--changed");
         return 0;
       },
     });

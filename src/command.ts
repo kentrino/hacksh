@@ -19,6 +19,16 @@ import {
   type EmptyArgs,
 } from "./schema.ts";
 
+/** Unparsed CLI argument tokens. Not standard input (`ctx.stdin`) or prompt input. */
+export interface RawArgs {
+  /** Argv tokens owned by this command. */
+  argv: string[];
+  /** Unknown options and excess positionals kept when `allowUnknownArgs` is true. */
+  unknown: string[];
+  /** Arguments after `--`. */
+  passthrough: string[];
+}
+
 export interface CommandContext<S extends ArgsSchema, Data = unknown, Root = unknown> {
   command: CommandDef<S>;
   /** Subcommand keys from the invocation root to this command. Empty at the root. */
@@ -34,11 +44,7 @@ export interface CommandContext<S extends ArgsSchema, Data = unknown, Root = unk
   args: output<S>;
   /** Named options parsed for the root command. Positional arguments are omitted. */
   rootArgs: Root;
-  input: {
-    argv: string[];
-    unknown: string[];
-    passthrough: string[];
-  };
+  rawArgs: RawArgs;
   output: Output;
   logger: Logger;
   prompt: Prompter;
@@ -72,7 +78,7 @@ export interface CommandDef<
   version?: string;
   description?: string;
   hidden?: boolean;
-  /** Keep unknown options and excess positionals in input.unknown. Inherits from the parent; defaults to false. */
+  /** Keep unknown options and excess positionals in rawArgs.unknown. Inherits from the parent; defaults to false. */
   allowUnknownArgs?: boolean;
   args?: S;
   /** Root schema this command reads. Omit it to type `ctx.rootArgs` as `unknown`. */

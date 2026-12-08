@@ -466,8 +466,8 @@ describe("validation issue reasons", () => {
     const permissive = defineCommand({
       name: "command",
       allowUnknownArgs: true,
-      run: ({ input }) => {
-        expect(input.unknown).toEqual(["--token=secret"]);
+      run: ({ rawArgs }) => {
+        expect(rawArgs.unknown).toEqual(["--token=secret"]);
         return 0;
       },
     });

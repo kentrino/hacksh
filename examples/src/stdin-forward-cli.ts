@@ -77,7 +77,7 @@ export const stdinForwardCli = defineCommand({
     }),
     "allow-unknown-args": defineCommand({
       description:
-        "Demonstrate allowUnknownArgs: true with input.unknown and input.passthrough (--)",
+        "Demonstrate allowUnknownArgs: true with rawArgs.unknown and rawArgs.passthrough (--)",
       allowUnknownArgs: true,
       args: z.object({
         prefix: z
@@ -85,13 +85,13 @@ export const stdinForwardCli = defineCommand({
           .default("forwarded")
           .meta({ alias: "p", valueName: "LABEL", description: "Known option parsed by hacksh" }),
       }),
-      run({ args, input, logger, output }) {
+      run({ args, rawArgs, logger, output }) {
         logger.info("Forwarding arguments with prefix {prefix}", { prefix: args.prefix });
         output.json({
           prefix: args.prefix,
-          argv: input.argv,
-          unknown: input.unknown,
-          passthrough: input.passthrough,
+          argv: rawArgs.argv,
+          unknown: rawArgs.unknown,
+          passthrough: rawArgs.passthrough,
         });
       },
     }),
