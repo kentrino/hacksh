@@ -90,7 +90,7 @@ async function verifyConsumer(label, execute) {
     phaseTwoBehavior.stdout.trim() ===
       JSON.stringify({
         args: { enabled: false, repo: "owner/repo", positionals: ["ONE", "TWO"] },
-        input: {
+        rawArgs: {
           argv: ["--no-enabled", "-Qowner/repo", "one", "two", "--unknown=value", "--", "--help"],
           unknown: ["--unknown=value"],
           passthrough: ["--help"],
