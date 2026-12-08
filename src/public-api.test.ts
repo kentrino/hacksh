@@ -36,6 +36,7 @@ import {
   type RunMainOptions,
   type CommandDef,
   type NamedCommandDef,
+  type RootCommandDef,
   type CommandContext,
   type LoadedConfig,
   type ShowUsageOptions,
@@ -186,6 +187,20 @@ describe("public command execution API", () => {
     const emptyHelp = runCommand(empty, ["--help"], { printer });
     expectTypeOf(emptyHelp).toEqualTypeOf<Promise<number>>();
     await expect(emptyHelp).resolves.toBe(0);
+  });
+
+  it("accepts roots annotated with the exported RootCommandDef type", async () => {
+    const start = (root: RootCommandDef) => runCommand(root, []);
+    const root: RootCommandDef = defineCommand({ name: "tool", run: () => 4 });
+    await expect(start(root)).resolves.toBe(4);
+    const withRootArgs = defineCommand({
+      name: "tool",
+      args: z.object({ verbose: z.boolean().optional() }),
+      rootArgs: z.object({ verbose: z.boolean().optional() }),
+    });
+    // @ts-expect-error A root that sets rootArgs is not a RootCommandDef.
+    const rejected: RootCommandDef = withRootArgs;
+    void rejected;
   });
 
   it("accepts ordinary annotated and satisfies handlers with validated arguments", async () => {

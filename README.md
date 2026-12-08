@@ -962,10 +962,12 @@ to `unknown`. `defineCommandWith<Data>()` types that value as `Data` for each `r
 `runMain` call. The fourth type parameter is the root named options required by descendant
 `rootArgs` schemas. `runCommand`, `runMain`, and `runTestCommand` accept a root command only when
 its own named options satisfy that parameter. When the definition sets a string `name`,
-`defineCommand` returns `NamedCommandDef`, which keeps `name: string`; the four entry points accept
-only a `NamedCommandDef` root, so a root without `name` is a type error as well as a runtime
-`TypeError`. A root that sets `rootArgs` is also a type error (and throws `TypeError` at runtime): only
-the root's `args` define root options. `runCommand(command, argv, options)` returns
+`defineCommand` returns `NamedCommandDef`, which keeps `name: string`. The four entry points accept
+only a `RootCommandDef` root: a `NamedCommandDef` without `rootArgs`. A root without `name` is a type
+error as well as a runtime `TypeError`. A root that sets `rootArgs` is also a type error (and throws
+`TypeError` at runtime): only the root's `args` define root options. Because `NamedCommandDef`
+allows `rootArgs`, a value annotated as `NamedCommandDef` is not accepted; annotate roots with the
+exported `RootCommandDef` type instead. `runCommand(command, argv, options)` returns
 `Promise<number>`: an integer exit code from 0 through 255, with `undefined`, help, version, and
 execution without a handler normalized to 0. Invalid return values reject with `TypeError`.
 Thrown exceptions, argument errors, and output failures reject the promise. `runCommand` never

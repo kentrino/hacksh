@@ -96,8 +96,9 @@ export interface NamedCommandDef<
 }
 
 /**
- * Internal root type for the four entry points.
+ * Root type accepted by `runCommand`, `runMain`, `runTestCommand`, and `explainCommand`.
  * A named command without `rootArgs` is assignable. One that sets `rootArgs` is not.
+ * Annotate roots with this type rather than `NamedCommandDef`, whose `rootArgs` may be set.
  */
 export type RootCommandDef<
   S extends ArgsSchema = EmptyArgs,

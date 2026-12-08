@@ -5,6 +5,7 @@ export type {
   DefineCommand,
   NamedCommandDef,
   ResolvedRootNamedArgs,
+  RootCommandDef,
 } from "./command.ts";
 export {
   HackshConfigError,
