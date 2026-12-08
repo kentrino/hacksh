@@ -1,5 +1,6 @@
 import { describe, expect, expectTypeOf, it } from "vite-plus/test";
 import { z } from "zod";
+import * as mini from "zod/mini";
 import { defineCommand } from "./index.ts";
 
 describe("defineCommand", () => {
@@ -151,7 +152,60 @@ describe("defineCommand", () => {
         subCommands: { sub: {} },
       }),
     ).not.toThrow();
+    expect(() =>
+      defineCommand({
+        args: z
+          .object({ positionals: z.tuple([z.string()]) })
+          .meta({ description: "Hybrid args" })
+          .describe("Hybrid args"),
+        subCommands: { sub: {} },
+      }),
+    ).not.toThrow();
+    expect(() =>
+      defineCommand({
+        args: mini
+          .object({ positionals: mini.tuple([mini.string()]) })
+          .check(mini.meta({ description: "Mini hybrid args" })),
+        subCommands: { sub: {} },
+      }),
+    ).not.toThrow();
+    expect(() =>
+      defineCommand({
+        args: z.object({ positionals: z.tuple([z.string()]) }).refine(() => true),
+        subCommands: {},
+      }),
+    ).not.toThrow();
   });
+
+  it.each([
+    ["refine", z.object({ positionals: z.tuple([z.string()]) }).refine(() => true)],
+    ["superRefine", z.object({ positionals: z.tuple([z.string()]) }).superRefine(() => {})],
+    ["transform", z.object({ positionals: z.tuple([z.string()]) }).transform((value) => value)],
+    [
+      "pipe",
+      z
+        .object({ positionals: z.tuple([z.string()]) })
+        .pipe(z.object({ positionals: z.tuple([z.string()]) })),
+    ],
+    [
+      "zod/mini check",
+      mini.object({ positionals: mini.tuple([mini.string()]) }).check(mini.refine(() => true)),
+    ],
+  ])(
+    "rejects object-level %s on commands combining positionals and subCommands",
+    (_label, args) => {
+      expect(() =>
+        defineCommand({
+          args: args as never,
+          subCommands: { sub: {} },
+        }),
+      ).toThrow(
+        new TypeError(
+          "A command with both positional arguments and subcommands cannot use object-level schema checks or transforms",
+        ),
+      );
+    },
+  );
 
   it("accepts repeatable scalars and single JSON objects", () => {
     const all = z.literal("all");

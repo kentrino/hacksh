@@ -1,8 +1,6 @@
-import { types as nodeTypes } from "node:util";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
 import * as mini from "zod/mini";
-import { safeParseAsync } from "zod/v4/core";
 import {
   defineCommand,
   describeCommandTree,
@@ -13,7 +11,6 @@ import {
   runCommand,
   summarizeUsage,
 } from "./index.ts";
-import { omitPositionals } from "./schema.ts";
 import { runTestCommand } from "./testing.ts";
 
 function buildUshoCli(onRun: (event: Record<string, unknown>) => void) {
@@ -440,254 +437,65 @@ describe("positionals with subCommands", () => {
     });
   });
 
-  it("runs object-level refinements, transforms, and zod/mini checks on parent descent", async () => {
-    const refined = defineCommand({
+  it("supports field-level checks/transforms and tuple refinements on hybrid commands", async () => {
+    const calls: unknown[] = [];
+    const rootSchema = z.object({
+      env: z
+        .string()
+        .default("dev")
+        .refine((value) => value !== "forbidden", { message: "forbidden env" })
+        .transform((value) => value.toUpperCase()),
+      positionals: z
+        .tuple([z.string().meta({ title: "TARGET" })])
+        .refine(([target]) => target !== "blocked", { message: "blocked target" }),
+    });
+    const root = defineCommand({
       name: "tool",
-      args: z
-        .object({
-          x: z.string().optional(),
-          y: z.string().optional(),
-          positionals: z.tuple([z.string()]),
-        })
-        .refine((v) => !(v.x && v.y), { message: "x and y exclusive", path: ["x"] }),
-      subCommands: { sub: defineCommand({ run() {} }) },
-      run() {},
+      args: rootSchema,
+      subCommands: {
+        sub: defineCommand({
+          rootArgs: rootSchema,
+          run({ rootArgs }) {
+            calls.push({ cmd: "sub", rootArgs });
+          },
+        }),
+      },
+      run({ args, rootArgs }) {
+        calls.push({ cmd: "root", args, rootArgs });
+      },
     });
 
-    const fallbackFail = await runTestCommand(refined, ["target", "--x", "1", "--y", "2"]);
-    expect(fallbackFail.exitCode).toBe(2);
-    expect(fallbackFail.error).toBeInstanceOf(HackshValidationError);
-    expect(fallbackFail.error).toMatchObject({
-      issues: [{ arg: "--x", option: "x", message: "x and y exclusive" }],
-    });
-
-    const descentFail = await runTestCommand(refined, ["--x", "1", "--y", "2", "sub"]);
-    expect(descentFail.exitCode).toBe(2);
-    expect(descentFail.error).toBeInstanceOf(HackshValidationError);
-    expect(descentFail.error).toMatchObject({
-      route: { commandPath: [] },
-      issues: [{ arg: "--x", option: "x", message: "x and y exclusive" }],
-    });
-
-    const explained = await explainCommand(refined, ["--x", "1", "--y", "2", "sub"], { env: {} });
-    expect(explained.ok).toBe(false);
-    expect(explained.issues).toMatchObject([
-      { arg: "--x", option: "x", message: "x and y exclusive" },
+    await expect(runCommand(root, ["app", "--env", "prod"])).resolves.toBe(0);
+    await expect(runCommand(root, ["sub", "--env", "staging"])).resolves.toBe(0);
+    expect(calls).toEqual([
+      { cmd: "root", args: { env: "PROD", positionals: ["app"] }, rootArgs: { env: "PROD" } },
+      { cmd: "sub", rootArgs: { env: "STAGING" } },
     ]);
 
-    await expect(runCommand(refined, ["--x", "1", "sub"])).resolves.toBe(0);
-
-    const seen: unknown[] = [];
-    const transformed = defineCommand({
-      name: "tool",
-      args: z
-        .object({
-          env: z.string().default("dev"),
-          positionals: z.tuple([z.string()]),
-        })
-        .transform((v) => ({ ...v, env: v.env.toUpperCase() })) as never,
-      subCommands: {
-        sub: defineCommand({
-          run({ rootArgs }) {
-            seen.push(rootArgs);
-          },
-        }),
-      },
-      run() {},
+    const blockedTarget = await runTestCommand(root, ["blocked"]);
+    expect(blockedTarget.exitCode).toBe(2);
+    expect(blockedTarget.error).toBeInstanceOf(HackshValidationError);
+    expect(blockedTarget.error).toMatchObject({
+      issues: [{ message: "blocked target" }],
     });
-    await expect(runCommand(transformed, ["sub"])).resolves.toBe(0);
-    expect(seen).toEqual([{ env: "DEV" }]);
 
-    const miniRefined = defineCommand({
-      name: "mini-tool",
-      args: mini
-        .object({
-          x: mini.optional(mini.string()),
-          y: mini.optional(mini.string()),
-          positionals: mini.tuple([mini.string()]),
-        })
-        .check(mini.refine((v) => !(v.x && v.y), { message: "mini exclusive", path: ["x"] })),
-      subCommands: { sub: defineCommand({ run() {} }) },
-      run() {},
+    const forbiddenDirect = await runTestCommand(root, ["app", "--env", "forbidden"]);
+    expect(forbiddenDirect.exitCode).toBe(2);
+    expect(forbiddenDirect.error).toBeInstanceOf(HackshValidationError);
+    expect(forbiddenDirect.error).toMatchObject({
+      issues: [{ arg: "--env", option: "env", message: "forbidden env" }],
     });
-    const miniFail = await runTestCommand(miniRefined, ["--x", "1", "--y", "2", "sub"]);
-    expect(miniFail.exitCode).toBe(2);
-    expect(miniFail.error).toBeInstanceOf(HackshValidationError);
-    expect(miniFail.error).toMatchObject({
+
+    const forbiddenDescent = await runTestCommand(root, ["sub", "--env", "forbidden"]);
+    expect(forbiddenDescent.exitCode).toBe(2);
+    expect(forbiddenDescent.error).toBeInstanceOf(HackshValidationError);
+    expect(forbiddenDescent.error).toMatchObject({
       route: { commandPath: [] },
-      issues: [{ arg: "--x", option: "x", message: "mini exclusive" }],
-    });
-    await expect(runCommand(miniRefined, ["--x", "1", "sub"])).resolves.toBe(0);
-  });
-
-  it("skips object-level refinements and transforms that read positionals on descent", async () => {
-    const refined = defineCommand({
-      name: "tool",
-      args: z
-        .object({
-          force: z.boolean().default(false),
-          positionals: z.tuple([z.string()]),
-        })
-        .refine((v) => v.positionals[0] !== "prod" || v.force, {
-          message: "prod needs --force",
-          path: ["positionals", 0],
-        }),
-      subCommands: { sub: defineCommand({ run() {} }) },
-      run() {},
+      issues: [{ arg: "--env", option: "env", message: "forbidden env" }],
     });
 
-    const prodFail = await runTestCommand(refined, ["prod"]);
-    expect(prodFail.exitCode).toBe(2);
-    expect(prodFail.error).toBeInstanceOf(HackshValidationError);
-    expect(prodFail.error).toMatchObject({
-      issues: [{ arg: "<ARG1>", message: "prod needs --force" }],
-    });
-    await expect(runCommand(refined, ["dev"])).resolves.toBe(0);
-    await expect(runCommand(refined, ["sub"])).resolves.toBe(0);
-
-    const explained = await explainCommand(refined, ["sub"], { env: {} });
+    const explained = await explainCommand(root, ["sub", "--env", "staging"], { env: {} });
     expect(explained.ok).toBe(true);
     expect(explained.issues).toEqual([]);
-
-    const defensive = defineCommand({
-      name: "tool",
-      args: z
-        .object({
-          force: z.boolean().default(false),
-          positionals: z.tuple([z.string()]),
-        })
-        .refine((v) => (v.positionals?.length ?? 0) > 0 || v.force, {
-          message: "need target or --force",
-          path: ["positionals"],
-        }),
-      subCommands: { sub: defineCommand({ run() {} }) },
-      run() {},
-    });
-    await expect(runCommand(defensive, ["sub"])).resolves.toBe(0);
-
-    const seen: unknown[] = [];
-    const transformed = defineCommand({
-      name: "tool",
-      args: z
-        .object({
-          env: z.string().default("dev"),
-          positionals: z.tuple([z.string()]),
-        })
-        .transform((v) => ({ ...v, target: v.positionals[0].toUpperCase() })) as never,
-      subCommands: {
-        sub: defineCommand({
-          run({ rootArgs }) {
-            seen.push(rootArgs);
-          },
-        }),
-      },
-      run() {},
-    });
-    await expect(runCommand(transformed, ["sub"])).resolves.toBe(0);
-    expect(seen).toEqual([{ env: "dev" }]);
-    const explainedTransform = await explainCommand(transformed, ["sub"], { env: {} });
-    expect(explainedTransform.ok).toBe(true);
-    expect(explainedTransform.issues).toEqual([]);
-
-    // Defensive transform that handles missing positionals still runs
-    const defensiveSeen: unknown[] = [];
-    const defensiveTransform = defineCommand({
-      name: "tool",
-      args: z
-        .object({
-          force: z.boolean().default(false),
-          env: z.string().default("dev"),
-          positionals: z.tuple([z.string()]),
-        })
-        .transform((v) => ({
-          force: v.force,
-          envUpper: v.env.toUpperCase(),
-          files: v.positionals ?? [],
-        })) as never,
-      subCommands: {
-        sub: defineCommand({
-          run({ rootArgs }) {
-            defensiveSeen.push(rootArgs);
-          },
-        }),
-      },
-      run() {},
-    });
-    await expect(runCommand(defensiveTransform, ["sub"])).resolves.toBe(0);
-    expect(defensiveSeen).toEqual([{ force: false, envUpper: "DEV", files: [] }]);
-
-    // Chained transform -> refine and transform -> transform skip cleanly when the first transform skips
-    const chainedRefine = defineCommand({
-      name: "tool",
-      args: z
-        .object({
-          env: z.string().default("dev"),
-          positionals: z.tuple([z.string()]),
-        })
-        .transform((v) => ({ ...v, target: v.positionals[0].toUpperCase() }))
-        .refine((v) => v.target.length > 0) as never,
-      subCommands: { sub: defineCommand({ run() {} }) },
-      run() {},
-    });
-    await expect(runCommand(chainedRefine, ["sub"])).resolves.toBe(0);
-    await expect(explainCommand(chainedRefine, ["sub"], { env: {} })).resolves.toMatchObject({
-      ok: true,
-      issues: [],
-    });
-
-    const chainedTransform = defineCommand({
-      name: "tool",
-      args: z
-        .object({
-          env: z.string().default("dev"),
-          positionals: z.tuple([z.string()]),
-        })
-        .transform((v) => ({ ...v, target: v.positionals[0] }))
-        .transform((v) => ({ ...v, t2: v.target.toLowerCase() })) as never,
-      subCommands: { sub: defineCommand({ run() {} }) },
-      run() {},
-    });
-    await expect(runCommand(chainedTransform, ["sub"])).resolves.toBe(0);
-    await expect(explainCommand(chainedTransform, ["sub"], { env: {} })).resolves.toMatchObject({
-      ok: true,
-      issues: [],
-    });
-
-    // Guard proxy never escapes from identity transforms or check issue.input
-    const identitySchema = z
-      .object({ force: z.boolean().default(false), positionals: z.tuple([z.string()]) })
-      .transform((v) => v);
-    const identityParsed = await safeParseAsync(omitPositionals(identitySchema), {});
-    expect(identityParsed.success).toBe(true);
-    if (identityParsed.success) {
-      expect(nodeTypes.isProxy(identityParsed.data)).toBe(false);
-      expect((identityParsed.data as Record<string, unknown>).positionals).toBeUndefined();
-    }
-
-    const pipedWithPositionals = defineCommand({
-      name: "tool",
-      args: z
-        .object({ force: z.boolean().default(false), positionals: z.tuple([z.string()]) })
-        .transform((v) => v)
-        .pipe(z.object({ force: z.boolean(), positionals: z.tuple([z.string()]) })) as never,
-      subCommands: { sub: defineCommand({ run() {} }) },
-      run() {},
-    });
-    const pipedResult = await runTestCommand(pipedWithPositionals, ["sub"]);
-    expect(pipedResult.exitCode).toBe(2);
-    expect(pipedResult.error).toBeInstanceOf(HackshValidationError);
-
-    const checkIssueSchema = z
-      .object({ x: z.string().optional(), positionals: z.tuple([z.string()]) })
-      .refine((v) => v.x !== "bad", { message: "bad x", path: ["x"] });
-    const checkIssueResult = await safeParseAsync(
-      omitPositionals(checkIssueSchema),
-      { x: "bad" },
-      { reportInput: true },
-    );
-    expect(checkIssueResult.success).toBe(false);
-    if (!checkIssueResult.success) {
-      expect(nodeTypes.isProxy(checkIssueResult.error.issues[0]?.input)).toBe(false);
-    }
   });
 });

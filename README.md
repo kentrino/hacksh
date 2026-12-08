@@ -394,12 +394,13 @@ own `--help` output remains available. If every subcommand is hidden, help keeps
 `<COMMAND>` syntax but omits the empty `COMMANDS` section.
 
 A command may define both `positionals` and `subCommands`. When routing, an exact match against a
-subcommand key (including hidden subcommands) wins and descends into that subcommand without
-validating the parent's `positionals` (the parent's named options and object-level checks/transforms
-that do not depend on `positionals` still run, while checks/transforms that read `positionals` are
-skipped on descent). Otherwise, the tokens are parsed as positional arguments of the command itself.
-Help displays the synopsis as `... [OPTIONS] <ARG> | <COMMAND>` alongside both `ARGUMENTS` and
-`COMMANDS` sections.
+subcommand key (including hidden subcommands) wins and descends into that subcommand: the parent's
+named options still apply and are validated, while its `positionals` are skipped. Otherwise, the
+tokens are parsed as positional arguments of the command itself. Commands that combine `positionals`
+and `subCommands` cannot use object-level checks or transforms on `args` (such as `.refine()`,
+`.superRefine()`, `.transform()`, or `.pipe()`); use field-level checks or validate in `run`
+instead. Help displays the synopsis as `... [OPTIONS] <ARG> | <COMMAND>` alongside both `ARGUMENTS`
+and `COMMANDS` sections.
 
 ## The run context
 

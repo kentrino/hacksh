@@ -14,6 +14,7 @@ import {
   POSITIONALS_KEY,
   readArgInfo,
   readPositionals,
+  schemaCarriesConstraint,
   schemaShape,
   type ArgsSchema,
   type EmptyArgs,
@@ -367,7 +368,17 @@ function validateCommand(def: AnyCommandDef): AnyCommandDef {
     throw new TypeError("allowUnknownArgs must be a boolean");
   }
   if (def.args) {
-    validateArgsSchema(def.args);
+    const positionals = validateArgsSchema(def.args);
+    if (
+      positionals &&
+      def.subCommands &&
+      Object.keys(def.subCommands).length > 0 &&
+      schemaCarriesConstraint(def.args)
+    ) {
+      throw new TypeError(
+        "A command with both positional arguments and subcommands cannot use object-level schema checks or transforms",
+      );
+    }
   }
   if (def.rootArgs !== undefined) {
     validateArgsSchema(def.rootArgs, "rootArgs");
