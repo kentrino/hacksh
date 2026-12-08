@@ -9,6 +9,7 @@ import {
   HackshPromptError,
   HackshUsageError,
   HackshValidationError,
+  type ExecCommand,
   type ExecResult,
   type ExecSuccess,
   type RunCommandOptions,
@@ -317,7 +318,7 @@ describe("stubbed prompt and exec", () => {
     expect(seen).toEqual(["read", "make"]);
     expect(exec.calls.map((call) => call.command.file)).toEqual(["read", "write", "make"]);
     expect(exec.calls[0]).toMatchObject({
-      command: { file: "read", args: ["--token", "***"], cwd: "repo" },
+      command: { file: "read", args: ["--token", "secret"], cwd: "repo" },
       options: { reject: false, redact: ["secret"], cwd: "repo" },
     });
     expect(exec.calls[1]?.options).toMatchObject({ dryRun: true, cwd: "repo" });
@@ -326,25 +327,56 @@ describe("stubbed prompt and exec", () => {
     ).toEqual(["start", "skip", "start"]);
   });
 
-  it("records the reported command for each exec call and passes it to the handler", async () => {
-    const exec = createStubExec((call) =>
-      call.command.file === "make" ? { stdout: "ok\n" } : { stdout: "other\n" },
-    );
+  it("records the unredacted command for each exec call and passes it to the handler", async () => {
+    const seen: ExecCommand[] = [];
+    const exec = createStubExec((call) => {
+      seen.push(call.command);
+      return call.command.file === "make" ? { stdout: "ok\n" } : { stdout: "other\n" };
+    });
     const results: ExecResult[] = [];
     await runTestCommand(
       defineCommand({
         name: "command",
         async run({ exec: runExec }) {
-          results.push(await runExec("make", ["build"]));
-          results.push(await runExec("tool", undefined, { cwd: "sub", redact: ["x"] }));
+          results.push(await runExec("make", ["--token", "a"], { redact: ["a"] }));
+          results.push(await runExec("tool", undefined, { cwd: "sub" }));
         },
       }),
       [],
       { exec },
     );
-    expect(exec.calls.map((call) => call.command)).toEqual(results.map((r) => r.command));
-    expect(exec.calls[0]?.command).toEqual({ file: "make", args: ["build"], cwd: undefined });
+    expect(seen).toEqual(exec.calls.map((call) => call.command));
+    expect(exec.calls[0]?.command).toEqual({
+      file: "make",
+      args: ["--token", "a"],
+      cwd: undefined,
+    });
+    expect(results[0]?.command).toEqual({
+      file: "m***ke",
+      args: ["--token", "***"],
+      cwd: undefined,
+    });
     expect(exec.calls[1]?.command).toEqual({ file: "tool", args: [], cwd: "sub" });
+  });
+
+  it("rejects an exec call with invalid arguments without recording it", async () => {
+    const exec = createStubExec(() => ({}));
+    let returned: unknown;
+    let caught: unknown;
+    await runTestCommand(
+      defineCommand({
+        name: "command",
+        async run({ exec: runExec }) {
+          returned = (runExec as (file: string, args: unknown) => Promise<ExecResult>)("x", [1]);
+          caught = await (returned as Promise<ExecResult>).catch((error: unknown) => error);
+        },
+      }),
+      [],
+      { exec },
+    );
+    expect(returned).toBeInstanceOf(Promise);
+    expect(caught).toBeInstanceOf(TypeError);
+    expect(exec.calls).toEqual([]);
   });
 
   it("turns a rejected command into HackshExecError and runs an inherited stream", async () => {

@@ -52,7 +52,7 @@ function throwRecordedViolation(exec: unknown, prompt: unknown): void {
 }
 
 export interface StubExecCall {
-  /** The same value as `ExecResult.command` for this call: `{ file, args, cwd }`. */
+  /** The command the child process would receive, before `redact` is applied: `{ file, args, cwd }`. */
   command: ExecCommand;
   options: ExecOptions | undefined;
 }
@@ -97,10 +97,13 @@ export function createStubExec(handler?: StubExecHandler): StubExec {
   const exec = ((file: string, args?: readonly string[], options?: ExecOptions) => {
     const context = activeExecContext();
     if (!context) throw new Error("Stub exec must run inside runCommand or runTestCommand");
-    const call: StubExecCall = {
-      command: parsePlan(file, args, options, context).reported,
-      options,
-    };
+    let command: ExecCommand;
+    try {
+      command = parsePlan(file, args, options, context).command;
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    const call: StubExecCall = { command, options };
     calls.push(call);
     const invoke = createExecWithRunner(context, async (plan) => {
       const produced = await handler?.(call);

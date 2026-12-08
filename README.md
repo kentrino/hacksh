@@ -1363,9 +1363,11 @@ command you did not describe. The test still fails when the command catches that
 Pass answers and an exec handler for the calls you expect. `calls` lists each prompt and each
 external command in order. `createStubPrompter` stubs only input prompts; `wait` is not stubbed:
 the command's `wait` runs its callback directly and records `wait` events in `result.events`.
-Each `exec.calls` entry is `{ command, options }`. `command` is the same `{ file, args, cwd }`
-value as `ExecResult.command` for that call (`args` defaults to `[]` and `redact` is applied), and
-the exec handler receives the same shape. Calls with invalid arguments throw before they are recorded.
+Each `exec.calls` entry is `{ command, options }`. `command` has the same `{ file, args, cwd }`
+shape as `ExecResult.command` (`args` defaults to `[]`), but holds the values the child process
+would receive: `redact` is not applied, so a handler can match on and assert secret arguments.
+The exec handler receives the same shape. As with the real `exec`, a call with invalid arguments
+returns a rejected promise; it is not recorded.
 
 ```ts
 import { defineCommand } from "hacksh";
