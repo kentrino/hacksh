@@ -29,7 +29,7 @@ import {
   type LogRunInfo,
 } from "./log-file.ts";
 import { createLogger, filterLogPrinter, resolveLogLevel } from "./logger.ts";
-import { findPackageVersion } from "./package-version.ts";
+import { resolvePackageVersion } from "./package-version.ts";
 import {
   ownedArgv,
   parseCommandArgs,
@@ -108,8 +108,12 @@ function liftedArgv(
   return Array.from({ length: ancestors }, (_, owner) => ownedArgv(rawArgs, tokenized, owner));
 }
 
-function parsedTokens(command: AnyCommandDef, owned: readonly string[]): TokenizedCommandArgs {
-  return tokenizeCommandArgs(command, owned);
+function parsedTokens(
+  command: AnyCommandDef,
+  owned: readonly string[],
+  acceptVersion: boolean,
+): TokenizedCommandArgs {
+  return tokenizeCommandArgs(command, owned, [], acceptVersion);
 }
 
 function walkCommand(
@@ -120,12 +124,14 @@ function walkCommand(
 ): { terminal: RouteTerminal; lifted: string[][] } {
   const { command } = current;
   const tokenized = tokenizeCommandArgs(command, rawArgs, ancestors);
+  // Only the root segment accepts --version, and only when the root declares a version.
+  const acceptVersion = ancestors.length === 0 && command.version !== undefined;
   const positional = command.subCommands
     ? tokenized.tokens.find((token) => token.kind === "positional")
     : undefined;
   const candidates = Object.keys(command.subCommands ?? {});
   const makeTerminal = () => {
-    const parsed = parsedTokens(command, ownedArgv(rawArgs, tokenized, undefined));
+    const parsed = parsedTokens(command, ownedArgv(rawArgs, tokenized, undefined), acceptVersion);
     const segment = {
       ...current,
       rawArgs: [...rawArgs],
@@ -169,7 +175,7 @@ function walkCommand(
   const segment: CommandSegment = {
     ...current,
     rawArgs: [...prefixOwned],
-    tokenized: parsedTokens(command, prefixOwned),
+    tokenized: parsedTokens(command, prefixOwned, acceptVersion),
   };
   state.parents.push(segment);
   state.segments.push(segment);
@@ -184,7 +190,7 @@ function walkCommand(
   const childResult = walkCommand(descended, rawArgs.slice(positional.index + 1), inherited, state);
   const owned = [...segment.rawArgs, ...(childResult.lifted[ancestors.length] ?? [])];
   segment.rawArgs = owned;
-  segment.tokenized = parsedTokens(command, owned);
+  segment.tokenized = parsedTokens(command, owned, acceptVersion);
   state.commandPath.pop();
   const prefixLifted = liftedArgv(rawArgs, prefix, ancestors.length);
   return {
@@ -273,13 +279,13 @@ async function executeCommand<Data>(
   data: Data,
   hooks?: { prompt?: Prompter; exec?: Exec },
   location: ConfigRunOptions = {},
-  fallbackVersion: () => Promise<string | undefined> = async () => undefined,
 ): Promise<number> {
   const { printer } = output;
   const argEnv = env ?? process.env;
   const resolved = resolveCommand(root, argv);
-  if (resolved.segments[0]?.tokenized.version) {
-    const version = root.version ?? (await fallbackVersion()) ?? "";
+  if (root.version !== undefined && resolved.segments[0]?.tokenized.version) {
+    const version =
+      root.version === "auto" ? await resolvePackageVersion(process.argv[1]) : root.version;
     await printer.print({ type: "version", version });
     return 0;
   }
@@ -620,7 +626,6 @@ interface Invocation<Data> {
   data: Data;
   hooks?: { prompt?: Prompter; exec?: Exec };
   location?: ConfigRunOptions;
-  fallbackVersion?: () => Promise<string | undefined>;
   onError?: ErrorHandlerOption["onError"];
   /** Report errors that are not `HackshError` and exit with 1 instead of rejecting. */
   reportUnexpected?: boolean;
@@ -685,7 +690,6 @@ async function invokeCommand<Data>(
       invocation.data,
       invocation.hooks,
       invocation.location,
-      invocation.fallbackVersion,
     );
     return { exitCode };
   } catch (error) {
@@ -810,7 +814,6 @@ export async function runMain<
         signal: signals.signal,
         data: invocationData(options),
         location: options,
-        fallbackVersion: () => findPackageVersion(process.argv[1]),
         onError: options?.onError,
         reportUnexpected: true,
       },

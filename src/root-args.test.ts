@@ -523,7 +523,7 @@ describe("root args", () => {
     expect(seen.text).toContain("USAGE demo deploy [OPTIONS]");
     expect(seen.text).toContain("ROOT OPTIONS");
     expect(seen.text).toContain("(Env: DEMO_DEPLOY_ENV)");
-    expect(seen.text).toContain("(Env: DEMO_VERBOSE)");
+    expect(seen.text).toContain("(Env: DEMO_VERBOSE=true|false|1|0)");
     expect(childResult.events).toContainEqual({
       type: "usage",
       stream: "stdout",

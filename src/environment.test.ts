@@ -369,7 +369,9 @@ describe("environment names in help", () => {
       { name: "token", env: "GITHUB_TOKEN" },
       { name: "debug", env: undefined },
     ]);
-    expect(event.text).toContain("--[no-]dry-run  (Default: false) (Env: MY_CLI_DEPLOY_DRY_RUN)");
+    expect(event.text).toContain(
+      "--[no-]dry-run  (Default: false) (Env: MY_CLI_DEPLOY_DRY_RUN=true|false|1|0)",
+    );
     expect(event.text).toContain("--token=<token>  (Required) (Env: GITHUB_TOKEN)");
   });
 

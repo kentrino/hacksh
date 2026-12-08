@@ -100,15 +100,23 @@ Boolean flags are shown in help as `--[no-]name` because they also accept the `-
 `negatable` field of `UsageOptionSummary` carries the same information for machine-readable
 help, where `flags` keeps the literal `--name` spelling.
 
-`--help` and `--version` are built in:
+`--help` is always built in. `--version` is built in only when the root command declares `version`:
 
-- `--version` is a root-only builtin. It prints the root command's `version`. When the root has
-  none, `runMain` resolves the executable (`process.argv[1]`) through symlinks and prints the
-  `version` of the nearest ancestor `package.json` that declares one, so a published CLI reports its
-  package version without repeating it in code. `runCommand` does not search the filesystem.
+- `--version` is a root-only builtin. Without a root `version`, `--version` and `-v` are unknown
+  options: a usage error with exit code 2, or tokens in `rawArgs.unknown` with
+  `allowUnknownArgs: true`.
+- A `version` string prints as is. `version: "auto"` reads `version` from the nearest
+  `package.json` above the executable (`process.argv[1]`, resolved through symlinks), so a
+  published CLI reports its package version without repeating it in code. Only that one file is
+  read. If it is missing, unreadable, not JSON, or has no string `version`, hacksh throws an
+  `Error`, and `runMain` reports it and exits with 1. `runCommand`, `runMain`, and
+  `runTestCommand` resolve `"auto"` the same way. Help omits the `"auto"` value.
+- A subcommand's `version` only appears in its help heading and does not enable `--version`.
 - Without an alias of the same letter, `-h` and `-v` are shorthands for `--help` and `--version`.
   Defining an `h` or `v` alias on an option replaces the shorthand while keeping `--help` and
   `--version` available.
+- Help lists the built-in flags the parser accepts at the end of `OPTIONS`, such as
+  `-h, --help  Show help` and `-v, --version  Show version`.
 - Both `help` and `version` option names are reserved and throw a `TypeError` from `defineCommand`
   on every command.
 - Output selection does not reserve any additional command-line flags, so names such as `--json`,
@@ -248,6 +256,8 @@ MY_CLI_DEPLOY_TARGET=prod MY_CLI_DEPLOY_DRY_RUN=true GITHUB_TOKEN=t my-cli deplo
 - `env: "NAME"` replaces the derived name and `env: false` turns it off. Array and object options,
   and positional arguments get no derived name.
 - Help shows the name as `(Env: MY_CLI_DEPLOY_TARGET)`, and `UsageOptionSummary.env` carries it.
+  For a boolean option, help also shows the accepted values, such as
+  `(Env: MY_CLI_DEPLOY_DRY_RUN=true|false|1|0)`.
   Errors name the variable but never include its value.
 - `runCommand` and `runMain` read the `env` option, defaulting to `process.env`.
   `parseArgs(command, argv, { env })` reads the environment only when `env` is given.
@@ -1206,6 +1216,10 @@ and awaits the printer. Its optional `stream` defaults to `"stdout"`. `summarize
 returns the same canonical help metadata carried by a usage event. Argument and option summaries
 include `valueType` (`"string"`, `"number"`, or `"boolean"`) when the schema is one of those inputs,
 and `opaque: true` when a check, refinement, or transform is not expressed by the other fields.
+`builtins` lists the built-in flags the parser accepts for that command as
+`UsageBuiltinFlagSummary` values (`name`, `flags`, `description`). `help` is always present.
+`version` is present only for the root when it declares `version`. A short flag is left out of
+`flags` when an option claims that alias.
 
 `explainCommand(root, argv, options)` routes like `runCommand`, loads config with the same rules,
 and explains each segment from the root to the leaf without calling `run`. It returns a
@@ -1248,7 +1262,8 @@ hacksh fills them in with the running command and its routed path.
 
 `describeCommandTree(command)` returns that command and its nested subcommands as `CommandTreeNode`
 values. A node's `name` is its `subCommands` key (the root's own `name` for the root). Each node has the invocation `commandPath`, `hidden`, `runnable`, the resolved
-`allowUnknownArgs` value, and the same argument and option summaries as `summarizeUsage`. Hidden
+`allowUnknownArgs` value, the same argument and option summaries as `summarizeUsage`, and the
+same `builtins`. Hidden
 subcommands stay in the tree and stay out of help text. Tokens after `--` are passthrough on every
 command. `describeCommandTree` accepts only a command that satisfies the root rules, so a typical
 subcommand (no `name`, or with `rootArgs`) throws `TypeError`. Use `summarizeUsage` to inspect a

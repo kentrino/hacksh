@@ -1018,6 +1018,7 @@ describe("pretty printer", () => {
         options: [],
         rootOptions: [],
         commands: [],
+        builtins: [],
       },
       text: "USAGE tool\n\nOPTIONS\n  --help",
       stream: "stdout",

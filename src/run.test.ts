@@ -596,6 +596,101 @@ describe("help and version", () => {
     );
   });
 
+  it.each([["--version"], ["-v"]])(
+    "rejects %s as an unknown option when the root has no version",
+    async (flag) => {
+      const run = vi.fn();
+      const onError = vi.fn();
+      const root = defineCommand({ name: "tool", run });
+      await expect(runCommand(root, [flag], { onError })).resolves.toBe(2);
+      expect(run).not.toHaveBeenCalled();
+      expect(onError.mock.calls[0]?.[0]).toBeInstanceOf(HackshValidationError);
+      expect(onError.mock.calls[0]?.[0].issues).toEqual([
+        expect.objectContaining({ reason: "unexpected-argument", arg: flag }),
+      ]);
+    },
+  );
+
+  it("keeps --version in rawArgs.unknown on a root without version that allows unknown args", async () => {
+    const run = vi.fn();
+    const root = defineCommand({ name: "tool", allowUnknownArgs: true, run });
+    await expect(runCommand(root, ["--version", "-v"])).resolves.toBe(0);
+    expect(run).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        rawArgs: expect.objectContaining({ unknown: ["--version", "-v"] }),
+      }),
+    );
+  });
+
+  it.each([["--version"], ["-v"]])("prints a declared version for %s", async (flag) => {
+    const events: PrintEvent[] = [];
+    const root = defineCommand({ name: "tool", version: "1.2.3", run: vi.fn() });
+    await expect(
+      runCommand(root, [flag], { printer: { print: (event) => void events.push(event) } }),
+    ).resolves.toBe(0);
+    expect(events).toEqual([{ type: "version", version: "1.2.3" }]);
+  });
+
+  it("lists built-in flags at the end of OPTIONS", () => {
+    const plain = defineCommand({
+      name: "pick",
+      args: z.object({ all: z.boolean().default(false).meta({ env: "PICK_ALL" }) }),
+    });
+    expect(renderUsage(plain)).toContain(
+      "OPTIONS\n\n  --[no-]all  (Default: false) (Env: PICK_ALL=true|false|1|0)\n  -h, --help  Show help",
+    );
+    expect(renderUsage(plain)).not.toContain("--version");
+
+    const versioned = defineCommand({
+      name: "pick",
+      version: "1.0.0",
+      args: z.object({ name: z.string().optional().meta({ env: "PICK_NAME" }) }),
+      subCommands: { child: defineCommand({ run: vi.fn() }) },
+    });
+    const text = renderUsage(versioned);
+    expect(text).toContain(
+      "  --name=<name>  (Env: PICK_NAME)\n  -h, --help  Show help\n  -v, --version  Show version",
+    );
+    const child = renderUsage(versioned, { commandPath: ["child"] });
+    expect(child).toContain("OPTIONS\n\n  -h, --help  Show help");
+    expect(child).not.toContain("--version");
+    expect(child.split("ROOT OPTIONS")[1]).not.toContain("--help");
+  });
+
+  it("drops short built-in flags claimed by a user alias", () => {
+    const root = defineCommand({
+      name: "tool",
+      version: "1.0.0",
+      args: z.object({ verbose: z.boolean().default(false).meta({ alias: "v" }) }),
+    });
+    expect(summarizeUsage(root).builtins).toEqual([
+      { name: "help", flags: ["-h", "--help"], description: "Show help" },
+      { name: "version", flags: ["--version"], description: "Show version" },
+    ]);
+    expect(renderUsage(root)).toContain("  --version  Show version");
+  });
+
+  it("describes built-in flags for each command tree node", () => {
+    const tree = describeCommandTree(
+      defineCommand({
+        name: "tool",
+        version: "1.0.0",
+        args: z.object({ host: z.string().optional().meta({ alias: "h" }) }),
+        subCommands: { child: defineCommand({ version: "2.0.0", run: vi.fn() }) },
+      }),
+    );
+    expect(tree.builtins).toEqual([
+      { name: "help", flags: ["--help"], description: "Show help" },
+      { name: "version", flags: ["-v", "--version"], description: "Show version" },
+    ]);
+    expect(tree.commands[0]?.builtins).toEqual([
+      { name: "help", flags: ["-h", "--help"], description: "Show help" },
+    ]);
+    expect(describeCommandTree(defineCommand({ name: "plain" })).builtins).toEqual([
+      { name: "help", flags: ["-h", "--help"], description: "Show help" },
+    ]);
+  });
+
   it("ignores root and child builtin spellings after the passthrough separator", async () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     const rootRun = vi.fn();

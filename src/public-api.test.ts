@@ -932,6 +932,7 @@ describe("public usage API", () => {
         options: [],
         rootOptions: [],
         commands: [],
+        builtins: [{ name: "help", flags: ["-h", "--help"], description: "Show help" }],
       });
     }
   });
@@ -1198,7 +1199,7 @@ describe("public usage API", () => {
     const usage = renderUsage(command);
     expect(usage).toContain("USAGE copy [OPTIONS] <DESTINATION> [FILES...]");
     expect(usage).toContain("FILES...  Input files");
-    expect(usage).not.toContain("OPTIONS\n");
+    expect(usage).toContain("OPTIONS\n\n  -h, --help  Show help");
     expect(usage).not.toContain("--positionals");
   });
 

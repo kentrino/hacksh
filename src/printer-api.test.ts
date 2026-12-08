@@ -42,6 +42,7 @@ describe("eventStream", () => {
           options: [],
           rootOptions: [],
           commands: [],
+          builtins: [],
         },
         text: "USAGE tool",
         stream,

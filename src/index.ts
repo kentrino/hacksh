@@ -88,6 +88,7 @@ export type {
   InputValueType,
   ShowUsageOptions,
   UsageArgumentSummary,
+  UsageBuiltinFlagSummary,
   UsageCommandSummary,
   UsageOptions,
   UsageOptionSummary,
