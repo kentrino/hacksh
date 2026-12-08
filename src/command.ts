@@ -355,6 +355,20 @@ function validateArgsSchema(
   return positionals;
 }
 
+function assertHybridArgsConstraint(command: AnyCommandDef, hasPositionals: boolean): void {
+  if (
+    command.args &&
+    hasPositionals &&
+    command.subCommands &&
+    Object.keys(command.subCommands).length > 0 &&
+    schemaCarriesConstraint(command.args)
+  ) {
+    throw new TypeError(
+      "A command with both positional arguments and subcommands cannot use object-level schema checks or transforms",
+    );
+  }
+}
+
 function validateCommand(def: AnyCommandDef): AnyCommandDef {
   if (def.name !== undefined) {
     assertValidCommandName(def.name, "Command name");
@@ -369,16 +383,7 @@ function validateCommand(def: AnyCommandDef): AnyCommandDef {
   }
   if (def.args) {
     const positionals = validateArgsSchema(def.args);
-    if (
-      positionals &&
-      def.subCommands &&
-      Object.keys(def.subCommands).length > 0 &&
-      schemaCarriesConstraint(def.args)
-    ) {
-      throw new TypeError(
-        "A command with both positional arguments and subcommands cannot use object-level schema checks or transforms",
-      );
-    }
+    assertHybridArgsConstraint(def, Boolean(positionals));
   }
   if (def.rootArgs !== undefined) {
     validateArgsSchema(def.rootArgs, "rootArgs");
@@ -428,6 +433,9 @@ export function assertRootCommandTree(root: AnyCommandDef): void {
   const rootFlags = new Set(optionFlags(root));
   const rootKeys = new Set(namedOptionKeys(root.args));
   const visit = (command: AnyCommandDef, path: readonly string[]): void => {
+    if (command.args) {
+      assertHybridArgsConstraint(command, Boolean(readPositionals(schemaShape(command.args))));
+    }
     if (path.length > 0) {
       const label = commandLabel(path, command);
       for (const flag of optionFlags(command)) {

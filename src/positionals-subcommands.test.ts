@@ -498,4 +498,53 @@ describe("positionals with subCommands", () => {
     expect(explained.ok).toBe(true);
     expect(explained.issues).toEqual([]);
   });
+
+  it("rejects object-level constraints on plain-object and mutated hybrid subcommands at tree validation", async () => {
+    const expectedError = new TypeError(
+      "A command with both positional arguments and subcommands cannot use object-level schema checks or transforms",
+    );
+
+    const plainRefined = defineCommand({
+      name: "tool",
+      subCommands: {
+        mid: {
+          args: z
+            .object({ env: z.string().default("dev"), positionals: z.tuple([z.string()]) })
+            .refine((v) => v.positionals[0] !== "prod"),
+          subCommands: { leaf: { run() {} } },
+          run() {},
+        },
+      },
+    });
+    await expect(runCommand(plainRefined, ["mid", "leaf"])).rejects.toThrow(expectedError);
+    await expect(runTestCommand(plainRefined, ["mid", "leaf"])).rejects.toThrow(expectedError);
+    await expect(explainCommand(plainRefined, ["mid", "leaf"], { env: {} })).rejects.toThrow(
+      expectedError,
+    );
+    expect(() => describeCommandTree(plainRefined)).toThrow(expectedError);
+
+    const plainTransformed = defineCommand({
+      name: "tool",
+      subCommands: {
+        mid: {
+          args: z
+            .object({ env: z.string().default("dev"), positionals: z.tuple([z.string()]) })
+            .transform((v) => v) as never,
+          subCommands: { leaf: { run() {} } },
+          run() {},
+        },
+      },
+    });
+    await expect(runCommand(plainTransformed, ["mid", "leaf"])).rejects.toThrow(expectedError);
+
+    const subCommands: Record<string, { run(): void }> = {};
+    const mutated = defineCommand({
+      name: "tool",
+      args: z.object({ positionals: z.tuple([z.string()]) }).refine(() => true),
+      subCommands,
+      run() {},
+    });
+    subCommands.leaf = { run() {} };
+    await expect(runCommand(mutated, ["leaf"])).rejects.toThrow(expectedError);
+  });
 });
