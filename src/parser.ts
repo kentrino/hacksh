@@ -133,13 +133,13 @@ function optionModel(command: AnyCommandDef): OptionModel {
 /**
  * Built-in flags that the parser recognizes for `command`.
  * Help always appears. Version appears only when `options.version` is true.
- * A short form is omitted when a user option claims that alias.
+ * A short form is omitted when an option of `command` or of a visible ancestor claims that alias.
  */
 export function builtinFlags(
   command: AnyCommandDef,
-  options: { version: boolean },
+  options: { version: boolean; ancestors?: readonly AnyCommandDef[] },
 ): readonly UsageBuiltinFlagSummary[] {
-  const { aliases } = optionModel(command);
+  const { aliases } = modelWithAncestors(command, options.ancestors ?? []);
   const flags = (short: string, long: string) =>
     aliases.has(short) ? [`--${long}`] : [`-${short}`, `--${long}`];
   const builtins: UsageBuiltinFlagSummary[] = [
@@ -267,7 +267,7 @@ export function tokenizeCommandArgs(
 ): TokenizedCommandArgs {
   const model = modelWithAncestors(command, ancestors);
   const builtinNames = new Map<string, UsageBuiltinFlagSummary["name"]>();
-  for (const builtin of builtinFlags(command, { version: acceptVersion })) {
+  for (const builtin of builtinFlags(command, { version: acceptVersion, ancestors })) {
     for (const flag of builtin.flags) builtinNames.set(flag, builtin.name);
   }
   const separator = rawArgs.indexOf("--");

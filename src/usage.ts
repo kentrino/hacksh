@@ -289,28 +289,32 @@ function describeCommand(
 
 /** Only the root accepts `--version`, and only when it declares `version`. */
 function commandBuiltins(
+  root: AnyCommandDef,
   command: AnyCommandDef,
   commandPath: readonly string[],
 ): readonly UsageBuiltinFlagSummary[] {
+  const isRoot = commandPath.length === 0;
+  // Root options stay visible below the root, so its aliases claim short flags there too.
   return builtinFlags(command, {
-    version: commandPath.length === 0 && command.version !== undefined,
+    version: isRoot && command.version !== undefined,
+    ancestors: isRoot ? [] : [root],
   });
 }
 
 function describeLevel(
   command: AnyCommandDef,
   commandPath: readonly string[],
-  rootName: string | undefined,
+  root: AnyCommandDef,
   inheritedUnknownArgs = false,
 ): CommandTreeNode {
   const allowUnknownArgs = command.allowUnknownArgs ?? inheritedUnknownArgs;
   const commands = Object.entries(command.subCommands ?? {}).map(([key, child]) =>
-    describeLevel(child, [...commandPath, key], rootName, allowUnknownArgs),
+    describeLevel(child, [...commandPath, key], root, allowUnknownArgs),
   );
   const name = commandPath.length > 0 ? commandPath.at(-1) : command.name;
   return {
-    ...describeCommand(command, commandEnvPath(rootName, commandPath), name),
-    builtins: commandBuiltins(command, commandPath),
+    ...describeCommand(command, commandEnvPath(root.name, commandPath), name),
+    builtins: commandBuiltins(root, command, commandPath),
     allowUnknownArgs,
     commandPath,
     commands,
@@ -327,7 +331,7 @@ export function describeCommandTree(
   root: RootCommandDef<ArgsSchema, Record<string, any>, any, any>,
 ): CommandTreeNode {
   assertRootCommandTree(root);
-  return describeLevel(root, [], root.name);
+  return describeLevel(root, [], root);
 }
 
 export interface UsageOptions {
@@ -383,7 +387,7 @@ export function summarizeUsage(root: AnyCommandDef, options?: UsageOptions): Usa
     rootOptions:
       commandPath.length > 0 ? describeCommand(root, commandEnvPath(root.name, [])).options : [],
     commands,
-    builtins: commandBuiltins(command, commandPath),
+    builtins: commandBuiltins(root, command, commandPath),
   };
 }
 

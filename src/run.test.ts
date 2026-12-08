@@ -657,6 +657,20 @@ describe("help and version", () => {
     expect(child.split("ROOT OPTIONS")[1]).not.toContain("--help");
   });
 
+  it("drops short built-in flags claimed by a root alias on subcommands", () => {
+    const root = defineCommand({
+      name: "tool",
+      args: z.object({ host: z.string().optional().meta({ alias: "h" }) }),
+      subCommands: { child: defineCommand({ run: vi.fn() }) },
+    });
+    expect(summarizeUsage(root, { commandPath: ["child"] }).builtins).toEqual([
+      { name: "help", flags: ["--help"], description: "Show help" },
+    ]);
+    const child = renderUsage(root, { commandPath: ["child"] });
+    expect(child.split("ROOT OPTIONS")[0]).toContain("  --help  Show help");
+    expect(child.split("ROOT OPTIONS")[0]).not.toContain("-h, --help");
+  });
+
   it("drops short built-in flags claimed by a user alias", () => {
     const root = defineCommand({
       name: "tool",
@@ -684,7 +698,7 @@ describe("help and version", () => {
       { name: "version", flags: ["-v", "--version"], description: "Show version" },
     ]);
     expect(tree.commands[0]?.builtins).toEqual([
-      { name: "help", flags: ["-h", "--help"], description: "Show help" },
+      { name: "help", flags: ["--help"], description: "Show help" },
     ]);
     expect(describeCommandTree(defineCommand({ name: "plain" })).builtins).toEqual([
       { name: "help", flags: ["-h", "--help"], description: "Show help" },
