@@ -376,7 +376,8 @@ const main = defineCommand({
 
 The root command passed to `runCommand`, `runMain`, `runTestCommand`, or `explainCommand` must
 define a `name`; otherwise the call is a type error and throws `TypeError` at runtime. A subcommand's name is its `subCommands`
-key, so its own `name` is optional. Command `name` values (when provided) and `subCommands` keys
+key. Its own `name` is not used inside the tree (it only names the command when you pass it
+standalone, such as to `parseArgs`). Command `name` values (when provided) and `subCommands` keys
 must be kebab-case: lowercase ASCII
 letters, digits, and single internal hyphens starting with a letter
 (`/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/`, such as `my-cli`, `run-migrations`, or `v2`).
@@ -402,8 +403,8 @@ Every `run` handler receives a `CommandContext` with:
 - `rootArgs`. The root command's named options, without positional arguments. Every command in the
   run receives that value. Omit the `rootArgs` schema to type it as `unknown`. Set `rootArgs` to
   the root schema to infer the named output.
-- `command` is the original definition for the selected command. An unnamed subcommand's `name`
-  stays unset, even when the CLI invokes it by its key.
+- `command` is the original definition for the selected command. A subcommand's `name` is not
+  changed, even when the CLI invokes it by its key.
 - `commandPath` — subcommand keys from the invocation root to this command. It is empty at the root.
 - `renderUsage()` — help text for this command as invoked, including the full synopsis, environment
   variable names, and root options.
@@ -963,7 +964,8 @@ to `unknown`. `defineCommandWith<Data>()` types that value as `Data` for each `r
 its own named options satisfy that parameter. When the definition sets a string `name`,
 `defineCommand` returns `NamedCommandDef`, which keeps `name: string`; the four entry points accept
 only a `NamedCommandDef` root, so a root without `name` is a type error as well as a runtime
-`TypeError`. `runCommand(command, argv, options)` returns
+`TypeError`. A root that sets `rootArgs` is also a type error (and throws `TypeError` at runtime): only
+the root's `args` define root options. `runCommand(command, argv, options)` returns
 `Promise<number>`: an integer exit code from 0 through 255, with `undefined`, help, version, and
 execution without a handler normalized to 0. Invalid return values reject with `TypeError`.
 Thrown exceptions, argument errors, and output failures reject the promise. `runCommand` never
@@ -1181,7 +1183,7 @@ For a Zod failure, `issue.zod` contains version-dependent Zod details outside th
 CLI-only issues and error summaries omit `zod`.
 
 Pass the root and `{ commandPath: ["deploy"] }` to `renderUsage`, `summarizeUsage`, or `showUsage`
-to select a child. Use subcommand keys, which can differ from a command's `name`. For example,
+to select a child. Use subcommand keys. For example,
 `renderUsage(main, { commandPath: ["deploy"] })` shows the full invocation and root-derived
 environment variable names. `summarizeUsage` includes the root's named options in `rootOptions`,
 which help prints under `ROOT OPTIONS` after `OPTIONS`. An unknown key or empty segment throws
@@ -1195,7 +1197,7 @@ hacksh fills them in with the running command and its routed path.
 `describeCommandTree` does not reject colliding option names. Its nodes omit `rootOptions`.
 
 `describeCommandTree(command)` returns that command and its nested subcommands as `CommandTreeNode`
-values. Each node has the invocation `commandPath`, `hidden`, `runnable`, the resolved
+values. A node's `name` is its `subCommands` key (the root's own `name` for the root). Each node has the invocation `commandPath`, `hidden`, `runnable`, the resolved
 `allowUnknownArgs` value, and the same argument and option summaries as `summarizeUsage`. Hidden
 subcommands stay in the tree and stay out of help text. Tokens after `--` are passthrough on every
 command. Calling `describeCommandTree` on a subcommand treats that subcommand as the root, so its

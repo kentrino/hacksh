@@ -107,7 +107,9 @@ describe("public command execution API", () => {
   it("accepts synchronous and asynchronous integer exit codes", async () => {
     const schema = z.object({ count: z.coerce.number() });
     const sync = defineCommand({ name: "command", args: schema, run: ({ args }) => args.count });
-    expectTypeOf(sync).toEqualTypeOf<NamedCommandDef<typeof schema, {}>>();
+    expectTypeOf(sync).toEqualTypeOf<
+      NamedCommandDef<typeof schema, {}> & { rootArgs?: undefined }
+    >();
     const result = runCommand(sync, ["--count", "3"]);
     expectTypeOf(result).toEqualTypeOf<Promise<number>>();
     await expect(result).resolves.toBe(3);
@@ -118,7 +120,9 @@ describe("public command execution API", () => {
         return 255;
       },
     });
-    expectTypeOf(asyncCommand).toEqualTypeOf<NamedCommandDef<EmptyArgs, {}>>();
+    expectTypeOf(asyncCommand).toEqualTypeOf<
+      NamedCommandDef<EmptyArgs, {}> & { rootArgs?: undefined }
+    >();
     const asyncResult = runCommand(asyncCommand, []);
     expectTypeOf(asyncResult).toEqualTypeOf<Promise<number>>();
     await expect(asyncResult).resolves.toBe(255);
@@ -139,7 +143,9 @@ describe("public command execution API", () => {
     await expect(runCommand(root, [])).resolves.toBe(0);
 
     const routingOnly = defineCommand({ name: "command", subCommands: { group } });
-    expectTypeOf(routingOnly).toEqualTypeOf<NamedCommandDef<EmptyArgs, { group: typeof group }>>();
+    expectTypeOf(routingOnly).toEqualTypeOf<
+      NamedCommandDef<EmptyArgs, { group: typeof group }> & { rootArgs?: undefined }
+    >();
     const routedResult = runCommand(routingOnly, ["group", "leaf"]);
     expectTypeOf(routedResult).toEqualTypeOf<Promise<number>>();
     await expect(routedResult).resolves.toBe(7);
@@ -156,8 +162,10 @@ describe("public command execution API", () => {
   it("normalizes sync and async void handlers and builtin results to zero", async () => {
     const sync = defineCommand({ name: "command", run() {} });
     const asyncCommand = defineCommand({ name: "command", async run() {} });
-    expectTypeOf(sync).toEqualTypeOf<NamedCommandDef<EmptyArgs, {}>>();
-    expectTypeOf(asyncCommand).toEqualTypeOf<NamedCommandDef<EmptyArgs, {}>>();
+    expectTypeOf(sync).toEqualTypeOf<NamedCommandDef<EmptyArgs, {}> & { rootArgs?: undefined }>();
+    expectTypeOf(asyncCommand).toEqualTypeOf<
+      NamedCommandDef<EmptyArgs, {}> & { rootArgs?: undefined }
+    >();
     const syncResult = runCommand(sync, []);
     const asyncResult = runCommand(asyncCommand, []);
     expectTypeOf(syncResult).toEqualTypeOf<Promise<number>>();
@@ -174,7 +182,7 @@ describe("public command execution API", () => {
     await expect(runCommand(command, ["--version"], { printer })).resolves.toBe(0);
     expect(events.map(({ type }) => type)).toEqual(["usage", "version"]);
     const empty = defineCommand({ name: "command" });
-    expectTypeOf(empty).toEqualTypeOf<NamedCommandDef<EmptyArgs, {}>>();
+    expectTypeOf(empty).toEqualTypeOf<NamedCommandDef<EmptyArgs, {}> & { rootArgs?: undefined }>();
     const emptyHelp = runCommand(empty, ["--help"], { printer });
     expectTypeOf(emptyHelp).toEqualTypeOf<Promise<number>>();
     await expect(emptyHelp).resolves.toBe(0);

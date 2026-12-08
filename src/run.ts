@@ -5,7 +5,7 @@ import {
   findSubcommand,
   type AnyCommandDef,
   type CommandDef,
-  type NamedCommandDef,
+  type RootCommandDef,
   type ResolvedRootNamedArgs,
 } from "./command.ts";
 import { assertUniqueConfigKeys, loadConfig, type LoadedConfig } from "./config.ts";
@@ -168,7 +168,7 @@ function walkCommand(
   state.commandPath.push(key);
   const descended = {
     command: child,
-    name: child.name ?? key,
+    name: key,
     allowUnknownArgs: child.allowUnknownArgs ?? current.allowUnknownArgs,
   };
   // Only the root command's options stay visible below it.
@@ -452,7 +452,7 @@ function publishField(field: ResolvedField): ValueExplanation {
  * Config loads with the same rules as `runCommand`. Validation returns `ok: false`.
  */
 export async function explainCommand(
-  root: NamedCommandDef<ArgsSchema, Record<string, any>, any, any>,
+  root: RootCommandDef<ArgsSchema, Record<string, any>, any, any>,
   argv: readonly string[],
   options?: ExplainCommandOptions,
 ): Promise<CommandExplanation> {
@@ -594,7 +594,7 @@ export async function runCommand<
   Children extends Record<string, AnyCommandDef> = Record<string, AnyCommandDef>,
   Data = unknown,
 >(
-  root: NamedCommandDef<S, Children, Data, ResolvedRootNamedArgs<S>>,
+  root: RootCommandDef<S, Children, Data, ResolvedRootNamedArgs<S>>,
   argv: readonly string[],
   ...[options]: OptionsArg<RunCommandOptions<NoInfer<Data>>>
 ): Promise<number> {
@@ -650,7 +650,7 @@ export async function runMain<
   Children extends Record<string, AnyCommandDef> = Record<string, AnyCommandDef>,
   Data = unknown,
 >(
-  command: NamedCommandDef<S, Children, Data, ResolvedRootNamedArgs<S>>,
+  command: RootCommandDef<S, Children, Data, ResolvedRootNamedArgs<S>>,
   ...[options]: OptionsArg<RunMainOptions<NoInfer<Data>>>
 ): Promise<void> {
   let output: PreparedOutput | undefined;

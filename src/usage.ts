@@ -123,7 +123,7 @@ export interface UsageSummary {
  * One command and its descendants.
  *
  * `commandPath` is empty at the command passed to `describeCommandTree`.
- * Each child appends its subcommand key, which can differ from `name`.
+ * Each child appends its subcommand key, which is also its `name`.
  * Hidden commands stay in `commands` with `hidden: true`.
  * Arguments after `--` are passthrough for every command and are not a field here.
  * `opaque` is true when the args object itself has a check, refinement, or transform.
@@ -270,7 +270,7 @@ function describeLevel(
   const commands = Object.entries(command.subCommands ?? {}).map(([key, child]) =>
     describeLevel(child, [...commandPath, key], rootName, allowUnknownArgs),
   );
-  const name = command.name ?? commandPath.at(-1);
+  const name = commandPath.length > 0 ? commandPath.at(-1) : command.name;
   return {
     ...describeCommand(command, commandEnvPath(rootName, commandPath), name),
     allowUnknownArgs,
@@ -299,7 +299,7 @@ export function summarizeUsage(root: AnyCommandDef, options?: UsageOptions): Usa
   const { command, unknownToken } = resolveCommandPath(root, commandPath);
   if (unknownToken === "") throw new TypeError("Command path contains an empty segment");
   if (unknownToken !== undefined) throw new TypeError(`Unknown command \`${unknownToken}\``);
-  const name = command.name ?? commandPath.at(-1);
+  const name = commandPath.length > 0 ? commandPath.at(-1) : command.name;
   const described = describeCommand(command, commandEnvPath(root.name, commandPath), name);
   const syntax = described.arguments.map((argument) =>
     argument.variadic

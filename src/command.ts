@@ -95,6 +95,22 @@ export interface NamedCommandDef<
   name: string;
 }
 
+/**
+ * Internal root type for the four entry points.
+ * A named command without `rootArgs` is assignable. One that sets `rootArgs` is not.
+ */
+export type RootCommandDef<
+  S extends ArgsSchema = EmptyArgs,
+  Children extends Record<string, AnyCommandDef> = Record<string, AnyCommandDef>,
+  Data = unknown,
+  Root = unknown,
+> = NamedCommandDef<S, Children, Data, Root> & {
+  rootArgs?: undefined;
+  // Intersections are compared structurally, where the method `run` is bivariant.
+  // This property form checks `Root` strictly, as the `in Root` annotation intends.
+  run?: (context: CommandContext<any, any, Root>) => unknown;
+};
+
 export type AnyCommandDef = CommandDef<ArgsSchema, Record<string, any>, any, any>;
 
 type ChildCommand<Data> = CommandDef<ArgsSchema, Record<string, AnyCommandDef>, Data, any>;
@@ -173,14 +189,22 @@ export interface DefineCommand<Data> {
     Name extends string | undefined = undefined,
   >(
     def: WithRootArgs<S, Children, Data, RootSchema, Name>,
-  ): NoInfer<DefinedCommand<S, Children, Data, BubbledRoot<RootSchema, Children>, Name>>;
+  ): NoInfer<
+    DefinedCommand<S, Children, Data, BubbledRoot<RootSchema, Children>, Name> & {
+      rootArgs: RootSchema;
+    }
+  >;
   <
     S extends ArgsSchema = EmptyArgs,
     Children extends Record<string, ChildCommand<Data>> = {},
     Name extends string | undefined = undefined,
   >(
     def: WithoutRootArgs<S, Children, Data, Name>,
-  ): NoInfer<DefinedCommand<S, Children, Data, BubbledRoot<undefined, Children>, Name>>;
+  ): NoInfer<
+    DefinedCommand<S, Children, Data, BubbledRoot<undefined, Children>, Name> & {
+      rootArgs?: undefined;
+    }
+  >;
 }
 
 const COMMAND_NAME_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;

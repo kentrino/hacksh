@@ -85,7 +85,7 @@ describe("describeCommandTree", () => {
       allowUnknownArgs: true,
       opaque: false,
     });
-    expect(tree.commands.map((command) => command.name)).toEqual(["hidden", "display-name"]);
+    expect(tree.commands.map((command) => command.name)).toEqual(["hidden", "visible"]);
     expect(tree.commands[0]).toMatchObject({
       name: "hidden",
       commandPath: ["hidden"],
@@ -95,7 +95,7 @@ describe("describeCommandTree", () => {
     });
     const visible = tree.commands[1]!;
     expect(visible).toMatchObject({
-      name: "display-name",
+      name: "visible",
       commandPath: ["visible"],
       allowUnknownArgs: true,
       runnable: false,
@@ -120,6 +120,31 @@ describe("describeCommandTree", () => {
     expect(summarizeUsage(root).commands).toEqual([{ name: "visible" }]);
     expect(summarizeUsage(root).arguments).toEqual(tree.arguments);
     expect(summarizeUsage(root).options).toEqual(tree.options);
+  });
+
+  it("identifies a subcommand by its key, not by its name", () => {
+    const root = defineCommand({
+      name: "tool",
+      subCommands: {
+        deploy: defineCommand({
+          name: "publish",
+          version: "2.0.0",
+          description: "Ship it",
+          subCommands: { run: defineCommand({ name: "other" }) },
+        }),
+      },
+    });
+
+    const tree = describeCommandTree(root);
+    expect(tree.name).toBe("tool");
+    expect(tree.commands[0]?.name).toBe("deploy");
+    expect(tree.commands[0]?.commands[0]?.name).toBe("run");
+
+    const summary = summarizeUsage(root, { commandPath: ["deploy"] });
+    expect(summary.name).toBe("deploy");
+    expect(summary.heading).toBe("Ship it (deploy v2.0.0)");
+    expect(summarizeUsage(root, { commandPath: ["deploy", "run"] }).name).toBe("run");
+    expect(summarizeUsage(root).name).toBe("tool");
   });
 
   it("uses the same argument and option summaries as help, and filters hidden children only there", () => {
@@ -202,7 +227,7 @@ describe("describeCommandTree", () => {
     });
     const nested = describeCommandTree(root).commands[0]!.commands[0]!;
     expect(nested.commandPath).toEqual(["db", "run-migrations"]);
-    expect(nested.name).toBe("display-name");
+    expect(nested.name).toBe("run-migrations");
     expect(nested.options[0]).toMatchObject({
       name: "max-retries",
       valueType: "number",

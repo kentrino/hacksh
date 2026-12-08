@@ -1,10 +1,11 @@
 import { describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
 import { z } from "zod";
-import type { CommandDef, NamedCommandDef } from "./command.ts";
+import type { CommandDef, RootCommandDef } from "./command.ts";
 import {
   defineCommand,
   defineCommandWith,
   describeCommandTree,
+  explainCommand,
   HackshUsageError,
   HackshValidationError,
   renderUsage,
@@ -452,7 +453,7 @@ describe("root args", () => {
       expect(routedText).toContain("(Env: MYCLI_REPO)");
       expect(routedText).toContain("(Env: MYCLI_DEPLOY_TARGET)");
       expect(routedSummary).toMatchObject({
-        name: name ?? "deploy",
+        name: "deploy",
         synopsis: "mycli deploy [OPTIONS]",
         rootOptions: [{ name: "repo", env: "MYCLI_REPO" }],
         options: [{ name: "target", env: "MYCLI_DEPLOY_TARGET" }],
@@ -778,6 +779,7 @@ describe("root args", () => {
 
   it("rejects a root that declares rootArgs and a descendant key the root does not define", async () => {
     await expect(
+      // @ts-expect-error the entry points reject a root that declares rootArgs
       runCommand({ name: "tool", rootArgs: z.object({ repo: z.string() }), run() {} }, []),
     ).rejects.toThrow(/cannot define rootArgs/);
 
@@ -786,7 +788,7 @@ describe("root args", () => {
       rootArgs: repoSchema,
       run() {},
     });
-    await expect(runCommand(defined as NamedCommandDef, [])).rejects.toThrow(
+    await expect(runCommand(defined as unknown as RootCommandDef, [])).rejects.toThrow(
       /cannot define rootArgs/,
     );
 
@@ -1004,6 +1006,7 @@ function acceptedRootArgs(): void {
   void runCommand(root, []);
   void runMain(root, { argv: [] });
   void runTestCommand(root, []);
+  void explainCommand(root, []);
 
   const leaf = defineCommand({
     rootArgs: repoSchema,
@@ -1094,6 +1097,12 @@ function rejectedRootArgs(): void {
   });
   // @ts-expect-error a command that declares rootArgs is not a root command
   void runCommand(namedNeedsRepo, []);
+  // @ts-expect-error a command that declares rootArgs is not a root command
+  void runMain(namedNeedsRepo, { argv: [] });
+  // @ts-expect-error a command that declares rootArgs is not a root command
+  void runTestCommand(namedNeedsRepo, []);
+  // @ts-expect-error a command that declares rootArgs is not a root command
+  void explainCommand(namedNeedsRepo, []);
 }
 
 void acceptedRootArgs;

@@ -18,6 +18,7 @@ import {
   type CommandDef,
   type NamedCommandDef,
 } from "./index.ts";
+import type { RootCommandDef } from "./command.ts";
 import type { EmptyArgs } from "./schema.ts";
 import { runTestCommand } from "./testing.ts";
 import type { PrintEvent, Printer } from "./printer-api.ts";
@@ -177,7 +178,7 @@ describe("command routing", () => {
     const nameless = defineCommand({
       subCommands: { child: defineCommand({ run }) },
       run,
-    }) as NamedCommandDef;
+    }) as RootCommandDef;
     const message = /The root command must define a name/;
     for (const argv of [[], ["child"], ["missing"], ["--help"], ["--version"]]) {
       await expect(runCommand(nameless, argv)).rejects.toThrow(message);
@@ -193,7 +194,7 @@ describe("command routing", () => {
 
 function rootCommandNameTypes(name: string): void {
   const named = defineCommand({ name: "tool", run() {} });
-  expectTypeOf(named).toEqualTypeOf<NamedCommandDef<EmptyArgs, {}>>();
+  expectTypeOf(named).toEqualTypeOf<NamedCommandDef<EmptyArgs, {}> & { rootArgs?: undefined }>();
   void runMain(named);
   void runCommand(named, []);
   void runTestCommand(named, []);
@@ -215,7 +216,7 @@ function rootCommandNameTypes(name: string): void {
   expectTypeOf(withRootArgs).toExtend<NamedCommandDef<any, {}, any, any>>();
 
   const nameless = defineCommand({ run() {} });
-  expectTypeOf(nameless).toEqualTypeOf<CommandDef<EmptyArgs, {}>>();
+  expectTypeOf(nameless).toEqualTypeOf<CommandDef<EmptyArgs, {}> & { rootArgs?: undefined }>();
   // @ts-expect-error the root command must define a name
   void runMain(nameless);
   // @ts-expect-error the root command must define a name

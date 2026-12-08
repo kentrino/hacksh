@@ -112,7 +112,9 @@ describe("invocation data", () => {
         expectTypeOf(data).toEqualTypeOf<AppData>();
       },
     });
-    expectTypeOf(typed).toEqualTypeOf<CommandDef<typeof args, { plain: typeof plain }, AppData>>();
+    expectTypeOf(typed).toEqualTypeOf<
+      CommandDef<typeof args, { plain: typeof plain }, AppData> & { rootArgs?: undefined }
+    >();
     await expect(parseArgs(typed, ["--name", "ada"])).resolves.toEqual({ name: "ada" });
 
     const root = defineApp({ name: "command", subCommands: { plain, tenant: tenantChild } });
