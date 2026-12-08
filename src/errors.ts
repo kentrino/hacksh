@@ -265,7 +265,8 @@ export type HackshErrorKind =
   | "stdin"
   | "usage"
   | "validation"
-  | "thrown";
+  | "thrown"
+  | "unexpected";
 
 interface ErrorSummaryBase {
   name: string;
@@ -316,7 +317,8 @@ export type HackshErrorSummary =
     })
   | (ErrorSummaryBase & { readonly kind: "exec"; reason: ExecFailureReason })
   | (ErrorSummaryBase & { readonly kind: "exit"; exitCode: number })
-  | (ErrorSummaryBase & { readonly kind: "thrown"; value: unknown });
+  | (ErrorSummaryBase & { readonly kind: "thrown"; value: unknown })
+  | (ErrorSummaryBase & { readonly kind: "unexpected" });
 
 function safeString(value: unknown, fallback: string): string {
   try {
@@ -574,5 +576,21 @@ export function summarizeError(error: unknown): HackshErrorSummary {
     name: "NonErrorThrown",
     message: safeString(error, "[Unserializable thrown value]"),
     value: summarizeErrors(error),
+  };
+}
+
+/** Describe an error that is not a `HackshError` by name and message only, without stack, cause, or properties. */
+export function summarizeUnexpectedError(error: unknown): HackshErrorSummary {
+  if (error instanceof Error) {
+    return {
+      kind: "unexpected",
+      name: safeString(readProperty(error, "name"), "Error"),
+      message: safeString(readProperty(error, "message"), "[Unserializable error message]"),
+    };
+  }
+  return {
+    kind: "unexpected",
+    name: "Error",
+    message: safeString(error, "[Unserializable thrown value]"),
   };
 }

@@ -85,7 +85,7 @@ export function resolveLogLevel(
       return parsed;
     }
   }
-  return validatedConfigured ?? "trace";
+  return validatedConfigured ?? "info";
 }
 
 /** Wrap a printer so only log events at or above `minLevel` are forwarded; non-log events always pass through. */

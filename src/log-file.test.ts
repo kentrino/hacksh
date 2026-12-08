@@ -453,12 +453,13 @@ describe("file and directory log destinations", () => {
     },
     { label: "nested filename", options: { log: { dir: "logs", filename: "sub/file.log" } } },
     { label: "invalid logLevel option", options: { logLevel: "verbose" as never } },
-  ])("rejects invalid configuration before execution: $label", async ({ options }) => {
+  ])("reports invalid configuration before execution: $label", async ({ options }) => {
     const run = vi.fn();
     const onError = vi.fn();
     const exit = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
       throw new Error(`exit:${code}`);
     }) as never);
+    const events: PrintEvent[] = [];
 
     await expect(
       runMain(defineCommand({ name: "svc", run }), {
@@ -466,13 +467,19 @@ describe("file and directory log destinations", () => {
         env: {},
         ...options,
         onError,
-        printer: { print: () => undefined },
+        printer: { print: (event) => void events.push(event) },
       }),
-    ).rejects.toBeInstanceOf(TypeError);
+    ).rejects.toThrow("exit:1");
 
+    expect(events).toEqual([
+      {
+        type: "error",
+        error: { kind: "unexpected", name: "TypeError", message: expect.any(String) },
+      },
+    ]);
     expect(run).not.toHaveBeenCalled();
     expect(onError).not.toHaveBeenCalled();
-    expect(exit).not.toHaveBeenCalled();
+    expect(exit).toHaveBeenCalledExactlyOnceWith(1);
   });
 
   it("rejects dynamic filename returning traversal segments", async () => {

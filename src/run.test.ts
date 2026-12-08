@@ -208,12 +208,22 @@ describe("command routing", () => {
       run,
     }) as RootCommandDef;
     const message = /The root command must define a name/;
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
     for (const argv of [[], ["child"], ["missing"], ["--help"], ["--version"]]) {
       await expect(runCommand(nameless, argv)).rejects.toThrow(message);
       await expect(runTestCommand(nameless, argv)).rejects.toThrow(message);
       await expect(explainCommand(nameless, argv)).rejects.toThrow(message);
       await expect(explainCommand(nameless, argv, { config: true })).rejects.toThrow(message);
-      await expect(runMain(nameless, { argv })).rejects.toThrow(message);
+      const events: PrintEvent[] = [];
+      exit.mockClear();
+      await runMain(nameless, { argv, printer: { print: (event) => void events.push(event) } });
+      expect(events).toEqual([
+        {
+          type: "error",
+          error: { kind: "unexpected", name: "TypeError", message: expect.stringMatching(message) },
+        },
+      ]);
+      expect(exit).toHaveBeenCalledExactlyOnceWith(1);
     }
     expect(run).not.toHaveBeenCalled();
     expect(() => defineCommand({ run })).not.toThrow();
@@ -730,23 +740,33 @@ describe("runMain", () => {
     expect(onError).not.toHaveBeenCalled();
   });
 
-  it("propagates invalid handler returns without treating them as application errors", async () => {
+  it("reports invalid handler returns as unexpected errors and exits with 1", async () => {
     const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
-    const printer = { print: vi.fn() };
     const onError = vi.fn();
     const baseline = [process.listenerCount("SIGINT"), process.listenerCount("SIGTERM")];
     for (const run of [() => 256, async () => null as never]) {
+      const events: PrintEvent[] = [];
+      exit.mockClear();
       await expect(
         runMain(defineCommand({ name: "command", run }), {
           argv: [],
-          printer,
+          printer: { print: (event) => void events.push(event) },
           onError,
         }),
-      ).rejects.toBeInstanceOf(TypeError);
+      ).resolves.toBeUndefined();
+      expect(events).toEqual([
+        {
+          type: "error",
+          error: {
+            kind: "unexpected",
+            name: "TypeError",
+            message: "Exit code must be an integer from 0 to 255",
+          },
+        },
+      ]);
+      expect(exit).toHaveBeenCalledExactlyOnceWith(1);
     }
-    expect(exit).not.toHaveBeenCalled();
     expect(onError).not.toHaveBeenCalled();
-    expect(printer.print).not.toHaveBeenCalled();
     expect([process.listenerCount("SIGINT"), process.listenerCount("SIGTERM")]).toEqual(baseline);
   });
 
@@ -901,15 +921,20 @@ describe("runMain", () => {
   });
 
   it.each([
-    new Error("unexpected failure"),
-    new TypeError("programming bug"),
-    "primitive failure",
-    42,
-    null,
-    undefined,
-    Object.assign(new Error("not an expected error"), { name: "HackshError" }),
-  ])("rejects unexpected thrown values unchanged: %s", async (failure) => {
-    const print = vi.fn();
+    [new Error("unexpected failure"), "Error", "unexpected failure"],
+    [new TypeError("programming bug"), "TypeError", "programming bug"],
+    ["primitive failure", "Error", "primitive failure"],
+    [42, "Error", "42"],
+    [null, "Error", "null"],
+    [undefined, "Error", "undefined"],
+    [
+      Object.assign(new Error("not an expected error"), { name: "HackshError" }),
+      "HackshError",
+      "not an expected error",
+    ],
+  ])("reports unexpected thrown values and exits with 1: %s", async (failure, name, message) => {
+    const events: PrintEvent[] = [];
+    const print = (event: PrintEvent) => void events.push(event);
     const onError = vi.fn();
     const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
     const baseline = [process.listenerCount("SIGINT"), process.listenerCount("SIGTERM")];
@@ -927,17 +952,144 @@ describe("runMain", () => {
         },
       }),
     ]) {
-      await expect(runMain(command, { argv: [], printer: { print }, onError })).rejects.toBe(
-        failure,
-      );
+      events.length = 0;
+      exit.mockClear();
+      await expect(
+        runMain(command, { argv: [], printer: { print }, onError }),
+      ).resolves.toBeUndefined();
+      expect(events).toEqual([{ type: "error", error: { kind: "unexpected", name, message } }]);
+      expect(exit).toHaveBeenCalledExactlyOnceWith(1);
       expect([process.listenerCount("SIGINT"), process.listenerCount("SIGTERM")]).toEqual(baseline);
     }
-    expect(print).not.toHaveBeenCalled();
     expect(onError).not.toHaveBeenCalled();
-    expect(exit).not.toHaveBeenCalled();
   });
 
-  it("drains pending output before rejecting an unexpected failure and removes listeners", async () => {
+  it("writes the stack of an unexpected error as a debug log after the error", async () => {
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    const failure = new Error("boom");
+    const events: PrintEvent[] = [];
+    await runMain(
+      defineCommand({
+        name: "tool",
+        run() {
+          throw failure;
+        },
+      }),
+      { argv: [], logLevel: "debug", printer: { print: (event) => void events.push(event) } },
+    );
+    expect(events).toEqual([
+      { type: "error", error: { kind: "unexpected", name: "Error", message: "boom" } },
+      {
+        type: "log",
+        record: {
+          level: "debug",
+          kind: "message",
+          category: ["tool"],
+          message: failure.stack,
+          rawMessage: failure.stack,
+          properties: {
+            error: expect.objectContaining({ kind: "error", name: "Error", message: "boom" }),
+          },
+          timestamp: expect.any(Number),
+        },
+      },
+    ]);
+    expect(exit).toHaveBeenCalledExactlyOnceWith(1);
+  });
+
+  it("shows the unexpected error stack when <CLI_NAME>_LOG_LEVEL is debug", async () => {
+    vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    const events: PrintEvent[] = [];
+    await runMain(
+      defineCommand({
+        name: "tool",
+        run: () => 300,
+      }),
+      {
+        argv: [],
+        env: { TOOL_LOG_LEVEL: "debug" },
+        printer: { print: (event) => void events.push(event) },
+      },
+    );
+    expect(events).toMatchObject([
+      {
+        type: "error",
+        error: { kind: "unexpected", message: "Exit code must be an integer from 0 to 255" },
+      },
+      {
+        type: "log",
+        record: {
+          level: "debug",
+          message: expect.stringContaining("TypeError: Exit code must be an integer from 0 to 255"),
+        },
+      },
+    ]);
+  });
+
+  it("uses the thrown string as the stack log message", async () => {
+    vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    const events: PrintEvent[] = [];
+    await runMain(
+      defineCommand({
+        name: "tool",
+        run() {
+          throw "plain failure";
+        },
+      }),
+      { argv: [], logLevel: "debug", printer: { print: (event) => void events.push(event) } },
+    );
+    expect(events).toMatchObject([
+      { type: "error", error: { kind: "unexpected", name: "Error", message: "plain failure" } },
+      {
+        type: "log",
+        record: { message: "plain failure", properties: { error: "plain failure" } },
+      },
+    ]);
+  });
+
+  it("formats unexpected errors by default even when onError is set", async () => {
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    const onError = vi.fn();
+    const events: PrintEvent[] = [];
+    await runMain(
+      defineCommand({
+        name: "tool",
+        run() {
+          throw new Error("boom");
+        },
+      }),
+      { argv: [], onError, printer: { print: (event) => void events.push(event) } },
+    );
+    expect(onError).not.toHaveBeenCalled();
+    expect(events).toEqual([
+      { type: "error", error: { kind: "unexpected", name: "Error", message: "boom" } },
+    ]);
+    expect(exit).toHaveBeenCalledExactlyOnceWith(1);
+  });
+
+  it("prints an unexpected error as a formatted message without the stack by default", async () => {
+    vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    const stderr: string[] = [];
+    await runMain(
+      defineCommand({
+        name: "tool",
+        run() {
+          throw new Error("boom");
+        },
+      }),
+      {
+        argv: [],
+        env: {},
+        stdout: { isTTY: false, write: () => undefined },
+        stderr: { isTTY: false, write: (text) => void stderr.push(text) },
+      },
+    );
+    const text = stderr.join("");
+    expect(text).toContain("boom");
+    expect(text).not.toContain("at ");
+  });
+
+  it("drains pending output before exiting after an unexpected failure and removes listeners", async () => {
     const failure = new Error("unexpected failure");
     let release!: () => void;
     let started!: () => void;
@@ -963,18 +1115,22 @@ describe("runMain", () => {
     });
     let settled = false;
     const main = runMain(command, { argv: [], printer, onError });
-    const rejection = expect(main)
-      .rejects.toBe(failure)
+    const completion = expect(main)
+      .resolves.toBeUndefined()
       .then(() => {
         settled = true;
       });
     await printing;
     expect(settled).toBe(false);
-    release();
-    await rejection;
-    expect(events).toMatchObject([{ type: "log" }]);
-    expect(onError).not.toHaveBeenCalled();
     expect(exit).not.toHaveBeenCalled();
+    release();
+    await completion;
+    expect(events).toMatchObject([
+      { type: "log", record: { level: "info" } },
+      { type: "error", error: { kind: "unexpected", message: "unexpected failure" } },
+    ]);
+    expect(onError).not.toHaveBeenCalled();
+    expect(exit).toHaveBeenCalledExactlyOnceWith(1);
     expect([process.listenerCount("SIGINT"), process.listenerCount("SIGTERM")]).toEqual(baseline);
   });
 
@@ -1604,32 +1760,38 @@ describe("runMain signals", () => {
     new Error("unrelated failure"),
     new DOMException("unrelated cancellation", "AbortError"),
     "unrelated primitive",
-  ])("propagates an unrelated rejection during abort: %s", async (failure) => {
-    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
-    const baseline = signalListeners();
-    let started!: () => void;
-    const running = new Promise<void>((resolve) => (started = resolve));
-    const print = vi.fn();
-    const onError = vi.fn();
-    const command = defineCommand({
-      name: "command",
-      run({ signal }) {
-        return new Promise<never>((_resolve, reject) => {
-          signal.addEventListener("abort", () => reject(failure));
-          started();
-        });
-      },
-    });
-    const main = runMain(command, { argv: [], printer: { print }, onError });
-    const rejection = expect(main).rejects.toBe(failure);
-    await running;
-    process.emit("SIGINT");
-    await rejection;
-    expect(print).not.toHaveBeenCalled();
-    expect(onError).not.toHaveBeenCalled();
-    expect(exit).not.toHaveBeenCalled();
-    expect(signalListeners()).toEqual(baseline);
-  });
+  ])(
+    "reports an unrelated rejection during abort and exits with the signal status: %s",
+    async (failure) => {
+      const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+      const baseline = signalListeners();
+      let started!: () => void;
+      const running = new Promise<void>((resolve) => (started = resolve));
+      const print = vi.fn();
+      const onError = vi.fn();
+      const command = defineCommand({
+        name: "command",
+        run({ signal }) {
+          return new Promise<never>((_resolve, reject) => {
+            signal.addEventListener("abort", () => reject(failure));
+            started();
+          });
+        },
+      });
+      const main = runMain(command, { argv: [], printer: { print }, onError });
+      const completion = expect(main).resolves.toBeUndefined();
+      await running;
+      process.emit("SIGINT");
+      await completion;
+      expect(print).toHaveBeenCalledExactlyOnceWith({
+        type: "error",
+        error: expect.objectContaining({ kind: "unexpected" }),
+      });
+      expect(onError).not.toHaveBeenCalled();
+      expect(exit).toHaveBeenCalledExactlyOnceWith(130);
+      expect(signalListeners()).toEqual(baseline);
+    },
+  );
 
   it("propagates a drain failure instead of exiting after signal cancellation", async () => {
     const failure = new Error("printer failed");

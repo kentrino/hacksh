@@ -39,6 +39,7 @@ describe("run logger", () => {
     });
 
     await runCommand(command, [], {
+      logLevel: "trace",
       printer: {
         print(event) {
           if (event.type === "log") records.push(event.record);
@@ -401,7 +402,7 @@ describe("run logger", () => {
       defineCommand({
         name: "my-cli",
         run({ logger }) {
-          logger.debug("dbg");
+          logger.info("visible");
         },
       }),
       [],
@@ -418,7 +419,7 @@ describe("run logger", () => {
       defineCommand({
         name: "command",
         run({ logger }) {
-          logger.debug("dbg");
+          logger.info("visible");
         },
       }),
       [],
@@ -431,7 +432,7 @@ describe("run logger", () => {
         },
       },
     );
-    expect(levels).toEqual(["debug", "debug"]);
+    expect(levels).toEqual(["info", "info"]);
   });
 
   it("uses warn as a warning threshold that overrides the logLevel option", async () => {
@@ -459,7 +460,7 @@ describe("run logger", () => {
   });
 
   it.each([
-    { logLevel: undefined, expected: ["trace", "warn"] },
+    { logLevel: undefined, expected: ["info", "warn"] },
     { logLevel: "warning" as const, expected: ["warn"] },
   ])(
     "ignores an empty runtime log level with logLevel=$logLevel",
@@ -469,6 +470,7 @@ describe("run logger", () => {
         name: "my-cli",
         run({ logger }) {
           logger.trace("trace");
+          logger.info("info");
           logger.warn("warn");
         },
       });
@@ -554,12 +556,13 @@ describe("run logger", () => {
     },
   );
 
-  it("rejects an invalid programmatic logLevel before execution", async () => {
+  it("reports an invalid programmatic logLevel before execution and exits with 1", async () => {
     const run = vi.fn();
     const onError = vi.fn();
     const exit = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
       throw new Error(`exit:${code}`);
     }) as never);
+    const events: PrintEvent[] = [];
 
     await expect(
       runMain(defineCommand({ name: "my-cli", run }), {
@@ -567,13 +570,47 @@ describe("run logger", () => {
         logLevel: "verbose" as never,
         env: { MY_CLI_LOG_LEVEL: "warning" },
         onError,
-        printer: { print: () => undefined },
+        printer: { print: (event) => void events.push(event) },
       }),
-    ).rejects.toBeInstanceOf(TypeError);
+    ).rejects.toThrow("exit:1");
 
+    expect(events).toEqual([
+      {
+        type: "error",
+        error: {
+          kind: "unexpected",
+          name: "TypeError",
+          message:
+            "Invalid logLevel value verbose; expected trace, debug, info, warning, error, fatal (or warn)",
+        },
+      },
+    ]);
     expect(run).not.toHaveBeenCalled();
     expect(onError).not.toHaveBeenCalled();
-    expect(exit).not.toHaveBeenCalled();
+    expect(exit).toHaveBeenCalledExactlyOnceWith(1);
+  });
+
+  it("filters debug and trace records from the primary output by default", async () => {
+    const levels: string[] = [];
+    await runCommand(
+      defineCommand({
+        name: "my-cli",
+        run({ logger }) {
+          logger.trace("trace");
+          logger.debug("debug");
+          logger.info("info");
+        },
+      }),
+      [],
+      {
+        printer: {
+          print(event) {
+            if (event.type === "log") levels.push(event.record.level);
+          },
+        },
+      },
+    );
+    expect(levels).toEqual(["info"]);
   });
 
   it("exposes filterLogPrinter from hacksh/printer", async () => {

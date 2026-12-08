@@ -304,16 +304,11 @@ if (process.argv.slice(2)[0] === "__standalone-help__") {
   console.log(events.join(","));
 } else if (process.argv.slice(2)[0] === "__unexpected-error__") {
   const unexpected = new TypeError("unexpected consumer bug");
-  try {
-    await runMain(defineCommand({ name: "packed-consumer", run() { throw unexpected; } }), {
-      argv: [],
-      onError() { console.error("UNEXPECTED_ON_ERROR"); },
-    });
-  } catch (error) {
-    if (error !== unexpected) throw new Error("unexpected rejection was replaced", { cause: error });
-    throw error;
-  }
-  throw new Error("unexpected rejection was swallowed");
+  await runMain(defineCommand({ name: "packed-consumer", run() { throw unexpected; } }), {
+    argv: [],
+    onError() { console.error("UNEXPECTED_ON_ERROR"); },
+  });
+  throw new Error("unexpected error did not exit");
 } else await main();
 `;
 }

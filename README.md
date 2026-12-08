@@ -603,7 +603,8 @@ non-empty `CI` value nor a non-TTY stdout changes that format.
 
 `run` return values are exit codes, never command output. Use `output` for data, or keep reusable
 domain functions separate from the handler. `runMain` and `runCommand` report thrown `HackshError`
-instances on stderr and rethrow other exceptions.
+instances on stderr. `runCommand` rethrows other exceptions; `runMain` reports them as unexpected
+errors and exits with 1.
 Output that was written before a failure stays written. Like logger calls,
 `output` calls do not need to be awaited and are drained before execution finishes. Writing to
 `process.stdout` or `console.log` directly bypasses the printer, the terminal mode, and any `stdout`
@@ -614,8 +615,8 @@ writer given to `runMain` or `runCommand`.
 Every `run` context has a `logger`. Its `trace`, `debug`, `info`, `warn`, `error`, and `fatal`
 methods emit structured records through the invocation's printer. `step` and `success` are
 info-level records with a distinct semantic kind for presentation. Placeholders in braces use the
-record's properties. By default every level is emitted (`"trace"`); pass `logLevel` on `runMain`
-or `runCommand` to set the primary output's minimum log level. A non-empty `<CLI_NAME>_LOG_LEVEL`
+record's properties. By default the primary output shows `info` and higher levels (`"info"`);
+pass `logLevel` on `runMain` or `runCommand` to set the primary output's minimum log level. A non-empty `<CLI_NAME>_LOG_LEVEL`
 overrides that option. For a root named `my-cli`, set `MY_CLI_LOG_LEVEL`. Log levels are case-sensitive
 and accept `warn` as an alias for `warning`. Thrown command errors are not log records and
 the log threshold does not filter them.
@@ -864,7 +865,8 @@ const exitCode = await runCommand(health, []); // number
 and lets the process finish naturally, whether the handler returns 0 or throws
 `HackshExitError(0)`. For a nonzero code it calls `process.exit(code)`.
 Returning a nonzero code does not report an error or call `onError`.
-Invalid returns reject with `TypeError`, without CLI error reporting or a forced exit.
+Invalid returns cause a `TypeError`. `runCommand` rejects with it; `runMain` reports it as an
+unexpected error and exits with 1 (see below).
 
 Every `run` context has a `signal`, an `AbortSignal` for that invocation. `exec` calls and prompts
 already follow it; pass it to `fetch` and other APIs that accept one. Cancellation is cooperative:
@@ -892,8 +894,9 @@ later aborts the context's `signal`.
 `runMain` listens for `SIGINT` and `SIGTERM` while it runs and removes those listeners before it
 returns or exits. The first signal aborts the invocation with an `AbortError` named after the
 signal. When `run` returns, throws a `HackshError`, or rejects with that exact signal reason,
-output is drained and the process exits with 130 for `SIGINT` or 143 for `SIGTERM`. Unrelated
-exceptions and output failures still reject instead of being converted to a signal exit.
+output is drained and the process exits with 130 for `SIGINT` or 143 for `SIGTERM`. An unrelated
+exception thrown after the signal is reported as an unexpected error and the process still exits
+with the signal's status. Output failures still reject instead of being converted to a signal exit.
 A second signal while the invocation is pending exits immediately with that signal's status.
 
 Alternatively, throw `HackshExitError(exitCode, message?)` to choose an exit status from 0 to 255.
@@ -905,6 +908,14 @@ is omitted. If provided, `onError` receives the error instead of the default rep
 `HackshValidationError`, 130 for a cancelled prompt, and 1 for other `HackshError` instances. For
 example, running a root that has subcommands but no `run` without arguments reports a
 `missing-command` error with usage and gives 2.
+
+`runMain` also handles values that are not `HackshError`: a plain `throw new Error("boom")`, an
+invalid return such as `300`, a `TypeError` from an invalid command tree or option, and thrown
+non-Error values. It prints an error event whose summary has `kind: "unexpected"` and only the
+error's `name` and `message` (`■  boom` in the built-in renderer), then exits with 1. `onError`
+does not receive these errors. The stack follows as a `debug` log record with the error summary in
+its `error` property, so the default `info` level hides it. Set `<CLI_NAME>_LOG_LEVEL=debug`, pass
+`logLevel: "debug"`, or write a log file to see it. `runCommand` still rejects with these values.
 
 ## Output
 
@@ -943,7 +954,8 @@ Text output uses a fixed presentation with semantic marks and a continuation bar
 info, warning, error, and fatal records each have a distinct mark. Step and success records have
 their own marks as well, so meaning does not depend on color. Categories appear before log messages,
 and every line of multiline messages, properties, help, and errors remains inside the same visual
-block. All six log levels are displayed by default.
+block. The default log level hides trace and debug records; `logLevel` or
+`<CLI_NAME>_LOG_LEVEL` shows them.
 
 ```text
 ◇  [deploy] Building web
@@ -1005,9 +1017,9 @@ failure instanceof HackshUsageError; // true, reason "unknown-command"
 ```
 
 `runMain(command)` reads `process.argv`, applies the exit code, and handles thrown `HackshError`
-instances with the same report and exit codes as `runCommand`. Other exceptions reject without
-automatic error display, `onError`, or process exit. Pending output is drained and signal listeners are removed
-on both success and rejection. Output failures also reject, including while reporting a CLI
+instances with the same report and exit codes as `runCommand`. Other exceptions are reported as
+unexpected errors with exit code 1 and are not passed to `onError`; the stack is a `debug` log
+record. Pending output is drained and signal listeners are removed on both success and rejection. Output failures also reject, including while reporting a CLI
 error; they are not hidden by a forced exit. See
 [Cancellation and exit status](#cancellation-and-exit-status) for exit codes.
 Use `argv` to inject arguments. Omitting it uses `process.argv.slice(2)`; an empty array is an
@@ -1139,8 +1151,9 @@ the version string. Error events contain a schema-free summary with an explicit 
 `reason` and, when the command path is known, `route` with `commandPath`. An unknown command also
 adds `token` and the visible `candidates`. A prompt error adds `reason` and `prompt` on the summary.
 `HackshErrorSummary` is a union discriminated by `kind`: `error`, `usage`, `validation`, `config`,
-`prompt`, `stdin`, `exec`, `exit`, or `thrown`. Narrow on `kind` before reading the fields of that
-kind; the same property names on other errors stay in `properties`.
+`prompt`, `stdin`, `exec`, `exit`, `thrown`, or `unexpected`. Narrow on `kind` before reading the
+fields of that kind; the same property names on other errors stay in `properties`. `runMain` uses
+`unexpected` for errors that are not `HackshError`; that summary has only `name` and `message`.
 
 ```ts
 const printer: Printer = {
@@ -1297,7 +1310,8 @@ code first, followed by an optional message and options.
 Import `runTestCommand`, `createStubExec`, `createStubPrompter`, and `createStubStdin` from
 `hacksh/testing`.
 `runTestCommand` calls `runCommand` and resolves with the exit code, any `HackshError`, and the
-`PrintEvent` values from that call, including the reported error. With `onError`, the error is
+`PrintEvent` values from that call, including the reported error. Log records below the
+primary output's level are not recorded, so `trace` and `debug` records need `logLevel`. With `onError`, the error is
 passed to the callback and is not recorded as an event. The default environment is empty, and the default streams are
 not a terminal. The module does not import a test runner.
 

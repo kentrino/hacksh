@@ -15,6 +15,8 @@ import {
   attachUsageCommand,
   HackshError,
   HackshUsageError,
+  summarizeErrors,
+  summarizeUnexpectedError,
   type ValidationIssue,
 } from "./errors.ts";
 import { commandErrorExitCode, reportCommandError } from "./command-error.ts";
@@ -620,6 +622,8 @@ interface Invocation<Data> {
   location?: ConfigRunOptions;
   fallbackVersion?: () => Promise<string | undefined>;
   onError?: ErrorHandlerOption["onError"];
+  /** Report errors that are not `HackshError` and exit with 1 instead of rejecting. */
+  reportUnexpected?: boolean;
 }
 
 async function handleCommandError(
@@ -631,6 +635,37 @@ async function handleCommandError(
   if (onError) await onError(error);
   else await reportCommandError(error, printer, root);
   return { exitCode: commandErrorExitCode(error), error };
+}
+
+function stackText(error: unknown): string {
+  try {
+    return error instanceof Error ? (error.stack ?? String(error)) : String(error);
+  } catch {
+    return "[Unserializable thrown value]";
+  }
+}
+
+/** Report an error that is not a `HackshError` and keep its stack in a debug log record. */
+async function reportUnexpectedError(
+  error: unknown,
+  printer: Printer,
+  root: AnyCommandDef,
+): Promise<CommandOutcome> {
+  await printer.print({ type: "error", error: summarizeUnexpectedError(error) });
+  const stack = stackText(error);
+  await printer.print({
+    type: "log",
+    record: {
+      level: "debug",
+      kind: "message",
+      category: root.name === undefined ? [] : [root.name],
+      message: stack,
+      rawMessage: stack,
+      properties: { error: summarizeErrors(error) },
+      timestamp: Date.now(),
+    },
+  });
+  return { exitCode: 1 };
 }
 
 /** Run a command and convert a thrown `HackshError` into a reported exit code. */
@@ -654,8 +689,12 @@ async function invokeCommand<Data>(
     );
     return { exitCode };
   } catch (error) {
-    if (!(error instanceof HackshError)) throw error;
-    return handleCommandError(error, output.printer, root, invocation.onError);
+    if (error instanceof HackshError) {
+      return handleCommandError(error, output.printer, root, invocation.onError);
+    }
+    const aborted = invocation.signal.aborted && error === invocation.signal.reason;
+    if (!invocation.reportUnexpected || aborted) throw error;
+    return reportUnexpectedError(error, output.printer, root);
   }
 }
 
@@ -673,13 +712,13 @@ async function invokeWithOutput<Data>(
   try {
     output = prepareOutput(root, options, options.env ?? process.env);
   } catch (error) {
-    if (!(error instanceof HackshError)) throw error;
-    return handleCommandError(
-      error,
-      selectOutputPrinter(options, options.printer),
-      root,
-      invocation.onError,
-    );
+    const fallback = selectOutputPrinter(options, options.printer);
+    if (error instanceof HackshError) {
+      return handleCommandError(error, fallback, root, invocation.onError);
+    }
+    if (!invocation.reportUnexpected) throw error;
+    // The log level may be what failed to resolve, so the fallback uses the default level.
+    return reportUnexpectedError(error, filterLogPrinter(fallback, "info"), root);
   }
   try {
     return await invokeCommand(root, argv, output, invocation);
@@ -773,6 +812,7 @@ export async function runMain<
         location: options,
         fallbackVersion: () => findPackageVersion(process.argv[1]),
         onError: options?.onError,
+        reportUnexpected: true,
       },
     ));
   } catch (error) {

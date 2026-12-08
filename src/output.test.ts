@@ -120,7 +120,19 @@ describe("invocation output selection", () => {
   it("validates command and subcommand names on plain command objects passed to runCommand and runMain", async () => {
     const invalidRoot = { name: "badName", run: () => undefined };
     await expect(runCommand(invalidRoot, [])).rejects.toThrow(TypeError);
-    await expect(runMain(invalidRoot, { argv: [] })).rejects.toThrow(TypeError);
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    const events: PrintEvent[] = [];
+    await runMain(invalidRoot, {
+      argv: [],
+      printer: { print: (event) => void events.push(event) },
+    });
+    expect(events).toEqual([
+      {
+        type: "error",
+        error: { kind: "unexpected", name: "TypeError", message: expect.any(String) },
+      },
+    ]);
+    expect(exit).toHaveBeenCalledExactlyOnceWith(1);
 
     const invalidSubKey = {
       name: "tool",

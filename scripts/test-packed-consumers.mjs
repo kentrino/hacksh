@@ -209,17 +209,11 @@ async function verifyConsumer(label, execute) {
     const pretty = await execute(args, { NO_COLOR: "0" });
     assert(pretty.code === 0, `${label}: ${commandName} pretty run exited ${pretty.code}`);
     assert(pretty.stdout === "", `${label}: pretty logs reached stdout: ${pretty.stdout}`);
-    for (const message of [
-      "trace",
-      "debug",
-      "info",
-      "step",
-      "success",
-      "warning",
-      "error",
-      "fatal",
-    ]) {
+    for (const message of ["info", "step", "success", "warning", "error", "fatal"]) {
       assert(pretty.stderr.includes(message), `${label}: pretty stderr omitted ${message}`);
+    }
+    for (const message of ["trace production", "debug production"]) {
+      assert(!pretty.stderr.includes(message), `${label}: pretty stderr included ${message}`);
     }
     assert(
       !pretty.stdout.includes(ansi) && !pretty.stderr.includes(ansi),
@@ -229,17 +223,11 @@ async function verifyConsumer(label, execute) {
     const ci = await execute(args, { CI: "1" });
     assert(ci.code === 0, `${label}: ${commandName} CI run exited ${ci.code}`);
     assert(ci.stdout === "", `${label}: CI logs reached stdout: ${ci.stdout}`);
-    for (const message of [
-      "trace",
-      "debug",
-      "info",
-      "step",
-      "success",
-      "warning",
-      "error",
-      "fatal",
-    ]) {
+    for (const message of ["info", "step", "success", "warning", "error", "fatal"]) {
       assert(ci.stderr.includes(message), `${label}: CI stderr omitted ${message}`);
+    }
+    for (const message of ["trace production", "debug production"]) {
+      assert(!ci.stderr.includes(message), `${label}: CI stderr included ${message}`);
     }
     assert(
       !ci.stderr.includes(ansi) && !ci.stderr.includes('{"type":'),
@@ -280,12 +268,12 @@ async function verifyConsumer(label, execute) {
   assert(
     unexpected.code === 1 &&
       unexpected.stdout === "" &&
-      unexpected.stderr.includes("TypeError: unexpected consumer bug") &&
+      unexpected.stderr.includes("unexpected consumer bug") &&
+      !unexpected.stderr.includes("TypeError: unexpected consumer bug") &&
       !unexpected.stderr.includes("UNEXPECTED_ON_ERROR") &&
-      !unexpected.stderr.includes("unexpected rejection was replaced") &&
-      !unexpected.stderr.includes("unexpected rejection was swallowed") &&
+      !unexpected.stderr.includes("unexpected error did not exit") &&
       !unexpected.stderr.split("\n").some((line) => line.startsWith('{"type":')),
-    `${label}: unexpected TypeError did not propagate unchanged: ${unexpected.stdout}${unexpected.stderr}`,
+    `${label}: unexpected TypeError was not reported as a formatted error: ${unexpected.stdout}${unexpected.stderr}`,
   );
 
   const ciVersion = await execute(["--version"], { CI: "1" });
