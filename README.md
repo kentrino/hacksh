@@ -931,7 +931,8 @@ is omitted. If provided, `onError` receives the error instead of the default rep
 `runCommand` reports it the same way and resolves to its exit code instead of exiting.
 
 `runMain` exits with, and `runCommand` resolves to, 2 for `HackshUsageError` and
-`HackshValidationError`, 130 for a cancelled prompt, and 1 for other `HackshError` instances. For
+`HackshValidationError`, 2 for a `HackshStdinError` with reason `tty`, 130 for a cancelled prompt,
+and 1 for other `HackshError` instances, including the other stdin reasons. For
 example, running a root that has subcommands but no `run` without arguments reports a
 `missing-command` error with usage and gives 2.
 
@@ -1328,7 +1329,8 @@ code first, followed by an optional message and options.
 - `HackshPromptError` — interactive prompt failures. Summaries place `reason` and `prompt` on the
   summary itself.
 - `HackshStdinError` — standard input failures (`tty`, `empty`, `invalid-json`, `invalid-value`,
-  `consumed`, `overlapping`, `aborted`, `input-error`). The error carries `reason`, a 1-based `line`
+  `consumed`, `overlapping`, `aborted`, `input-error`). A `tty` error exits with 2; the other
+  reasons exit with 1. The error carries `reason`, a 1-based `line`
   for JSON Lines failures, and `issues` for schema failures. Each `StdinIssue` has a `message`
   and optional `path` and `code`. In an error summary with `kind: "stdin"`, each `StdinIssueSummary`
   preserves those fields. String keys and numeric indices stay unchanged. Symbol path segments
