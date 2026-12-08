@@ -1,6 +1,8 @@
+import { types as nodeTypes } from "node:util";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
 import * as mini from "zod/mini";
+import { safeParseAsync } from "zod/v4/core";
 import {
   defineCommand,
   describeCommandTree,
@@ -11,6 +13,7 @@ import {
   runCommand,
   summarizeUsage,
 } from "./index.ts";
+import { omitPositionals } from "./schema.ts";
 import { runTestCommand } from "./testing.ts";
 
 function buildUshoCli(onRun: (event: Record<string, unknown>) => void) {
@@ -585,5 +588,106 @@ describe("positionals with subCommands", () => {
     const explainedTransform = await explainCommand(transformed, ["sub"], { env: {} });
     expect(explainedTransform.ok).toBe(true);
     expect(explainedTransform.issues).toEqual([]);
+
+    // Defensive transform that handles missing positionals still runs
+    const defensiveSeen: unknown[] = [];
+    const defensiveTransform = defineCommand({
+      name: "tool",
+      args: z
+        .object({
+          force: z.boolean().default(false),
+          env: z.string().default("dev"),
+          positionals: z.tuple([z.string()]),
+        })
+        .transform((v) => ({
+          force: v.force,
+          envUpper: v.env.toUpperCase(),
+          files: v.positionals ?? [],
+        })) as never,
+      subCommands: {
+        sub: defineCommand({
+          run({ rootArgs }) {
+            defensiveSeen.push(rootArgs);
+          },
+        }),
+      },
+      run() {},
+    });
+    await expect(runCommand(defensiveTransform, ["sub"])).resolves.toBe(0);
+    expect(defensiveSeen).toEqual([{ force: false, envUpper: "DEV", files: [] }]);
+
+    // Chained transform -> refine and transform -> transform skip cleanly when the first transform skips
+    const chainedRefine = defineCommand({
+      name: "tool",
+      args: z
+        .object({
+          env: z.string().default("dev"),
+          positionals: z.tuple([z.string()]),
+        })
+        .transform((v) => ({ ...v, target: v.positionals[0].toUpperCase() }))
+        .refine((v) => v.target.length > 0) as never,
+      subCommands: { sub: defineCommand({ run() {} }) },
+      run() {},
+    });
+    await expect(runCommand(chainedRefine, ["sub"])).resolves.toBe(0);
+    await expect(explainCommand(chainedRefine, ["sub"], { env: {} })).resolves.toMatchObject({
+      ok: true,
+      issues: [],
+    });
+
+    const chainedTransform = defineCommand({
+      name: "tool",
+      args: z
+        .object({
+          env: z.string().default("dev"),
+          positionals: z.tuple([z.string()]),
+        })
+        .transform((v) => ({ ...v, target: v.positionals[0] }))
+        .transform((v) => ({ ...v, t2: v.target.toLowerCase() })) as never,
+      subCommands: { sub: defineCommand({ run() {} }) },
+      run() {},
+    });
+    await expect(runCommand(chainedTransform, ["sub"])).resolves.toBe(0);
+    await expect(explainCommand(chainedTransform, ["sub"], { env: {} })).resolves.toMatchObject({
+      ok: true,
+      issues: [],
+    });
+
+    // Guard proxy never escapes from identity transforms or check issue.input
+    const identitySchema = z
+      .object({ force: z.boolean().default(false), positionals: z.tuple([z.string()]) })
+      .transform((v) => v);
+    const identityParsed = await safeParseAsync(omitPositionals(identitySchema), {});
+    expect(identityParsed.success).toBe(true);
+    if (identityParsed.success) {
+      expect(nodeTypes.isProxy(identityParsed.data)).toBe(false);
+      expect((identityParsed.data as Record<string, unknown>).positionals).toBeUndefined();
+    }
+
+    const pipedWithPositionals = defineCommand({
+      name: "tool",
+      args: z
+        .object({ force: z.boolean().default(false), positionals: z.tuple([z.string()]) })
+        .transform((v) => v)
+        .pipe(z.object({ force: z.boolean(), positionals: z.tuple([z.string()]) })) as never,
+      subCommands: { sub: defineCommand({ run() {} }) },
+      run() {},
+    });
+    const pipedResult = await runTestCommand(pipedWithPositionals, ["sub"]);
+    expect(pipedResult.exitCode).toBe(2);
+    expect(pipedResult.error).toBeInstanceOf(HackshValidationError);
+
+    const checkIssueSchema = z
+      .object({ x: z.string().optional(), positionals: z.tuple([z.string()]) })
+      .refine((v) => v.x !== "bad", { message: "bad x", path: ["x"] });
+    const checkIssueResult = await safeParseAsync(
+      omitPositionals(checkIssueSchema),
+      { x: "bad" },
+      { reportInput: true },
+    );
+    expect(checkIssueResult.success).toBe(false);
+    if (!checkIssueResult.success) {
+      expect(nodeTypes.isProxy(checkIssueResult.error.issues[0]?.input)).toBe(false);
+    }
   });
 });
