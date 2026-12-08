@@ -90,7 +90,7 @@ await describe("hacksh examples", async () => {
     );
     assert.deepEqual(jsonEvent?.data, {
       status: "succeeded",
-      redactedArgs: ["-e", exec.calls[0]?.args?.[1], "***"],
+      redactedArgs: ["-e", exec.calls[0]?.command.args[1], "***"],
       stdout: "stubbed-output",
       failureReason: undefined,
     });

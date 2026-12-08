@@ -9,6 +9,7 @@ import {
   HackshPromptError,
   HackshUsageError,
   HackshValidationError,
+  type ExecResult,
   type ExecSuccess,
   type RunCommandOptions,
   type RunMainOptions,
@@ -268,10 +269,11 @@ describe("stubbed prompt and exec", () => {
   it("records exec calls in order and applies production exec behavior", async () => {
     const seen: string[] = [];
     const exec = createStubExec((call) => {
-      seen.push(call.file);
-      if (call.file === "read") return { stdout: "state\n\n", stderr: "warn\r\n", exitCode: 2 };
-      if (call.file === "make") return { stdout: "built\n", stderr: "" };
-      throw new Error(`handler saw ${call.file}`);
+      seen.push(call.command.file);
+      if (call.command.file === "read")
+        return { stdout: "state\n\n", stderr: "warn\r\n", exitCode: 2 };
+      if (call.command.file === "make") return { stdout: "built\n", stderr: "" };
+      throw new Error(`handler saw ${call.command.file}`);
     });
     let success: ExecSuccess | undefined;
     const result = await runTestCommand(
@@ -313,9 +315,9 @@ describe("stubbed prompt and exec", () => {
     expect(result.exitCode).toBe(0);
     expect(success?.stdout).toBe("built");
     expect(seen).toEqual(["read", "make"]);
-    expect(exec.calls.map((call) => call.file)).toEqual(["read", "write", "make"]);
+    expect(exec.calls.map((call) => call.command.file)).toEqual(["read", "write", "make"]);
     expect(exec.calls[0]).toMatchObject({
-      args: ["--token", "secret"],
+      command: { file: "read", args: ["--token", "***"], cwd: "repo" },
       options: { reject: false, redact: ["secret"], cwd: "repo" },
     });
     expect(exec.calls[1]?.options).toMatchObject({ dryRun: true, cwd: "repo" });
@@ -324,11 +326,32 @@ describe("stubbed prompt and exec", () => {
     ).toEqual(["start", "skip", "start"]);
   });
 
+  it("records the reported command for each exec call and passes it to the handler", async () => {
+    const exec = createStubExec((call) =>
+      call.command.file === "make" ? { stdout: "ok\n" } : { stdout: "other\n" },
+    );
+    const results: ExecResult[] = [];
+    await runTestCommand(
+      defineCommand({
+        name: "command",
+        async run({ exec: runExec }) {
+          results.push(await runExec("make", ["build"]));
+          results.push(await runExec("tool", undefined, { cwd: "sub", redact: ["x"] }));
+        },
+      }),
+      [],
+      { exec },
+    );
+    expect(exec.calls.map((call) => call.command)).toEqual(results.map((r) => r.command));
+    expect(exec.calls[0]?.command).toEqual({ file: "make", args: ["build"], cwd: undefined });
+    expect(exec.calls[1]?.command).toEqual({ file: "tool", args: [], cwd: "sub" });
+  });
+
   it("turns a rejected command into HackshExecError and runs an inherited stream", async () => {
     let ran = false;
     const exec = createStubExec((call) => {
       ran = true;
-      return { stdout: "no\n", stderr: "bad\n", exitCode: call.file === "tool" ? 3 : 0 };
+      return { stdout: "no\n", stderr: "bad\n", exitCode: call.command.file === "tool" ? 3 : 0 };
     });
     const rejected = await runTestCommand(
       defineCommand({
@@ -387,7 +410,9 @@ describe("stub setup failures", () => {
     expect(error).toBeInstanceOf(Error);
     expect(error).not.toBeInstanceOf(HackshExecError);
     expect(error).toMatchObject({ message: "Unexpected command: git status" });
-    expect(exec.calls).toEqual([{ file: "git", args: ["status"], options: undefined }]);
+    expect(exec.calls).toEqual([
+      { command: { file: "git", args: ["status"], cwd: undefined }, options: undefined },
+    ]);
   });
 
   it("fails a missing, mismatched, or invalid prompt answer even when the command catches it", async () => {
@@ -548,8 +573,12 @@ describe("concurrent runs", () => {
 
     expect(left.prompt.calls).toEqual([{ kind: "text", options: { message: "left" } }]);
     expect(right.prompt.calls).toEqual([{ kind: "text", options: { message: "right" } }]);
-    expect(left.exec.calls).toEqual([{ file: "left", args: ["left"], options: undefined }]);
-    expect(right.exec.calls).toEqual([{ file: "right", args: ["right"], options: undefined }]);
+    expect(left.exec.calls).toEqual([
+      { command: { file: "left", args: ["left"], cwd: undefined }, options: undefined },
+    ]);
+    expect(right.exec.calls).toEqual([
+      { command: { file: "right", args: ["right"], cwd: undefined }, options: undefined },
+    ]);
     expect(left.result.events).toContainEqual({
       type: "output",
       kind: "text",

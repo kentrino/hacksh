@@ -338,7 +338,7 @@ const output = result.events.find((event) => event.type === "output");
 if (!output || output.kind !== "text" || output.text !== "built\\n") {
   throw new Error("testing output mismatch: " + JSON.stringify(result.events));
 }
-if (exec.calls.length !== 1 || exec.calls[0].file !== "make" || exec.calls[0].args.join(" ") !== "build") {
+if (exec.calls.length !== 1 || exec.calls[0].command.file !== "make" || exec.calls[0].command.args.join(" ") !== "build") {
   throw new Error("testing exec call mismatch: " + JSON.stringify(exec.calls));
 }
 if (prompt.calls.length !== 1 || prompt.calls[0].kind !== "confirm") {

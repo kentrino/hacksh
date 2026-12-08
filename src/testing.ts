@@ -4,6 +4,7 @@ import {
   activeExecContext,
   createExecWithRunner,
   formatExecCommand,
+  parsePlan,
   type Exec,
   type ExecCommand,
   type ExecOptions,
@@ -51,8 +52,8 @@ function throwRecordedViolation(exec: unknown, prompt: unknown): void {
 }
 
 export interface StubExecCall {
-  file: string;
-  args: readonly string[] | undefined;
+  /** The same value as `ExecResult.command` for this call: `{ file, args, cwd }`. */
+  command: ExecCommand;
   options: ExecOptions | undefined;
 }
 
@@ -97,8 +98,7 @@ export function createStubExec(handler?: StubExecHandler): StubExec {
     const context = activeExecContext();
     if (!context) throw new Error("Stub exec must run inside runCommand or runTestCommand");
     const call: StubExecCall = {
-      file,
-      args: args === undefined ? undefined : [...args],
+      command: parsePlan(file, args, options, context).reported,
       options,
     };
     calls.push(call);

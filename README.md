@@ -856,6 +856,10 @@ A terminal rejects every read unless you pass `{ allowTTY: true }`. The first re
 A later read rejects with `consumed`. A second read that starts while the first is still running
 rejects with `overlapping`, as does a read while a prompt or a terminal command holds the terminal.
 
+Reading from a terminal is an input mistake, so a `tty` error makes `runCommand` and `runMain` exit
+with 2 and print a message that asks for piped or redirected input, without usage. `consumed` stays
+a programming error with exit code 1, as do `empty` and the other reasons.
+
 `prompt` and `exec(..., { stdin: "inherit" })` do not wait. They reject while a read holds the
 terminal. After a read that reaches EOF, an inherited stdin command can run. After a read that
 stops early, or is aborted, inherited stdin stays rejected. The invocation `signal` aborts a read
@@ -1357,6 +1361,9 @@ command you did not describe. The test still fails when the command catches that
 Pass answers and an exec handler for the calls you expect. `calls` lists each prompt and each
 external command in order. `createStubPrompter` stubs only input prompts; `wait` is not stubbed:
 the command's `wait` runs its callback directly and records `wait` events in `result.events`.
+Each `exec.calls` entry is `{ command, options }`. `command` is the same `{ file, args, cwd }`
+value as `ExecResult.command` for that call (`args` defaults to `[]` and `redact` is applied), and
+the exec handler receives the same shape. Calls with invalid arguments throw before they are recorded.
 
 ```ts
 import { defineCommand } from "hacksh";
@@ -1382,7 +1389,7 @@ const result = await runTestCommand(deploy, [], {
 
 result.exitCode; // 0
 result.events; // includes { type: "output", kind: "text", text: "built\n" }
-exec.calls; // [{ file: "make", args: ["build"], options: undefined }]
+exec.calls; // [{ command: { file: "make", args: ["build"], cwd: undefined }, options: undefined }]
 ```
 
 ## Development
