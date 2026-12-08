@@ -6,6 +6,7 @@ import {
   renderUsage,
   runCommand,
   HackshValidationError,
+  type HackshError,
 } from "./index.ts";
 import type { PrintEvent, Printer } from "./printer-api.ts";
 
@@ -29,6 +30,18 @@ function deployTree(capture: (args: object) => void = () => undefined) {
       capture(args);
     },
   });
+}
+
+/** Run with `onError` and reject with the reported `HackshError`, so assertions can read it. */
+async function reported(
+  invoke: (onError: (error: HackshError) => void) => Promise<number>,
+): Promise<number> {
+  let reportedError: HackshError | undefined;
+  const exitCode = await invoke((error) => {
+    reportedError = error;
+  });
+  if (reportedError !== undefined) throw reportedError;
+  return exitCode;
 }
 
 async function validationIssues(invocation: Promise<unknown>) {
@@ -106,7 +119,9 @@ describe("environment-backed options", () => {
     await runCommand(root, [], { env: { MY_CLI_VERBOSE: "true" } });
     expect(capture).toHaveBeenCalledWith({ verbose: true });
     const issues = await validationIssues(
-      runCommand(root, ["deploy"], { env: { ...base, MY_CLI_VERBOSE: "1" } }),
+      reported((onError) =>
+        runCommand(root, ["deploy"], { env: { ...base, MY_CLI_VERBOSE: "1" }, onError }),
+      ),
     );
     expect(issues).toEqual([{ arg: "MY_CLI_VERBOSE", message: "expects true or false" }]);
   });
@@ -169,7 +184,9 @@ describe("environment-backed options", () => {
       label: "fallback",
       quiet: false,
     });
-    const issues = await validationIssues(runCommand(command, [], { env: { TOOL_QUIET: "" } }));
+    const issues = await validationIssues(
+      reported((onError) => runCommand(command, [], { env: { TOOL_QUIET: "" }, onError })),
+    );
     expect(issues).toEqual([{ arg: "TOOL_QUIET", message: "expects true or false" }]);
   });
 
@@ -184,7 +201,9 @@ describe("environment-backed options", () => {
       },
     });
     const issues = await validationIssues(
-      runCommand(command, [], { env: { TOOL_PORT: "secret-value" } }),
+      reported((onError) =>
+        runCommand(command, [], { env: { TOOL_PORT: "secret-value" }, onError }),
+      ),
     );
     expect(issues).toEqual([{ arg: "TOOL_PORT", message: expect.any(String) }]);
     expect(JSON.stringify(issues)).not.toContain("secret-value");

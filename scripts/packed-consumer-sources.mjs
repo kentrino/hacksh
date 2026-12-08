@@ -575,9 +575,16 @@ const reported: Promise<void> = runMain(failure, {
     }
   },
 });
+const reportedExitCode: Promise<number> = runCommand(failure, [], {
+  onError(error) {
+    const expected: HackshError = error;
+    void expected;
+  },
+});
 void [
   commandResult, numericResult, routedResult, voidResult, asyncVoidResult,
   numericExact, routedExact, voidExact, asyncVoidExact, typedCommand, asyncTypedCommand, typedRoot, reported,
+  reportedExitCode,
 ];
 const parsed: Promise<ParseArgsResult<typeof schema>> = parseArgs(command, [
   "fast",

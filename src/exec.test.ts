@@ -6,7 +6,13 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { summarizeError } from "./errors.ts";
 import { createExec, type ExecContext } from "./exec.ts";
-import { defineCommand, HackshExecError, runCommand, type ExecResult } from "./index.ts";
+import {
+  defineCommand,
+  HackshExecError,
+  runCommand,
+  type ExecResult,
+  type HackshError,
+} from "./index.ts";
 import type { ExecPrintEvent } from "./printer-api.ts";
 import { TerminalLock } from "./terminal.ts";
 
@@ -47,6 +53,18 @@ const printPidThenWait = `process.stderr.write(String(process.pid)); setInterval
 function expectGone(pid: number): void {
   expect(Number.isInteger(pid) && pid > 0).toBe(true);
   expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
+}
+
+/** Run with `onError` and reject with the reported `HackshError`, so assertions can read it. */
+async function reported(
+  invoke: (onError: (error: HackshError) => void) => Promise<number>,
+): Promise<number> {
+  let reportedError: HackshError | undefined;
+  const exitCode = await invoke((error) => {
+    reportedError = error;
+  });
+  if (reportedError !== undefined) throw reportedError;
+  return exitCode;
 }
 
 async function rejection(promise: Promise<unknown>): Promise<HackshExecError> {
@@ -416,7 +434,7 @@ describe("context exec", () => {
     expect(results.sort()).toEqual(["first", "second"]);
   });
 
-  it("propagates a thrown HackshExecError from runCommand", async () => {
+  it("reports a thrown HackshExecError from runCommand and resolves to 1", async () => {
     const command = defineCommand({
       name: "command",
       async run({ exec }) {
@@ -424,8 +442,12 @@ describe("context exec", () => {
         return;
       },
     });
-    const error = await rejection(runCommand(command, [], { stderr: { write: () => undefined } }));
-    expect(error.result).toMatchObject({ reason: "exit-code", exitCode: 7 });
+    const onError = vi.fn();
+    await expect(
+      runCommand(command, [], { stderr: { write: () => undefined }, onError }),
+    ).resolves.toBe(1);
+    expect(onError).toHaveBeenCalledExactlyOnceWith(expect.any(HackshExecError));
+    expect(onError.mock.calls[0]?.[0].result).toMatchObject({ reason: "exit-code", exitCode: 7 });
   });
 
   it("terminates the child when the invocation signal aborts", async () => {
@@ -437,10 +459,13 @@ describe("context exec", () => {
         await exec(node, script(printPidThenWait), { signal: own.signal });
       },
     });
-    const pending = runCommand(command, [], {
-      stderr: { write: () => undefined },
-      signal: invocation.signal,
-    });
+    const pending = reported((onError) =>
+      runCommand(command, [], {
+        stderr: { write: () => undefined },
+        signal: invocation.signal,
+        onError,
+      }),
+    );
     setTimeout(() => invocation.abort(), 300);
     const error = await rejection(pending);
     expect(error.result.reason).toBe("aborted");

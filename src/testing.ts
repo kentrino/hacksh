@@ -1,6 +1,5 @@
 import type { AnyCommandDef, RootCommandDef, ResolvedRootNamedArgs } from "./command.ts";
-import { commandErrorExitCode, reportCommandError } from "./command-error.ts";
-import { HackshError } from "./errors.ts";
+import type { HackshError } from "./errors.ts";
 import {
   activeExecContext,
   createExecWithRunner,
@@ -11,7 +10,6 @@ import {
   type ExecResult,
 } from "./exec.ts";
 import {
-  createPrintQueue,
   type PrintEvent,
   type Printer,
   type TerminalInput,
@@ -26,7 +24,7 @@ import type {
   TextOptions,
   WaitOptions,
 } from "./prompts.ts";
-import { runCommand, type RunCommandOptions } from "./run.ts";
+import { runCommandOutcome, type RunCommandOptions } from "./run.ts";
 import type { ArgsSchema, EmptyArgs } from "./schema.ts";
 
 const violations = new WeakMap<object, Error>();
@@ -320,7 +318,6 @@ export async function runTestCommand<
       await options?.printer?.print(event);
     },
   };
-  const queue = createPrintQueue(printer);
   const platform = options?.platform ?? process.platform;
   const isolated =
     platform === "win32" ? "C:\\hacksh-test-unavailable" : "/hacksh-test-unavailable";
@@ -349,15 +346,15 @@ export async function runTestCommand<
     exec,
     printer,
   } as RunCommandOptions<NoInfer<Data>>;
+  let outcome: Awaited<ReturnType<typeof runCommandOutcome>>;
   try {
-    const exitCode = await runCommand(root, argv, invocation);
-    throwRecordedViolation(exec, prompt);
-    return { exitCode, events };
+    outcome = await runCommandOutcome(root, argv, invocation);
   } catch (caught) {
     throwRecordedViolation(exec, prompt);
-    if (!(caught instanceof HackshError)) throw caught;
-    await reportCommandError(caught, queue.printer, root);
-    await queue.drain();
-    return { exitCode: commandErrorExitCode(caught), error: caught, events };
+    throw caught;
   }
+  throwRecordedViolation(exec, prompt);
+  return outcome.error === undefined
+    ? { exitCode: outcome.exitCode, events }
+    : { exitCode: outcome.exitCode, error: outcome.error, events };
 }

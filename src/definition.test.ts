@@ -8,12 +8,25 @@ import {
   summarizeUsage,
   runCommand,
   type CommandTreeNode,
+  type HackshError,
   type InputValueType,
   type UsageArgumentSummary,
   type UsageOptionSummary,
 } from "./index.ts";
 import type { PrintEvent, UsagePrintEvent } from "./printer-api.ts";
 import { resolveCommandRoute } from "./run.ts";
+
+/** Run with `onError` and reject with the reported `HackshError`, so assertions can read it. */
+async function reported(
+  invoke: (onError: (error: HackshError) => void) => Promise<number>,
+): Promise<number> {
+  let reportedError: HackshError | undefined;
+  const exitCode = await invoke((error) => {
+    reportedError = error;
+  });
+  if (reportedError !== undefined) throw reportedError;
+  return exitCode;
+}
 
 type ShapeCase = {
   valueType?: InputValueType;
@@ -509,7 +522,9 @@ describe("resolveCommandRoute", () => {
     expect(rootRoute.commandPath).toEqual([]);
     expect(rootRoute.unknownToken).toBe("missing");
     expect(rootRoute.candidates).toEqual(["hidden", "db"]);
-    await expect(runCommand(root, ["missing"])).rejects.toMatchObject({
+    await expect(
+      reported((onError) => runCommand(root, ["missing"], { onError })),
+    ).rejects.toMatchObject({
       message: "Unknown command `missing`",
       command: root,
     });

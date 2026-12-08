@@ -593,8 +593,8 @@ to stdout unchanged and writes normalized JSON values with two-space indentation
 non-empty `CI` value nor a non-TTY stdout changes that format.
 
 `run` return values are exit codes, never command output. Use `output` for data, or keep reusable
-domain functions separate from the handler. `runMain` reports thrown `HackshError` instances on
-stderr and rethrows other exceptions.
+domain functions separate from the handler. `runMain` and `runCommand` report thrown `HackshError`
+instances on stderr and rethrow other exceptions.
 Output that was written before a failure stays written. Like logger calls,
 `output` calls do not need to be awaited and are drained before execution finishes. Writing to
 `process.stdout` or `console.log` directly bypasses the printer, the terminal mode, and any `stdout`
@@ -611,9 +611,10 @@ overrides that option. For a root named `my-cli`, set `MY_CLI_LOG_LEVEL`. Log le
 and accept `warn` as an alias for `warning`. Thrown command errors are not log records and
 the log threshold does not filter them.
 
-An invalid non-empty `<CLI_NAME>_LOG_LEVEL` makes `runCommand` reject with a `HackshUsageError` whose
-`reason` is `invalid-environment`. `runMain` reports only the error through the printer
-(stderr by default) or passes the error to `onError` if provided. It exits with code 2.
+An invalid non-empty `<CLI_NAME>_LOG_LEVEL` is a `HackshUsageError` whose `reason` is
+`invalid-environment`. `runMain` and `runCommand` report only the error through the printer
+(stderr by default) or pass the error to `onError` if provided. `runMain` exits with code 2, and
+`runCommand` resolves to 2.
 
 ```ts
 const deploy = defineCommand({
@@ -835,8 +836,8 @@ Handlers return `number | void | Promise<number | void>`. A returned integer fro
 is the exit code; `undefined` (including a handler with no return) means 0. Other values, including
 fractions, `NaN`, infinities, out-of-range numbers, and non-numbers, cause a `TypeError`.
 `runCommand` always returns `Promise<number>`: it resolves to the selected handler's exit code,
-or 0 for help, version, or execution without a handler, and propagates thrown errors unchanged.
-It does not print return values or exit the process.
+0 for help or version, or the exit code of a reported `HackshError` (see below). It rejects with
+other thrown values unchanged. It does not print return values or exit the process.
 
 ```ts
 const health = defineCommand({
@@ -889,10 +890,12 @@ A second signal while the invocation is pending exits immediately with that sign
 Alternatively, throw `HackshExitError(exitCode, message?)` to choose an exit status from 0 to 255.
 `runMain` prints a non-empty message as an ordinary CLI error and prints nothing when the message
 is omitted. If provided, `onError` receives the error instead of the default reporting.
-`runCommand` rejects with the error unchanged.
+`runCommand` reports it the same way and resolves to its exit code instead of exiting.
 
-`runMain` exits with 2 for `HackshUsageError` and `HackshValidationError`, 130 for a cancelled
-prompt, and 1 for other `HackshError` instances.
+`runMain` exits with, and `runCommand` resolves to, 2 for `HackshUsageError` and
+`HackshValidationError`, 130 for a cancelled prompt, and 1 for other `HackshError` instances. For
+example, running a root that has subcommands but no `run` without arguments reports a
+`missing-command` error with usage and gives 2.
 
 ## Output
 
@@ -970,14 +973,31 @@ error as well as a runtime `TypeError`. A root that sets `rootArgs` is also a ty
 `TypeError` at runtime): only the root's `args` define root options. Because `NamedCommandDef`
 allows `rootArgs`, a value annotated as `NamedCommandDef` is not accepted; annotate roots with the
 exported `RootCommandDef` type instead. `runCommand(command, argv, options)` returns
-`Promise<number>`: an integer exit code from 0 through 255, with `undefined`, help, version, and
-execution without a handler normalized to 0. Invalid return values reject with `TypeError`.
-Thrown exceptions, argument errors, and output failures reject the promise. `runCommand` never
-exits or automatically prints a return value or error.
+`Promise<number>`: an integer exit code from 0 through 255, with `undefined`, help, and version
+normalized to 0. A thrown `HackshError`, including routing, argument, environment, config, prompt,
+stdin, and exec failures, is reported through the invocation's printer (with usage when it applies)
+and resolves to its exit code, as `runMain` would exit. A missing subcommand on a root without `run`
+reports `missing-command` and resolves to 2. Pass `onError` to receive the original error, typed as
+`HackshError`, instead of that report; the exit code stays the same. Invalid return values reject
+with `TypeError`, and other exceptions and output failures reject the promise. `runCommand` never
+exits or prints a return value.
 
-`runMain(command)` reads `process.argv`, applies the returned exit code, and only handles thrown
-`HackshError` instances as normal CLI failures. Other exceptions reject without automatic error
-display, `onError`, or process exit. Pending output is drained and signal listeners are removed
+```ts
+import { HackshUsageError, runCommand } from "hacksh";
+
+let failure: unknown;
+const exitCode = await runCommand(main, ["nope"], {
+  onError(error) {
+    failure = error;
+  },
+});
+exitCode; // 2
+failure instanceof HackshUsageError; // true, reason "unknown-command"
+```
+
+`runMain(command)` reads `process.argv`, applies the exit code, and handles thrown `HackshError`
+instances with the same report and exit codes as `runCommand`. Other exceptions reject without
+automatic error display, `onError`, or process exit. Pending output is drained and signal listeners are removed
 on both success and rejection. Output failures also reject, including while reporting a CLI
 error; they are not hidden by a forced exit. See
 [Cancellation and exit status](#cancellation-and-exit-status) for exit codes.
@@ -994,11 +1014,12 @@ await mainEntry([]); // explicitly supplies no arguments
 ```
 
 Help and the usage appended to usage errors use the invocation's printer.
-Usage events target stdout for help and stderr for errors. Pass `onError` to replace the entire
-default display of a `HackshError`, including usage and errors from invalid runtime environment
-variables.
+Usage events target stdout for help and stderr for errors. Pass `onError` to `runMain` or
+`runCommand` to replace the entire default display of a `HackshError`, including usage and errors
+from invalid runtime environment variables.
 The callback receives the original error instance and controls its own output. If it
-throws or rejects, `runMain` drains output, removes its listeners, and rejects without exiting:
+throws or rejects, `runMain` drains output, removes its listeners, and rejects without exiting;
+`runCommand` drains output and rejects:
 
 ```ts
 await runMain(main, {
@@ -1238,8 +1259,8 @@ code first, followed by an optional message and options.
 - `HackshUsageError` — routing, argument, and runtime environment failures. `reason` is
   `unknown-command`, `missing-command`, `invalid-arguments`, or `invalid-environment`. `route`
   carries `commandPath` when it was supplied or when a handler throws the error for the routed
-  command. An unknown command also includes `token` and visible `candidates`. `runMain` does not
-  print usage for `invalid-environment` errors.
+  command. An unknown command also includes `token` and visible `candidates`. `runMain` and
+  `runCommand` do not print usage for `invalid-environment` errors.
 - `HackshValidationError` — argument and option validation failures, whose `issues` identify CLI
   names such as `--repo` or `<PR>` and rejected unknown tokens in `issues[].arg`. Each
   `ValidationIssue` has one of eight reasons: `missing-value`, `unexpected-value`,
@@ -1267,7 +1288,8 @@ code first, followed by an optional message and options.
 Import `runTestCommand`, `createStubExec`, `createStubPrompter`, and `createStubStdin` from
 `hacksh/testing`.
 `runTestCommand` calls `runCommand` and resolves with the exit code, any `HackshError`, and the
-`PrintEvent` values from that call. The default environment is empty, and the default streams are
+`PrintEvent` values from that call, including the reported error. With `onError`, the error is
+passed to the callback and is not recorded as an event. The default environment is empty, and the default streams are
 not a terminal. The module does not import a test runner.
 
 Pass `stdin` as a string or a `TerminalInput` stream. Omit it for immediate EOF. Use

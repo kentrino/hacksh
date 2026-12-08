@@ -1,8 +1,26 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
-import { defineCommand, HackshValidationError, parseArgs, runCommand } from "./index.ts";
+import {
+  defineCommand,
+  HackshValidationError,
+  parseArgs,
+  runCommand,
+  type HackshError,
+} from "./index.ts";
 
 const printer = { print: () => undefined };
+
+/** Run with `onError` and reject with the reported `HackshError`, so assertions can read it. */
+async function reported(
+  invoke: (onError: (error: HackshError) => void) => Promise<number>,
+): Promise<number> {
+  let reportedError: HackshError | undefined;
+  const exitCode = await invoke((error) => {
+    reportedError = error;
+  });
+  if (reportedError !== undefined) throw reportedError;
+  return exitCode;
+}
 
 describe("unknown argument policy", () => {
   it.each([
@@ -19,7 +37,9 @@ describe("unknown argument policy", () => {
       args: z.object({ positionals: z.tuple([z.string().transform(transform)]) }),
       run,
     });
-    await expect(runCommand(command, ["one", token], { printer })).rejects.toMatchObject({
+    await expect(
+      reported((onError) => runCommand(command, ["one", token], { printer, onError })),
+    ).rejects.toMatchObject({
       issues: [{ arg, message: "unexpected argument", reason: "unexpected-argument" }],
     });
     expect(transform).not.toHaveBeenCalled();
@@ -29,9 +49,9 @@ describe("unknown argument policy", () => {
   it("rejects unknown input without a schema and preserves every offending token", async () => {
     const run = vi.fn(() => undefined);
     const command = defineCommand({ name: "command", run });
-    const error = await runCommand(command, ["--typo", "value", "-x"], { printer }).catch(
-      (error: unknown) => error,
-    );
+    const error = await reported((onError) =>
+      runCommand(command, ["--typo", "value", "-x"], { printer, onError }),
+    ).catch((error: unknown) => error);
     expect(error).toBeInstanceOf(HackshValidationError);
     expect(error).toMatchObject({
       issues: [
@@ -99,10 +119,12 @@ describe("unknown argument policy", () => {
       subCommands: { middle: defineCommand({ subCommands: { leaf } }), strict },
     });
     await expect(runCommand(root, ["middle", "leaf", "--extra"], { printer })).resolves.toBe(0);
-    await expect(runCommand(root, ["strict", "leaf", "--extra"], { printer })).rejects.toThrow(
-      HackshValidationError,
-    );
-    await expect(runCommand(leaf, ["--extra"], { printer })).rejects.toThrow(HackshValidationError);
+    await expect(
+      reported((onError) => runCommand(root, ["strict", "leaf", "--extra"], { printer, onError })),
+    ).rejects.toThrow(HackshValidationError);
+    await expect(
+      reported((onError) => runCommand(leaf, ["--extra"], { printer, onError })),
+    ).rejects.toThrow(HackshValidationError);
     expect(leaf.allowUnknownArgs).toBeUndefined();
   });
 
@@ -114,7 +136,9 @@ describe("unknown argument policy", () => {
       name: "command",
       subCommands: { child: defineCommand({ allowUnknownArgs: true, run }) },
     });
-    await expect(runCommand(root, ["--typo", "child"], { printer })).rejects.toMatchObject({
+    await expect(
+      reported((onError) => runCommand(root, ["--typo", "child"], { printer, onError })),
+    ).rejects.toMatchObject({
       issues: [{ arg: "--typo", message: "unexpected argument" }],
     });
     expect(run).not.toHaveBeenCalled();

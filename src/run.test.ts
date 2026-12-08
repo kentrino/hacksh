@@ -93,13 +93,41 @@ describe("command routing", () => {
     expect(childRun).toHaveBeenCalledOnce();
   });
 
-  it("rejects unknown and missing commands with usage errors", async () => {
-    const root = defineCommand({ name: "root", subCommands: { child: defineCommand({}) } });
-    await expect(runCommand(root, ["unknown"])).rejects.toMatchObject({
+  it("reports unknown and missing commands as usage errors and resolves to 2", async () => {
+    const child = defineCommand({});
+    const root = defineCommand({ name: "root", subCommands: { child } });
+    const events: PrintEvent[] = [];
+    const printer: Printer = { print: (event) => void events.push(event) };
+    await expect(runCommand(root, ["unknown"], { printer })).resolves.toBe(2);
+    expect(events).toEqual([
+      {
+        type: "error",
+        error: expect.objectContaining({ message: "Unknown command `unknown`" }),
+      },
+      expect.objectContaining({ type: "usage", stream: "stderr" }),
+    ]);
+
+    events.length = 0;
+    await expect(runCommand(root, [], { printer })).resolves.toBe(2);
+    expect(events).toEqual([
+      {
+        type: "error",
+        error: expect.objectContaining({ kind: "usage", reason: "missing-command" }),
+      },
+      expect.objectContaining({ type: "usage", stream: "stderr" }),
+    ]);
+
+    const onError = vi.fn();
+    events.length = 0;
+    await expect(runCommand(root, ["unknown"], { printer, onError })).resolves.toBe(2);
+    await expect(runCommand(root, ["child"], { printer, onError })).resolves.toBe(2);
+    expect(events).toEqual([]);
+    expect(onError).toHaveBeenCalledTimes(2);
+    expect(onError.mock.calls[0]?.[0]).toMatchObject({
       message: "Unknown command `unknown`",
       command: root,
     });
-    await expect(runCommand(root, ["child"])).rejects.toBeInstanceOf(HackshUsageError);
+    expect(onError.mock.calls[1]?.[0]).toBeInstanceOf(HackshUsageError);
   });
 
   it("provides the original selected command and inferred schema on command", async () => {
@@ -310,7 +338,29 @@ describe("returned exit status", () => {
     expect(printer.print).not.toHaveBeenCalled();
   });
 
-  it.each([new HackshError("expected failure"), "failure", null, undefined])(
+  it("reports thrown and rejected HackshError values and resolves to 1", async () => {
+    const failure = new HackshError("expected failure");
+    for (const command of [
+      defineCommand({
+        name: "command",
+        run() {
+          throw failure;
+        },
+      }),
+      defineCommand({
+        name: "command",
+        async run() {
+          throw failure;
+        },
+      }),
+    ]) {
+      const onError = vi.fn();
+      await expect(runCommand(command, [], { onError })).resolves.toBe(1);
+      expect(onError).toHaveBeenCalledExactlyOnceWith(failure);
+    }
+  });
+
+  it.each(["failure", null, undefined])(
     "propagates thrown and rejected values unchanged: %s",
     async (failure) => {
       for (const command of [
@@ -439,16 +489,18 @@ describe("help and version", () => {
       subCommands: { child },
     });
 
-    await expect(runCommand(root, ["--enabled=no", "child"])).rejects.toMatchObject({
-      issues: [{ arg: "--enabled", message: "expects true or false" }],
-    });
-    await expect(runCommand(root, ["child", "--child-flag=no"])).rejects.toMatchObject({
-      issues: [{ arg: "--child-flag", message: "expects true or false" }],
-    });
-    await expect(runCommand(root, ["child", "--enabled=no"])).rejects.toMatchObject({
-      route: { commandPath: [] },
-      issues: [{ arg: "--enabled", message: "expects true or false" }],
-    });
+    const onError = vi.fn();
+    await expect(runCommand(root, ["--enabled=no", "child"], { onError })).resolves.toBe(2);
+    await expect(runCommand(root, ["child", "--child-flag=no"], { onError })).resolves.toBe(2);
+    await expect(runCommand(root, ["child", "--enabled=no"], { onError })).resolves.toBe(2);
+    expect(onError.mock.calls.map(([error]) => error)).toMatchObject([
+      { issues: [{ arg: "--enabled", message: "expects true or false" }] },
+      { issues: [{ arg: "--child-flag", message: "expects true or false" }] },
+      {
+        route: { commandPath: [] },
+        issues: [{ arg: "--enabled", message: "expects true or false" }],
+      },
+    ]);
     expect(childRun).not.toHaveBeenCalled();
     await expect(runCommand(root, ["--enabled=no", "child", "--help"])).resolves.toBe(0);
     await expect(runCommand(root, ["--enabled=no", "--version"])).resolves.toBe(0);
@@ -1319,19 +1371,23 @@ describe("runMain", () => {
 });
 
 describe("HackshExitError", () => {
-  it("propagates unchanged from runCommand", async () => {
+  it("reports and resolves to its exit code from runCommand", async () => {
     const failure = new HackshExitError(3, "lint failed");
-    await expect(
-      runCommand(
-        defineCommand({
-          name: "command",
-          run() {
-            throw failure;
-          },
-        }),
-        [],
-      ),
-    ).rejects.toBe(failure);
+    const command = defineCommand({
+      name: "command",
+      run() {
+        throw failure;
+      },
+    });
+    const events: PrintEvent[] = [];
+    const printer: Printer = { print: (event) => void events.push(event) };
+    await expect(runCommand(command, [], { printer })).resolves.toBe(3);
+    expect(events).toEqual([
+      { type: "error", error: expect.objectContaining({ message: "lint failed" }) },
+    ]);
+    const onError = vi.fn();
+    await expect(runCommand(command, [], { onError })).resolves.toBe(3);
+    expect(onError).toHaveBeenCalledExactlyOnceWith(failure);
     expect(failure).toMatchObject({ name: "HackshExitError", exitCode: 3 });
   });
 

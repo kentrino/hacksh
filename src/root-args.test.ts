@@ -12,10 +12,23 @@ import {
   runCommand,
   runMain,
   summarizeUsage,
+  type HackshError,
   type UsageOptionSummary,
 } from "./index.ts";
 import type { PrintEvent } from "./printer-api.ts";
 import { runTestCommand } from "./testing.ts";
+
+/** Run with `onError` and reject with the reported `HackshError`, so assertions can read it. */
+async function reported(
+  invoke: (onError: (error: HackshError) => void) => Promise<number>,
+): Promise<number> {
+  let reportedError: HackshError | undefined;
+  const exitCode = await invoke((error) => {
+    reportedError = error;
+  });
+  if (reportedError !== undefined) throw reportedError;
+  return exitCode;
+}
 
 const repoSchema = z.object({ repo: z.string() });
 
@@ -151,16 +164,11 @@ describe("root args", () => {
       }),
     );
 
-    const rejected = await runCommand(root, [
-      "mid",
-      "leaf",
-      "--name",
-      "demo",
-      "--repo",
-      "app",
-      "--branch",
-      "topic",
-    ]).then(
+    const rejected = await reported((onError) =>
+      runCommand(root, ["mid", "leaf", "--name", "demo", "--repo", "app", "--branch", "topic"], {
+        onError,
+      }),
+    ).then(
       () => undefined,
       (caught: unknown) => caught,
     );
@@ -207,7 +215,9 @@ describe("root args", () => {
         }),
       },
     });
-    const error = await runCommand(root, ["--name", "create"]).then(
+    const error = await reported((onError) =>
+      runCommand(root, ["--name", "create"], { onError }),
+    ).then(
       () => undefined,
       (caught: unknown) => caught,
     );
@@ -240,7 +250,9 @@ describe("root args", () => {
       subCommands: { create: defineCommand({ run() {} }) },
     });
     await expect(runCommand(meta, ["create", "--meta", '{"a":"b"}'])).resolves.toBe(0);
-    const duplicate = await runCommand(meta, ["--meta", "{}", "create", "--meta", "{}"]).then(
+    const duplicate = await reported((onError) =>
+      runCommand(meta, ["--meta", "{}", "create", "--meta", "{}"], { onError }),
+    ).then(
       () => undefined,
       (caught: unknown) => caught,
     );
@@ -277,7 +289,9 @@ describe("root args", () => {
       { repo: "before", verbose: true },
     ]);
 
-    const invalid = await runCommand(root, ["create"], { env: { MYCLI_VERBOSE: "1" } }).then(
+    const invalid = await reported((onError) =>
+      runCommand(root, ["create"], { env: { MYCLI_VERBOSE: "1" }, onError }),
+    ).then(
       () => undefined,
       (caught: unknown) => caught,
     );
@@ -299,9 +313,12 @@ describe("root args", () => {
         }),
       },
     });
-    const error = await runCommand(root, ["mid", "leaf"], {
-      env: { MYCLI_MID_BRANCH: "topic", MYCLI_MID_LEAF_BRANCH: "nope" },
-    }).then(
+    const error = await reported((onError) =>
+      runCommand(root, ["mid", "leaf"], {
+        env: { MYCLI_MID_BRANCH: "topic", MYCLI_MID_LEAF_BRANCH: "nope" },
+        onError,
+      }),
+    ).then(
       () => undefined,
       (caught: unknown) => caught,
     );
@@ -945,7 +962,9 @@ describe("root args", () => {
       "-x",
     ]);
 
-    const rejected = await runCommand(root, ["create", "-Vq"]).then(
+    const rejected = await reported((onError) =>
+      runCommand(root, ["create", "-Vq"], { onError }),
+    ).then(
       () => undefined,
       (caught: unknown) => caught,
     );

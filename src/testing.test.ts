@@ -140,6 +140,23 @@ describe("runTestCommand", () => {
     expect(cancelled.error).toBeInstanceOf(HackshPromptError);
   });
 
+  it("passes a HackshError to onError instead of recording an error event", async () => {
+    const failure = new HackshExitError(5, "lint failed");
+    const reported: unknown[] = [];
+    const result = await runTestCommand(
+      defineCommand({
+        name: "command",
+        run() {
+          throw failure;
+        },
+      }),
+      [],
+      { onError: (error) => void reported.push(error) },
+    );
+    expect(result).toEqual({ exitCode: 5, error: failure, events: [] });
+    expect(reported).toEqual([failure]);
+  });
+
   it("rejects exceptions that runMain does not treat as CLI failures", async () => {
     await expect(
       runTestCommand(

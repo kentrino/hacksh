@@ -6,7 +6,7 @@ import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { summarizeError } from "./errors.ts";
 import { createExec } from "./exec.ts";
-import { defineCommand, HackshExecError, runCommand } from "./index.ts";
+import { defineCommand, HackshExecError, runCommand, type HackshError } from "./index.ts";
 import type { PrintEvent } from "./printer-api.ts";
 import { TerminalLock } from "./terminal.ts";
 
@@ -74,17 +74,24 @@ function pipedInput(): PassThrough & { isTTY: false } {
   return Object.assign(new PassThrough(), { isTTY: false as const });
 }
 
+/** Run the command and reject with the `HackshError` it reports, so tests can inspect it. */
 async function run(
   command: Parameters<typeof runCommand>[0],
   options: Parameters<typeof runCommand>[2] = {},
 ): Promise<unknown> {
-  return runCommand(command, [], {
+  let reported: HackshError | undefined;
+  const exitCode = await runCommand(command, [], {
     env: {},
     stdin: pipedInput(),
     stdout: { isTTY: false, write: () => undefined },
     stderr: { write: () => undefined },
     ...options,
+    onError: (error) => {
+      reported = error;
+    },
   });
+  if (reported !== undefined) throw reported;
+  return exitCode;
 }
 
 describe("exec display", () => {

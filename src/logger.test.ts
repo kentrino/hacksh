@@ -489,15 +489,36 @@ describe("run logger", () => {
 
   it.each(["verbose", "WARN", " "])("rejects a runtime log level of %j", async (value) => {
     const run = vi.fn();
+    const onError = vi.fn();
     const command = defineCommand({ name: "my-cli", run });
-    const result = runCommand(command, [], { env: { MY_CLI_LOG_LEVEL: value } });
 
-    await expect(result).rejects.toBeInstanceOf(HackshUsageError);
-    await expect(result).rejects.toMatchObject({
+    await expect(
+      runCommand(command, [], { env: { MY_CLI_LOG_LEVEL: value }, onError }),
+    ).resolves.toBe(2);
+    expect(onError).toHaveBeenCalledExactlyOnceWith(expect.any(HackshUsageError));
+    expect(onError.mock.calls[0]?.[0]).toMatchObject({
       reason: "invalid-environment",
       command,
       message: `Invalid MY_CLI_LOG_LEVEL value ${JSON.stringify(value)}; expected trace, debug, info, warning, error, fatal (or warn)`,
     });
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("reports an invalid runtime log level through the runCommand printer", async () => {
+    const run = vi.fn();
+    const events: PrintEvent[] = [];
+    const printer = { print: (event: PrintEvent) => void events.push(event) };
+    const command = defineCommand({ name: "my-cli", run });
+
+    await expect(
+      runCommand(command, [], { env: { MY_CLI_LOG_LEVEL: "verbose" }, printer }),
+    ).resolves.toBe(2);
+    expect(events).toEqual([
+      {
+        type: "error",
+        error: expect.objectContaining({ kind: "usage", reason: "invalid-environment" }),
+      },
+    ]);
     expect(run).not.toHaveBeenCalled();
   });
 

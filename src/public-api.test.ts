@@ -229,9 +229,9 @@ describe("public command execution API", () => {
     expectTypeOf(preciseResult).toEqualTypeOf<Promise<number>>();
     await expect(preciseResult).resolves.toBe(0);
     expect(captured.label).toBe("4");
-    await expect(runCommand(preciseCommand, ["--count=-1"])).rejects.toBeInstanceOf(
-      HackshValidationError,
-    );
+    const onError = vi.fn();
+    await expect(runCommand(preciseCommand, ["--count=-1"], { onError })).resolves.toBe(2);
+    expect(onError).toHaveBeenCalledExactlyOnceWith(expect.any(HackshValidationError));
   });
 
   it("composes ordinary functions and selectively recovers application errors", async () => {
@@ -261,7 +261,9 @@ describe("public command execution API", () => {
       }
     };
     const command = defineCommand({ name: "command", args: schema, run: composed });
-    await expect(runCommand(command, ["--count=-1"])).rejects.toBe(failure);
+    const onError = vi.fn();
+    await expect(runCommand(command, ["--count=-1"], { onError })).resolves.toBe(1);
+    expect(onError).toHaveBeenCalledExactlyOnceWith(failure);
     expect(next).not.toHaveBeenCalled();
     const recoveringCommand = defineCommand({ name: "command", args: schema, run: recovered });
     await expect(runCommand(recoveringCommand, ["--count=-1"])).resolves.toBe(0);

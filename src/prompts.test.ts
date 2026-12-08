@@ -3,13 +3,25 @@ import { PassThrough } from "node:stream";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { describe, expect, expectTypeOf, it } from "vite-plus/test";
-import { HackshPromptError } from "./errors.ts";
+import { HackshPromptError, type HackshError } from "./errors.ts";
 import { PromptController } from "./prompts.ts";
 import { createPrintQueue } from "./printer.ts";
 import type { PrintEvent } from "./printer-api.ts";
 import { TerminalLock } from "./terminal.ts";
 import { defineCommand } from "./command.ts";
 import { runCommand } from "./run.ts";
+
+/** Run with `onError` and reject with the reported `HackshError`, so assertions can read it. */
+async function reported(
+  invoke: (onError: (error: HackshError) => void) => Promise<number>,
+): Promise<number> {
+  let reportedError: HackshError | undefined;
+  const exitCode = await invoke((error) => {
+    reportedError = error;
+  });
+  if (reportedError !== undefined) throw reportedError;
+  return exitCode;
+}
 
 class TestInput extends PassThrough {
   readonly isTTY = true;
@@ -237,11 +249,14 @@ describe("interactive prompts", () => {
       },
     });
 
-    const result = runCommand(command, [], {
-      stdin: input,
-      stdout: terminalOutput,
-      env: { CI: "1" },
-    });
+    const result = reported((onError) =>
+      runCommand(command, [], {
+        stdin: input,
+        stdout: terminalOutput,
+        env: { CI: "1" },
+        onError,
+      }),
+    );
     await expect(result).rejects.toMatchObject({
       name: "HackshPromptError",
       reason: "non-interactive",
@@ -263,12 +278,15 @@ describe("interactive prompts", () => {
           await prompt.text({ message: "Value" });
         },
       });
-      const result = runCommand(command, [], {
-        stdin: input,
-        stdout: terminalOutput,
-        printer: { print: (event) => void events.push(event) },
-        env: {},
-      });
+      const result = reported((onError) =>
+        runCommand(command, [], {
+          stdin: input,
+          stdout: terminalOutput,
+          printer: { print: (event) => void events.push(event) },
+          env: {},
+          onError,
+        }),
+      );
       await turn();
       input.write(sequence);
       await expect(result).rejects.toMatchObject({ reason });
@@ -283,21 +301,24 @@ describe("interactive prompts", () => {
     const events: PrintEvent[] = [];
     const controller = new AbortController();
     const reason = new Error("stop");
-    const result = runCommand(
-      defineCommand({
-        name: "command",
-        run: async ({ prompt }) => {
-          await prompt.text({ message: "Value" });
+    const result = reported((onError) =>
+      runCommand(
+        defineCommand({
+          name: "command",
+          run: async ({ prompt }) => {
+            await prompt.text({ message: "Value" });
+          },
+        }),
+        [],
+        {
+          stdin: input,
+          stdout: terminalOutput,
+          printer: { print: (event) => void events.push(event) },
+          env: {},
+          signal: controller.signal,
+          onError,
         },
-      }),
-      [],
-      {
-        stdin: input,
-        stdout: terminalOutput,
-        printer: { print: (event) => void events.push(event) },
-        env: {},
-        signal: controller.signal,
-      },
+      ),
     );
     await turn();
     controller.abort(reason);
@@ -318,22 +339,25 @@ describe("interactive prompts", () => {
     const events: PrintEvent[] = [];
     const controller = new AbortController();
     const reason = new Error("stop");
-    const result = runCommand(
-      defineCommand({
-        name: "command",
-        run: async ({ prompt }) => {
-          controller.abort(reason);
-          await prompt.confirm({ message: "Continue?" });
+    const result = reported((onError) =>
+      runCommand(
+        defineCommand({
+          name: "command",
+          run: async ({ prompt }) => {
+            controller.abort(reason);
+            await prompt.confirm({ message: "Continue?" });
+          },
+        }),
+        [],
+        {
+          stdin: input,
+          stdout: terminalOutput,
+          printer: { print: (event) => void events.push(event) },
+          env: {},
+          signal: controller.signal,
+          onError,
         },
-      }),
-      [],
-      {
-        stdin: input,
-        stdout: terminalOutput,
-        printer: { print: (event) => void events.push(event) },
-        env: {},
-        signal: controller.signal,
-      },
+      ),
     );
 
     await expect(result).rejects.toMatchObject({ reason: "aborted", cause: reason });
@@ -473,20 +497,23 @@ describe("interactive prompts", () => {
   it("preserves a structured printer error through runCommand draining", async () => {
     const input = new TestInput();
     const failure = new Error("printer failed");
-    const result = runCommand(
-      defineCommand({
-        name: "command",
-        run: async ({ prompt }) => {
-          await prompt.text({ message: "Value" });
+    const result = reported((onError) =>
+      runCommand(
+        defineCommand({
+          name: "command",
+          run: async ({ prompt }) => {
+            await prompt.text({ message: "Value" });
+          },
+        }),
+        [],
+        {
+          stdin: input,
+          stdout: terminalOutput,
+          env: {},
+          printer: { print: async () => Promise.reject(failure) },
+          onError,
         },
-      }),
-      [],
-      {
-        stdin: input,
-        stdout: terminalOutput,
-        env: {},
-        printer: { print: async () => Promise.reject(failure) },
-      },
+      ),
     );
     await expect(result).rejects.toMatchObject({ reason: "printer-error", cause: failure });
     expect(input.isRaw).toBe(false);
