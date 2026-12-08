@@ -11,7 +11,7 @@ import {
   showUsage,
   summarizeUsage,
   type CommandDef,
-  type NamedCommandDef,
+  type RootCommandDef,
   type DefineCommand,
 } from "./index.ts";
 import type { EmptyArgs } from "./schema.ts";
@@ -164,7 +164,7 @@ describe("invocation data", () => {
 });
 
 function rejectedInvocationData(
-  dataRoot: NamedCommandDef<EmptyArgs, {}, AppData>,
+  dataRoot: RootCommandDef<EmptyArgs, {}, AppData>,
   narrow: DefineCommand<TenantData>,
   wide: CommandDef<EmptyArgs, {}, AppData>,
 ): void {

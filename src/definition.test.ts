@@ -43,6 +43,25 @@ function expectShape(
 }
 
 describe("describeCommandTree", () => {
+  it("rejects broken root trees with the same TypeError as runCommand", () => {
+    const nameless = defineCommand({});
+    // @ts-expect-error the root command must define a name
+    expect(() => describeCommandTree(nameless)).toThrow(TypeError);
+
+    const withRootArgs = defineCommand({ name: "tool", rootArgs: z.object({ v: z.string() }) });
+    // @ts-expect-error the root command cannot define rootArgs
+    expect(() => describeCommandTree(withRootArgs)).toThrow(TypeError);
+
+    const child = defineCommand({ args: z.object({ verbose: z.boolean().optional() }) });
+    const colliding = defineCommand({
+      name: "tool",
+      args: z.object({ verbose: z.boolean().optional() }),
+      subCommands: { child },
+    });
+    expect(() => describeCommandTree(colliding)).toThrow(TypeError);
+    expect(() => summarizeUsage(colliding)).not.toThrow();
+  });
+
   it("exports the tree and the summary types from the package entry", () => {
     expectTypeOf(describeCommandTree).returns.toEqualTypeOf<CommandTreeNode>();
     expectTypeOf<UsageOptionSummary["opaque"]>().toEqualTypeOf<boolean>();
@@ -285,7 +304,10 @@ describe("describeCommandTree", () => {
       ),
     ];
     for (const args of cases) {
-      const node = describeCommandTree(defineCommand({ name: "tool", args: args as never }));
+      const node = describeCommandTree({
+        name: "tool",
+        args: args as never,
+      });
       expect(node.opaque).toBe(true);
       expect(node.options[0]).toMatchObject({ valueType: "string", opaque: false });
     }

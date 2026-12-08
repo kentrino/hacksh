@@ -1157,7 +1157,7 @@ and `passthrough` holds tokens after `--`). It throws `HackshValidationError` on
 refinements and transformations. It does not route subcommands, act on help or version tokens, or
 bypass validation; callers that resolve commands themselves must pass the selected command and
 its segment. `renderUsage` returns a string synchronously with no output side effects. `showUsage`
-requires an explicit `printer`, sends the same text and structured help summary as a usage event,
+omits the printer by default and prints with `createPrettyPrinter()`; pass `printer` to override it. It sends the same text and structured help summary as a usage event,
 and awaits the printer. Its optional `stream` defaults to `"stdout"`. `summarizeUsage(command)`
 returns the same canonical help metadata carried by a usage event. Argument and option summaries
 include `valueType` (`"string"`, `"number"`, or `"boolean"`) when the schema is one of those inputs,
@@ -1200,7 +1200,7 @@ running command. `ctx.renderUsage()` returns the same text as `renderUsage` for 
 from a handler to report usage for the full invocation. If you omit `command` and `commandPath`,
 hacksh fills them in with the running command and its routed path.
 
-`describeCommandTree` does not reject colliding option names. Its nodes omit `rootOptions`.
+`describeCommandTree` validates the root tree like `runCommand`: a root without `name`, a root with `rootArgs`, colliding parent and child option names, or a child `rootArgs` key missing from the root throw `TypeError`. `summarizeUsage`, `renderUsage`, and `showUsage` do not validate, so they accept a partial tree. Its nodes omit `rootOptions`.
 
 `describeCommandTree(command)` returns that command and its nested subcommands as `CommandTreeNode`
 values. A node's `name` is its `subCommands` key (the root's own `name` for the root). Each node has the invocation `commandPath`, `hidden`, `runnable`, the resolved
@@ -1219,6 +1219,7 @@ const { args, rawArgs } = await parseArgs(main, ["42", "--repo", "owner/repo", "
 // rawArgs.passthrough is ["-v"]
 
 const text: string = renderUsage(main); // does not write output
+await showUsage(main); // built-in pretty printer
 await showUsage(main, {
   printer: createPrettyPrinter({ color: false }),
   stream: "stderr",

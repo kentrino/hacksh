@@ -404,7 +404,11 @@ function namedOptionKeys(schema: ArgsSchema | undefined): readonly string[] {
   return Object.keys(schemaShape(schema)).filter((key) => key !== POSITIONALS_KEY);
 }
 
-/** Check a root command tree before it runs. `describeCommandTree` does not call this. */
+/**
+ * Check a root command tree before it runs.
+ * `runCommand`, `runMain`, `runTestCommand`, `explainCommand`, and `describeCommandTree` call this.
+ * `summarizeUsage`, `renderUsage`, and `showUsage` do not, so they accept partial trees.
+ */
 export function assertRootCommandTree(root: AnyCommandDef): void {
   if (root.name === undefined) {
     throw new TypeError("The root command must define a name");

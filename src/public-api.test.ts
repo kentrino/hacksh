@@ -901,7 +901,7 @@ describe("public usage API", () => {
 
     expectTypeOf<RunCommandOptions["printer"]>().toEqualTypeOf<Printer | undefined>();
     expectTypeOf<RunMainOptions["printer"]>().toEqualTypeOf<Printer | undefined>();
-    expectTypeOf<ShowUsageOptions["printer"]>().toEqualTypeOf<Printer>();
+    expectTypeOf<ShowUsageOptions["printer"]>().toEqualTypeOf<Printer | undefined>();
     await showUsage(command, { printer, stream: "stderr" });
 
     expect(print).toHaveBeenCalledWith({
@@ -1189,6 +1189,17 @@ describe("public usage API", () => {
     expect(usage).toContain("FILES...  Input files");
     expect(usage).not.toContain("OPTIONS\n");
     expect(usage).not.toContain("--positionals");
+  });
+
+  it("prints help with the built-in printer when printer is omitted", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      await showUsage(defineCommand({ name: "tool" }));
+      expect(log).toHaveBeenCalledTimes(1);
+      expect(String(log.mock.calls[0]?.[0])).toContain("USAGE tool");
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it("shares rendering, awaits async printers, and keeps rendering synchronous and side-effect free", async () => {

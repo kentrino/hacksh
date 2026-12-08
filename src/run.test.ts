@@ -235,6 +235,7 @@ function rootCommandNameTypes(name: string): void {
   void parseArgs(nameless, []);
   void summarizeUsage(nameless);
   void renderUsage(nameless);
+  // @ts-expect-error the root command must define a name
   void describeCommandTree(nameless);
 }
 void rootCommandNameTypes;
