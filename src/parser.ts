@@ -690,9 +690,10 @@ export function resolveArgLayers(
   envPath: readonly string[] | undefined,
   config: LoadedConfig | undefined,
   allowUnknownArgs = command.allowUnknownArgs ?? false,
+  includePositionals = true,
 ): ArgLayerResolution {
   const input: Record<string, unknown> = {};
-  const positionals = commandPositionals(command);
+  const positionals = includePositionals ? commandPositionals(command) : undefined;
   const positionalValues: string[] = [];
   if (positionals) input[POSITIONALS_KEY] = positionalValues;
   const extraArgs: string[] = [];
@@ -897,14 +898,56 @@ export async function settleCommandArgs(
   envPath: readonly string[] | undefined,
   config: LoadedConfig | undefined,
   allowUnknownArgs?: boolean,
+  includePositionals = true,
 ): Promise<SettledCommandArgs> {
-  const resolved = resolveArgLayers(command, tokenized, env, envPath, config, allowUnknownArgs);
+  const resolved = resolveArgLayers(
+    command,
+    tokenized,
+    env,
+    envPath,
+    config,
+    allowUnknownArgs,
+    includePositionals,
+  );
   const issues = [...layerIssues(resolved)];
   if (issues.length > 0 || !command.args) {
     return {
       ...(issues.length > 0 ? {} : { args: resolved.input as output<ArgsSchema> }),
       fields: resolved.fields,
       issues,
+      passthrough: resolved.passthrough,
+      extraArgs: resolved.extraArgs,
+    };
+  }
+  const shape = schemaShape(command.args);
+  if (!includePositionals && Object.hasOwn(shape, POSITIONALS_KEY)) {
+    const parsed: Record<string, unknown> = {};
+    const fieldIssues: $ZodIssue[] = [];
+    for (const [key, fieldSchema] of Object.entries(shape)) {
+      if (key === POSITIONALS_KEY) continue;
+      const result = await safeParseAsync(fieldSchema, resolved.input[key]);
+      if (result.success) {
+        if (result.data !== undefined || Object.hasOwn(resolved.input, key)) {
+          parsed[key] = result.data;
+        }
+      } else {
+        for (const issue of result.error.issues) {
+          fieldIssues.push({ ...issue, path: [key, ...issue.path] });
+        }
+      }
+    }
+    if (fieldIssues.length > 0) {
+      return {
+        fields: resolved.fields,
+        issues: zodIssues(command, fieldIssues, sourceMap(resolved.fields), resolved.input),
+        passthrough: resolved.passthrough,
+        extraArgs: resolved.extraArgs,
+      };
+    }
+    return {
+      args: parsed as output<ArgsSchema>,
+      fields: resolved.fields,
+      issues: [],
       passthrough: resolved.passthrough,
       extraArgs: resolved.extraArgs,
     };
@@ -936,6 +979,7 @@ export async function parseCommandArgs<S extends ArgsSchema>(
   commandPath?: readonly string[],
   config?: LoadedConfig,
   allowUnknownArgs?: boolean,
+  includePositionals = true,
 ): Promise<ParsedCommand<S>> {
   const settled = await settleCommandArgs(
     command,
@@ -944,6 +988,7 @@ export async function parseCommandArgs<S extends ArgsSchema>(
     envPath,
     config,
     allowUnknownArgs,
+    includePositionals,
   );
   if (settled.issues.length > 0) throw invalidArguments(command, settled.issues, commandPath);
   return {

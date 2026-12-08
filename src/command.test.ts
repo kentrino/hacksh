@@ -83,21 +83,6 @@ describe("defineCommand", () => {
     ["tuple option", { args: z.object({ x: z.tuple([z.string()]) }) }],
     ["map option", { args: z.object({ x: z.map(z.string(), z.string()) }) }],
     ["set option", { args: z.object({ x: z.set(z.string()) }) }],
-    [
-      "positional and subcommands",
-      { args: z.object({ positionals: z.tuple([z.string()]) }), subCommands: { sub: {} } },
-    ],
-    [
-      "positional and hidden-only subcommands",
-      {
-        args: z.object({ positionals: z.tuple([z.string()]) }),
-        subCommands: { sub: { hidden: true } },
-      },
-    ],
-    [
-      "variadic and subcommands",
-      { args: z.object({ positionals: z.array(z.string()) }), subCommands: { sub: {} } },
-    ],
   ])("rejects invalid definitions: %s", (_name, input) => {
     expect(() => defineCommand(input as never)).toThrow();
   });
@@ -145,6 +130,27 @@ describe("defineCommand", () => {
     expect(() => defineCommand({ args: z.object({ flag: schema }) })).toThrow(
       /cannot use an array of objects/,
     );
+  });
+
+  it("accepts commands that combine positionals and subCommands", () => {
+    expect(() =>
+      defineCommand({
+        args: z.object({ positionals: z.tuple([z.string()]) }),
+        subCommands: { sub: {} },
+      }),
+    ).not.toThrow();
+    expect(() =>
+      defineCommand({
+        args: z.object({ positionals: z.tuple([z.string()]) }),
+        subCommands: { sub: { hidden: true } },
+      }),
+    ).not.toThrow();
+    expect(() =>
+      defineCommand({
+        args: z.object({ positionals: z.array(z.string()) }),
+        subCommands: { sub: {} },
+      }),
+    ).not.toThrow();
   });
 
   it("accepts repeatable scalars and single JSON objects", () => {

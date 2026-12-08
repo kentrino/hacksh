@@ -43,7 +43,7 @@ import {
   type TerminalInput,
 } from "./printer.ts";
 import { PromptController, type Prompter } from "./prompts.ts";
-import { POSITIONALS_KEY } from "./schema.ts";
+import { POSITIONALS_KEY, readPositionals, schemaShape } from "./schema.ts";
 import { createStdin } from "./stdin.ts";
 import { TerminalLock } from "./terminal.ts";
 import { selectOutputPrinter, type OutputOptions } from "./output.ts";
@@ -122,7 +122,7 @@ function walkCommand(
     ? tokenized.tokens.find((token) => token.kind === "positional")
     : undefined;
   const candidates = Object.keys(command.subCommands ?? {});
-  if (positional === undefined) {
+  const makeTerminal = () => {
     const parsed = parsedTokens(command, ownedArgv(rawArgs, tokenized, undefined));
     const segment = {
       ...current,
@@ -134,12 +134,18 @@ function walkCommand(
       terminal: { ...current, commandPath: [...state.commandPath], candidates, segment },
       lifted: liftedArgv(rawArgs, tokenized, ancestors.length),
     };
+  };
+  if (positional === undefined) {
+    return makeTerminal();
   }
 
   const key = rawArgs[positional.index]!;
   const prefix = tokensBefore(tokenized, positional.index);
   const child = findSubcommand(command, key);
   if (child === undefined) {
+    if (command.args && readPositionals(schemaShape(command.args))) {
+      return makeTerminal();
+    }
     const rawPrefix = rawArgs.slice(0, positional.index);
     return {
       terminal: {
@@ -284,6 +290,7 @@ async function executeCommand<Data>(
   const parseSegment = (
     segment: CommandSegment,
     path: readonly string[],
+    includePositionals = true,
   ): ReturnType<typeof parseCommandArgs> =>
     parseCommandArgs(
       segment.command,
@@ -294,6 +301,7 @@ async function executeCommand<Data>(
       path,
       loadedConfig,
       segment.allowUnknownArgs,
+      includePositionals,
     );
   const rootSegment = resolved.parents[0];
   let rootArgs: Record<string, unknown>;
@@ -302,11 +310,11 @@ async function executeCommand<Data>(
     parsed = await parseSegment(resolved, resolved.commandPath);
     rootArgs = namedOptionValues(parsed.args);
   } else {
-    const rootParsed = await parseSegment(rootSegment, []);
+    const rootParsed = await parseSegment(rootSegment, [], false);
     rootArgs = namedOptionValues(rootParsed.args);
     for (let index = 1; index < resolved.parents.length; index += 1) {
       const parent = resolved.parents[index]!;
-      await parseSegment(parent, resolved.commandPath.slice(0, index));
+      await parseSegment(parent, resolved.commandPath.slice(0, index), false);
     }
     parsed = await parseSegment(resolved, resolved.commandPath);
   }
@@ -472,6 +480,7 @@ export async function explainCommand(
   const issues: ValidationIssue[] = [];
   for (const [index, segment] of resolved.segments.entries()) {
     const commandPath = resolved.commandPath.slice(0, index);
+    const isTerminal = index === resolved.segments.length - 1;
     const settled = await settleCommandArgs(
       segment.command,
       segment.tokenized,
@@ -479,6 +488,7 @@ export async function explainCommand(
       commandEnvPath(root.name, commandPath),
       loadedConfig,
       segment.allowUnknownArgs,
+      isTerminal,
     );
     segments.push({
       commandPath,

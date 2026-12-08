@@ -393,6 +393,12 @@ including usage shown for an unknown command. Hidden commands remain available b
 own `--help` output remains available. If every subcommand is hidden, help keeps the generic
 `<COMMAND>` syntax but omits the empty `COMMANDS` section.
 
+A command may define both `positionals` and `subCommands`. When routing, an exact match against a
+subcommand key (including hidden subcommands) wins and descends into that subcommand without
+validating the parent's `positionals`. Otherwise, the tokens are parsed as positional arguments of
+the command itself. Help displays the synopsis as `... [OPTIONS] <ARG> | <COMMAND>` alongside both
+`ARGUMENTS` and `COMMANDS` sections.
+
 ## The run context
 
 Every `run` handler receives a `CommandContext` with:

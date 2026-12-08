@@ -367,10 +367,7 @@ function validateCommand(def: AnyCommandDef): AnyCommandDef {
     throw new TypeError("allowUnknownArgs must be a boolean");
   }
   if (def.args) {
-    const positionals = validateArgsSchema(def.args);
-    if (positionals && def.subCommands && Object.keys(def.subCommands).length > 0) {
-      throw new TypeError("A command cannot define both positional arguments and subcommands");
-    }
+    validateArgsSchema(def.args);
   }
   if (def.rootArgs !== undefined) {
     validateArgsSchema(def.rootArgs, "rootArgs");

@@ -315,16 +315,16 @@ export function summarizeUsage(root: AnyCommandDef, options?: UsageOptions): Usa
   if (unknownToken !== undefined) throw new TypeError(`Unknown command \`${unknownToken}\``);
   const name = commandPath.length > 0 ? commandPath.at(-1) : command.name;
   const described = describeCommand(command, commandEnvPath(root.name, commandPath), name);
-  const syntax = described.arguments.map((argument) =>
+  const argSyntax = described.arguments.map((argument) =>
     argument.variadic
       ? `[${argument.name}...]`
       : argument.required
         ? `<${argument.name}>`
         : `[${argument.name}]`,
   );
-  if (command.subCommands && Object.keys(command.subCommands).length > 0) {
-    syntax.push(command.run ? "[COMMAND]" : "<COMMAND>");
-  }
+  const hasSubCommands = Boolean(
+    command.subCommands && Object.keys(command.subCommands).length > 0,
+  );
   const commands = Object.entries(command.subCommands ?? {})
     .filter(([, child]) => !child.hidden)
     .map(([name, child]) => ({
@@ -333,12 +333,20 @@ export function summarizeUsage(root: AnyCommandDef, options?: UsageOptions): Usa
     }));
   const title = heading(command, name);
   const invocation = [root.name ?? "command", ...commandPath].join(" ");
+  let synopsisTail = "";
+  if (argSyntax.length > 0 && hasSubCommands) {
+    synopsisTail = ` ${argSyntax.join(" ")} | <COMMAND>`;
+  } else if (argSyntax.length > 0) {
+    synopsisTail = ` ${argSyntax.join(" ")}`;
+  } else if (hasSubCommands) {
+    synopsisTail = ` ${command.run ? "[COMMAND]" : "<COMMAND>"}`;
+  }
   return {
     name: described.name,
     ...(title === undefined ? {} : { heading: title }),
     ...(described.version === undefined ? {} : { version: described.version }),
     ...(described.description === undefined ? {} : { description: described.description }),
-    synopsis: `${invocation} [OPTIONS]${syntax.length ? ` ${syntax.join(" ")}` : ""}`,
+    synopsis: `${invocation} [OPTIONS]${synopsisTail}`,
     arguments: described.arguments,
     options: described.options,
     rootOptions:
