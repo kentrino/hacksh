@@ -516,4 +516,74 @@ describe("positionals with subCommands", () => {
     });
     await expect(runCommand(miniRefined, ["--x", "1", "sub"])).resolves.toBe(0);
   });
+
+  it("skips object-level refinements and transforms that read positionals on descent", async () => {
+    const refined = defineCommand({
+      name: "tool",
+      args: z
+        .object({
+          force: z.boolean().default(false),
+          positionals: z.tuple([z.string()]),
+        })
+        .refine((v) => v.positionals[0] !== "prod" || v.force, {
+          message: "prod needs --force",
+          path: ["positionals", 0],
+        }),
+      subCommands: { sub: defineCommand({ run() {} }) },
+      run() {},
+    });
+
+    const prodFail = await runTestCommand(refined, ["prod"]);
+    expect(prodFail.exitCode).toBe(2);
+    expect(prodFail.error).toBeInstanceOf(HackshValidationError);
+    expect(prodFail.error).toMatchObject({
+      issues: [{ arg: "<ARG1>", message: "prod needs --force" }],
+    });
+    await expect(runCommand(refined, ["dev"])).resolves.toBe(0);
+    await expect(runCommand(refined, ["sub"])).resolves.toBe(0);
+
+    const explained = await explainCommand(refined, ["sub"], { env: {} });
+    expect(explained.ok).toBe(true);
+    expect(explained.issues).toEqual([]);
+
+    const defensive = defineCommand({
+      name: "tool",
+      args: z
+        .object({
+          force: z.boolean().default(false),
+          positionals: z.tuple([z.string()]),
+        })
+        .refine((v) => (v.positionals?.length ?? 0) > 0 || v.force, {
+          message: "need target or --force",
+          path: ["positionals"],
+        }),
+      subCommands: { sub: defineCommand({ run() {} }) },
+      run() {},
+    });
+    await expect(runCommand(defensive, ["sub"])).resolves.toBe(0);
+
+    const seen: unknown[] = [];
+    const transformed = defineCommand({
+      name: "tool",
+      args: z
+        .object({
+          env: z.string().default("dev"),
+          positionals: z.tuple([z.string()]),
+        })
+        .transform((v) => ({ ...v, target: v.positionals[0].toUpperCase() })) as never,
+      subCommands: {
+        sub: defineCommand({
+          run({ rootArgs }) {
+            seen.push(rootArgs);
+          },
+        }),
+      },
+      run() {},
+    });
+    await expect(runCommand(transformed, ["sub"])).resolves.toBe(0);
+    expect(seen).toEqual([{ env: "dev" }]);
+    const explainedTransform = await explainCommand(transformed, ["sub"], { env: {} });
+    expect(explainedTransform.ok).toBe(true);
+    expect(explainedTransform.issues).toEqual([]);
+  });
 });

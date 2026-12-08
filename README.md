@@ -395,9 +395,11 @@ own `--help` output remains available. If every subcommand is hidden, help keeps
 
 A command may define both `positionals` and `subCommands`. When routing, an exact match against a
 subcommand key (including hidden subcommands) wins and descends into that subcommand without
-validating the parent's `positionals`. Otherwise, the tokens are parsed as positional arguments of
-the command itself. Help displays the synopsis as `... [OPTIONS] <ARG> | <COMMAND>` alongside both
-`ARGUMENTS` and `COMMANDS` sections.
+validating the parent's `positionals` (the parent's named options and object-level checks/transforms
+that do not depend on `positionals` still run, while checks/transforms that read `positionals` are
+skipped on descent). Otherwise, the tokens are parsed as positional arguments of the command itself.
+Help displays the synopsis as `... [OPTIONS] <ARG> | <COMMAND>` alongside both `ARGUMENTS` and
+`COMMANDS` sections.
 
 ## The run context
 

@@ -305,20 +305,129 @@ export function schemaShape(schema: ArgsSchema): Record<string, $ZodType> {
   return schema._zod.def.shape as Record<string, $ZodType>;
 }
 
+class PositionalAccessError extends Error {}
+
+function guardPositionals<T>(value: T): T {
+  if (typeof value !== "object" || value === null) return value;
+  return new Proxy(value as object, {
+    get(target, prop, receiver) {
+      if (prop === POSITIONALS_KEY) throw new PositionalAccessError();
+      return Reflect.get(target, prop, receiver);
+    },
+  }) as T;
+}
+
+function dropPositionalIssues(issues: { path?: readonly PropertyKey[] }[], start: number): void {
+  for (let index = issues.length - 1; index >= start; index -= 1) {
+    if (issues[index]?.path?.[0] === POSITIONALS_KEY) issues.splice(index, 1);
+  }
+}
+
+interface ZodCheckLike {
+  _zod?: {
+    check?: (payload: { value: unknown; issues: { path?: readonly PropertyKey[] }[] }) => unknown;
+    [key: string]: unknown;
+  };
+}
+
+function wrapCheckForDescent(check: unknown): unknown {
+  const original = (check as ZodCheckLike | undefined)?._zod?.check;
+  if (typeof original !== "function") return check;
+  return {
+    _zod: {
+      ...(check as ZodCheckLike)._zod,
+      check(payload: { value: unknown; issues: { path?: readonly PropertyKey[] }[] }) {
+        const guardedValue = guardPositionals(payload.value);
+        const guardedPayload = new Proxy(payload, {
+          get(target, prop, receiver) {
+            if (prop === "value") return guardedValue;
+            return Reflect.get(target, prop, receiver);
+          },
+        });
+        const issueStart = payload.issues.length;
+        const finish = () => {
+          dropPositionalIssues(payload.issues, issueStart);
+        };
+        try {
+          const result = original.call(this, guardedPayload);
+          if (result && typeof (result as PromiseLike<unknown>).then === "function") {
+            return (result as Promise<unknown>).then(
+              () => {
+                finish();
+              },
+              (error: unknown) => {
+                finish();
+                if (error instanceof PositionalAccessError) return;
+                throw error;
+              },
+            );
+          }
+          finish();
+          return result;
+        } catch (error) {
+          finish();
+          if (error instanceof PositionalAccessError) return;
+          throw error;
+        }
+      },
+    },
+  };
+}
+
+function wrapChecksForDescent(checks: unknown): unknown {
+  return Array.isArray(checks) ? checks.map(wrapCheckForDescent) : checks;
+}
+
+function wrapTransformForDescent(schema: $ZodType): $ZodType {
+  const def = definition(schema);
+  if (def.type !== "transform" || typeof def.transform !== "function") return schema;
+  const original = def.transform as (input: unknown, payload: unknown) => unknown;
+  return clone(schema, {
+    ...def,
+    transform(input: unknown, payload: unknown) {
+      try {
+        const result = original(guardPositionals(input), payload);
+        if (result && typeof (result as PromiseLike<unknown>).then === "function") {
+          return (result as Promise<unknown>).catch((error: unknown) => {
+            if (error instanceof PositionalAccessError) return input;
+            throw error;
+          });
+        }
+        return result;
+      } catch (error) {
+        if (error instanceof PositionalAccessError) return input;
+        throw error;
+      }
+    },
+  } as never);
+}
+
 /**
  * Return a derived schema with the `positionals` field omitted, preserving object-level
  * checks, refinements, catchall policies, and outer pipe/transform wrappers.
+ * Checks and transforms that read `positionals` are skipped on descent instead of throwing.
  */
 export function omitPositionals(schema: $ZodType): $ZodType {
   const def = definition(schema);
   if (def.type === "pipe") {
-    return clone(schema, { ...def, in: omitPositionals(def.in as $ZodType) } as never);
+    const inner = omitPositionals(def.in as $ZodType);
+    if (inner === def.in) return schema;
+    return clone(schema, {
+      ...def,
+      in: inner,
+      out: wrapTransformForDescent(def.out as $ZodType),
+      checks: wrapChecksForDescent(def.checks),
+    } as never);
   }
   if (def.type === "object") {
     const shape = { ...(def.shape as Record<string, $ZodType>) };
     if (!Object.hasOwn(shape, POSITIONALS_KEY)) return schema;
     delete shape[POSITIONALS_KEY];
-    return clone(schema, { ...def, shape } as never);
+    return clone(schema, {
+      ...def,
+      shape,
+      checks: wrapChecksForDescent(def.checks),
+    } as never);
   }
   return schema;
 }
