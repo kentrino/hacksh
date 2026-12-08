@@ -1206,8 +1206,9 @@ hacksh fills them in with the running command and its routed path.
 values. A node's `name` is its `subCommands` key (the root's own `name` for the root). Each node has the invocation `commandPath`, `hidden`, `runnable`, the resolved
 `allowUnknownArgs` value, and the same argument and option summaries as `summarizeUsage`. Hidden
 subcommands stay in the tree and stay out of help text. Tokens after `--` are passthrough on every
-command. Calling `describeCommandTree` on a subcommand treats that subcommand as the root, so its
-`commandPath` is `[]` and its environment names are derived from that command.
+command. `describeCommandTree` accepts only a command that satisfies the root rules, so a typical
+subcommand (no `name`, or with `rootArgs`) throws `TypeError`. Use `summarizeUsage` to inspect a
+single subcommand.
 
 ```ts
 import { parseArgs, renderUsage, showUsage } from "hacksh";
