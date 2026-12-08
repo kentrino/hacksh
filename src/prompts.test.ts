@@ -3,7 +3,7 @@ import { PassThrough } from "node:stream";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { describe, expect, expectTypeOf, it } from "vite-plus/test";
-import { HackshPromptError, type HackshError } from "./errors.ts";
+import { HackshPromptError, summarizeError, type HackshError } from "./errors.ts";
 import { PromptController } from "./prompts.ts";
 import { createPrintQueue } from "./printer.ts";
 import type { PrintEvent } from "./printer-api.ts";
@@ -63,7 +63,7 @@ describe("interactive prompts", () => {
 
     const result = runCommand(command, [], {
       stdin: input,
-      stdout: terminalOutput,
+      stderr: terminalOutput,
       printer: { print: (event) => void events.push(event) },
       env: {},
     });
@@ -99,7 +99,7 @@ describe("interactive prompts", () => {
 
     const result = runCommand(command, [], {
       stdin: input,
-      stdout: terminalOutput,
+      stderr: terminalOutput,
       printer: { print: (event) => void events.push(event) },
       env: {},
     });
@@ -139,7 +139,7 @@ describe("interactive prompts", () => {
 
     const result = runCommand(command, [], {
       stdin: input,
-      stdout: terminalOutput,
+      stderr: terminalOutput,
       printer: { print: (event) => void events.push(event) },
       env: {},
     });
@@ -184,7 +184,7 @@ describe("interactive prompts", () => {
     });
     const result = runCommand(command, [], {
       stdin: input,
-      stdout: terminalOutput,
+      stderr: terminalOutput,
       printer: { print: () => undefined },
       env: {},
     });
@@ -206,7 +206,7 @@ describe("interactive prompts", () => {
     });
     const result = runCommand(command, [], {
       stdin: input,
-      stdout: terminalOutput,
+      stderr: terminalOutput,
       printer: { print: () => undefined },
       env: {},
     });
@@ -229,7 +229,7 @@ describe("interactive prompts", () => {
       [],
       {
         stdin: input,
-        stdout: terminalOutput,
+        stderr: terminalOutput,
         printer: { print: () => undefined },
         env: {},
       },
@@ -252,7 +252,7 @@ describe("interactive prompts", () => {
     const result = reported((onError) =>
       runCommand(command, [], {
         stdin: input,
-        stdout: terminalOutput,
+        stderr: terminalOutput,
         env: { CI: "1" },
         onError,
       }),
@@ -260,9 +260,71 @@ describe("interactive prompts", () => {
     await expect(result).rejects.toMatchObject({
       name: "HackshPromptError",
       reason: "non-interactive",
+      nonInteractiveReason: "ci",
       prompt: { kind: "confirm", message: "Continue?" },
     });
     expect(input.rawModes).toEqual([]);
+  });
+
+  it.each([
+    ["CI", { CI: "1" }, true, true, "ci", "because CI is set"],
+    ["piped stdin", {}, false, true, "stdin-not-tty", "because standard input is not a terminal"],
+    [
+      "redirected stderr",
+      {},
+      true,
+      false,
+      "stderr-not-tty",
+      "because standard error is not a terminal",
+    ],
+  ] as const)(
+    "names the cause when %s makes a prompt non-interactive",
+    async (_name, env, stdinIsTTY, stderrIsTTY, nonInteractiveReason, cause) => {
+      const input = Object.assign(new TestInput(), { isTTY: stdinIsTTY });
+      const command = defineCommand({
+        name: "command",
+        async run({ prompt }) {
+          await prompt.text({ message: "Name" });
+        },
+      });
+      const error = await reported((onError) =>
+        runCommand(command, [], {
+          stdin: input,
+          stdout: { isTTY: false, write: () => undefined },
+          stderr: { isTTY: stderrIsTTY, write: () => undefined },
+          env,
+          onError,
+        }),
+      ).catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(HackshPromptError);
+      expect(error).toMatchObject({ reason: "non-interactive", nonInteractiveReason });
+      expect((error as Error).message).toBe(`Cannot request text input ${cause}: Name`);
+      expect(summarizeError(error)).toMatchObject({ kind: "prompt", nonInteractiveReason });
+    },
+  );
+
+  it("prompts when stdout is piped but stdin and stderr are terminals", async () => {
+    const input = new TestInput();
+    const stdout: string[] = [];
+    const stderr: string[] = [];
+    const command = defineCommand({
+      name: "command",
+      async run({ prompt, output }) {
+        const name = await prompt.text({ message: "Name" });
+        output.println(name);
+      },
+    });
+    const result = runCommand(command, [], {
+      stdin: input,
+      stdout: { isTTY: false, write: (text) => void stdout.push(text) },
+      stderr: { isTTY: true, write: (text) => void stderr.push(text) },
+      env: { NO_COLOR: "1" },
+    });
+    await turn();
+    input.write("fox\r");
+    await expect(result).resolves.toBe(0);
+    expect(stdout).toEqual(["fox\n"]);
+    expect(stderr.join("")).toContain("Name: fox");
   });
 
   it("distinguishes cancellation and EOF and restores input state", async () => {
@@ -281,7 +343,7 @@ describe("interactive prompts", () => {
       const result = reported((onError) =>
         runCommand(command, [], {
           stdin: input,
-          stdout: terminalOutput,
+          stderr: terminalOutput,
           printer: { print: (event) => void events.push(event) },
           env: {},
           onError,
@@ -312,7 +374,7 @@ describe("interactive prompts", () => {
         [],
         {
           stdin: input,
-          stdout: terminalOutput,
+          stderr: terminalOutput,
           printer: { print: (event) => void events.push(event) },
           env: {},
           signal: controller.signal,
@@ -351,7 +413,7 @@ describe("interactive prompts", () => {
         [],
         {
           stdin: input,
-          stdout: terminalOutput,
+          stderr: terminalOutput,
           printer: { print: (event) => void events.push(event) },
           env: {},
           signal: controller.signal,
@@ -381,7 +443,7 @@ describe("interactive prompts", () => {
     });
     const result = runCommand(command, [], {
       stdin: input,
-      stdout: terminalOutput,
+      stderr: terminalOutput,
       printer: { print: (event) => void events.push(event) },
       env: {},
     });
@@ -508,7 +570,7 @@ describe("interactive prompts", () => {
         [],
         {
           stdin: input,
-          stdout: terminalOutput,
+          stderr: terminalOutput,
           env: {},
           printer: { print: async () => Promise.reject(failure) },
           onError,
@@ -569,7 +631,7 @@ describe("autocomplete prompts", () => {
       [],
       {
         stdin: input,
-        stdout: terminalOutput,
+        stderr: terminalOutput,
         printer: { print: (event) => void events.push(event) },
         env: {},
       },

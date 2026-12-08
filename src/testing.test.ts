@@ -193,7 +193,7 @@ describe("runTestCommand", () => {
 });
 
 describe("stubbed prompt and exec", () => {
-  it("answers prompts in order and runs wait directly", async () => {
+  it("answers prompts in order and runs the built-in ctx.wait directly", async () => {
     const prompt = createStubPrompter([
       { kind: "text", value: "ada" },
       { kind: "confirm", value: false },
@@ -204,7 +204,7 @@ describe("stubbed prompt and exec", () => {
     const result = await runTestCommand(
       defineCommand({
         name: "command",
-        async run({ prompt: ask }) {
+        async run({ prompt: ask, wait }) {
           const name = await ask.text({
             message: "Name",
             validate: (value) => (value.length > 0 ? undefined : "required"),
@@ -218,7 +218,7 @@ describe("stubbed prompt and exec", () => {
             message: "Target",
             options: [{ value: "staging" }, { value: "production" }],
           });
-          waited = await ask.wait(() => name.length, { message: "Saving" });
+          waited = await wait(() => name.length, { message: "Saving" });
           return confirmed || selected !== "staging" || matched !== "production" || name !== "ada"
             ? 1
             : 0;
@@ -235,10 +235,12 @@ describe("stubbed prompt and exec", () => {
       "confirm",
       "select",
       "autocomplete",
-      "wait",
     ]);
     expect(prompt.calls[0]).toMatchObject({ options: { message: "Name" } });
-    expect(prompt.calls[4]).toMatchObject({ options: { message: "Saving" } });
+    expect(result.events.filter((event) => event.type === "wait")).toEqual([
+      { type: "wait", wait: { message: "Saving", status: "active" } },
+      { type: "wait", wait: { message: "Saving", status: "closed" } },
+    ]);
   });
 
   it("throws a supplied prompt error without marking the answer as a setup failure", async () => {

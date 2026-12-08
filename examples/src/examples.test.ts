@@ -108,7 +108,11 @@ await describe("hacksh examples", async () => {
     assert.equal(result.exitCode, 0);
     assert.deepEqual(
       prompt.calls.map((call) => call.kind),
-      ["autocomplete", "select", "text", "confirm", "wait"],
+      ["autocomplete", "select", "text", "confirm"],
+    );
+    assert.deepEqual(
+      result.events.filter((event) => event.type === "wait").map((event) => event.wait.status),
+      ["active", "closed"],
     );
     const jsonEvent = result.events.find(
       (event) => event.type === "output" && event.kind === "json",

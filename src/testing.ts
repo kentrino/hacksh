@@ -22,7 +22,6 @@ import type {
   SelectOption,
   SelectOptions,
   TextOptions,
-  WaitOptions,
 } from "./prompts.ts";
 import { runCommandOutcome, type RunCommandOptions } from "./run.ts";
 import type { ArgsSchema, EmptyArgs } from "./schema.ts";
@@ -139,8 +138,7 @@ export type StubPromptCall =
   | { kind: "text"; options: TextOptions }
   | { kind: "confirm"; options: ConfirmOptions }
   | { kind: "select"; options: ChoicePromptOptions }
-  | { kind: "autocomplete"; options: ChoicePromptOptions }
-  | { kind: "wait"; options: WaitOptions };
+  | { kind: "autocomplete"; options: ChoicePromptOptions };
 
 export interface StubPrompter extends Prompter {
   readonly calls: readonly StubPromptCall[];
@@ -191,11 +189,6 @@ class QueuePrompter implements StubPrompter {
   ): Promise<TItem["value"]> {
     this.#calls.push({ kind: "autocomplete", options });
     return this.#choice("autocomplete", options);
-  }
-
-  async wait<T>(work: () => T | Promise<T>, options: WaitOptions): Promise<T> {
-    this.#calls.push({ kind: "wait", options });
-    return work();
   }
 
   #value(kind: AnswerKind, message: string): unknown {

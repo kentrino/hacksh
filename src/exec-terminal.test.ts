@@ -280,8 +280,8 @@ describe("exec terminal use", () => {
     await expect(
       run(command, {
         stdin: input,
-        stdout: { isTTY: true, write: () => undefined },
-        stderr: { write: () => undefined },
+        stdout: { isTTY: false, write: () => undefined },
+        stderr: { isTTY: true, write: () => undefined },
       }),
     ).resolves.toBe(0);
   });
@@ -522,8 +522,8 @@ describe("exec terminal use", () => {
 
     await run(command, {
       stdin: input,
-      stdout: { isTTY: true, write: () => undefined },
-      stderr: { write: () => undefined },
+      stdout: { isTTY: false, write: () => undefined },
+      stderr: { isTTY: true, write: () => undefined },
       printer: recordPrinter(events),
     });
     await expectUnspawned(marker);

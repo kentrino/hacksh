@@ -15,6 +15,7 @@ export type {
   ExecOutputPrintEvent,
   ExecPrintEvent,
   LogPrintEvent,
+  NonInteractiveReason,
   OutputPrintEvent,
   OutputWriter,
   Printer,
@@ -35,7 +36,8 @@ export type {
   UsagePrintEvent,
   VersionPrintEvent,
   WaitEnd,
-  WaitPromptState,
+  WaitPrintEvent,
+  WaitState,
 } from "./printer.ts";
 export type { LogKind, LogProperties, LogRecord } from "./logger.ts";
 export type { HackshErrorKind, HackshErrorSummary } from "./errors.ts";

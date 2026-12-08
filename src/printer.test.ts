@@ -6,7 +6,7 @@ import {
   resolveTerminalMode,
   type AutocompletePromptState,
   type PrintEvent,
-  type WaitPromptState,
+  type WaitState,
 } from "./printer-api.ts";
 
 function memoryWriters() {
@@ -79,29 +79,43 @@ const allColor = { stdout: true, stderr: true };
 describe("terminal mode", () => {
   it.each([
     ["outside CI on terminals", {}, [true, true, true], [true, allColor]],
-    ["in CI", { CI: "1" }, [true, true, true], [false, noColor]],
-    ["with non-empty false CI", { CI: "false" }, [true, true, true], [false, noColor]],
+    ["in CI", { CI: "1" }, [true, true, true], [false, noColor, "ci"]],
+    ["with non-empty false CI", { CI: "false" }, [true, true, true], [false, noColor, "ci"]],
     [
       "with stdout through a pipe",
       {},
       [true, false, true],
-      [false, { stdout: false, stderr: true }],
+      [true, { stdout: false, stderr: true }],
     ],
-    ["with stderr redirected", {}, [true, true, false], [true, { stdout: true, stderr: false }]],
+    [
+      "with stderr redirected",
+      {},
+      [true, true, false],
+      [false, { stdout: true, stderr: false }, "stderr-not-tty"],
+    ],
     ["with empty NO_COLOR", { NO_COLOR: "" }, [true, true, true], [true, allColor]],
     ["with non-empty NO_COLOR", { NO_COLOR: "1" }, [true, true, true], [true, noColor]],
-    ["when input is not a TTY", {}, [false, true, true], [false, allColor]],
+    ["when input is not a TTY", {}, [false, true, true], [false, allColor, "stdin-not-tty"]],
+    [
+      "when neither input nor stderr is a TTY",
+      {},
+      [false, true, false],
+      [false, { stdout: true, stderr: false }, "stdin-not-tty"],
+    ],
+    ["in CI with no TTY at all", { CI: "1" }, [false, false, false], [false, noColor, "ci"]],
     [
       "in CI with a TTY stderr and a pipe on stdout",
       { CI: "1" },
       [true, false, true],
-      [false, noColor],
+      [false, noColor, "ci"],
     ],
   ] as const)("resolves %s", (_name, env, ttys, expected) => {
     const [stdinIsTTY, stdoutIsTTY, stderrIsTTY] = ttys;
-    expect(resolveTerminalMode({ env, stdinIsTTY, stdoutIsTTY, stderrIsTTY })).toEqual({
-      interactive: expected[0],
-      color: expected[1],
+    const [interactive, color, nonInteractiveReason] = expected;
+    expect(resolveTerminalMode({ env, stdinIsTTY, stdoutIsTTY, stderrIsTTY })).toStrictEqual({
+      interactive,
+      ...(nonInteractiveReason === undefined ? {} : { nonInteractiveReason }),
+      color,
     });
   });
 
@@ -218,22 +232,21 @@ describe("pretty printer", () => {
   ] as const)(
     "animates wait at the rail and clears interrupt echo with symbols=%s",
     async (symbols, rail, first, second) => {
-      const output = memoryWriters();
+      const output = sharedTerminal();
       const printer = createPrettyPrinter({ color: false, symbols, ...output.writers });
-      const prompt: WaitPromptState = {
-        kind: "wait",
+      const prompt: WaitState = {
         message: "Loading",
         status: "active",
         frame: 0,
       };
-      void printer.print({ type: "prompt", prompt });
-      expect(await terminalLines(output.stdout)).toEqual([`${first}  Loading`]);
-      void printer.print({ type: "prompt", prompt: { ...prompt, frame: 1 } });
-      expect(await terminalLines(output.stdout)).toEqual([`${second}  Loading`]);
-      output.stdout.push("^C");
-      void printer.print({ type: "prompt", prompt: { ...prompt, status: "closed" } });
+      void printer.print({ type: "wait", wait: prompt });
+      expect(await terminalLines(output.chunks)).toEqual([`${first}  Loading`]);
+      void printer.print({ type: "wait", wait: { ...prompt, frame: 1 } });
+      expect(await terminalLines(output.chunks)).toEqual([`${second}  Loading`]);
+      output.chunks.push("^C");
+      void printer.print({ type: "wait", wait: { ...prompt, status: "closed" } });
       void printer.print({ type: "output", kind: "text", text: "after\n" });
-      expect(await terminalLines(output.stdout)).toEqual([
+      expect(await terminalLines(output.chunks)).toEqual([
         `${symbols === "unicode" ? "✔" : "+"}  Loading`,
         "after",
       ]);
@@ -243,13 +256,12 @@ describe("pretty printer", () => {
   it("preserves logs and complete, partial, and JSON output between wait frames", () => {
     const output = sharedTerminal();
     const printer = createPrettyPrinter({ color: false, symbols: "unicode", ...output.writers });
-    const prompt: WaitPromptState = {
-      kind: "wait",
+    const prompt: WaitState = {
       message: "Loading",
       status: "active",
       frame: 0,
     };
-    void printer.print({ type: "prompt", prompt });
+    void printer.print({ type: "wait", wait: prompt });
     void printer.print({
       type: "log",
       record: {
@@ -265,9 +277,9 @@ describe("pretty printer", () => {
     expect(effectiveTerminalLines(output.chunks)).toEqual(["●  background update", "⠋  Loading"]);
     void printer.print({ type: "output", kind: "text", text: "complete\n" });
     void printer.print({ type: "output", kind: "text", text: "partial" });
-    void printer.print({ type: "prompt", prompt: { ...prompt, frame: 1 } });
+    void printer.print({ type: "wait", wait: { ...prompt, frame: 1 } });
     void printer.print({ type: "output", kind: "json", data: { ready: true } });
-    void printer.print({ type: "prompt", prompt: { ...prompt, status: "closed" } });
+    void printer.print({ type: "wait", wait: { ...prompt, status: "closed" } });
     expect(effectiveTerminalLines(output.chunks)).toEqual([
       "●  background update",
       "complete",
@@ -290,23 +302,22 @@ describe("pretty printer", () => {
       const printer = createPrettyPrinter({
         color: false,
         symbols: "unicode",
-        stdout: { ...output.writers.stdout, columns },
-        stderr: output.writers.stderr,
+        stdout: output.writers.stdout,
+        stderr: { ...output.writers.stderr, columns },
       });
-      const prompt: WaitPromptState = {
-        kind: "wait",
+      const prompt: WaitState = {
         message,
         status: "active",
         frame: 0,
       };
-      void printer.print({ type: "prompt", prompt });
-      void printer.print({ type: "prompt", prompt: { ...prompt, message: "ok", frame: 1 } });
-      expect(await terminalLines(output.stdout, columns)).toEqual(["⠙  ok"]);
+      void printer.print({ type: "wait", wait: prompt });
+      void printer.print({ type: "wait", wait: { ...prompt, message: "ok", frame: 1 } });
+      expect(await terminalLines(output.stderr, columns)).toEqual(["⠙  ok"]);
       void printer.print({
-        type: "prompt",
-        prompt: { ...prompt, status: "closed", end: "vanish" },
+        type: "wait",
+        wait: { ...prompt, status: "closed", end: "vanish" },
       });
-      expect(await terminalLines(output.stdout, columns)).toEqual([]);
+      expect(await terminalLines(output.stderr, columns)).toEqual([]);
     },
   );
 
@@ -338,32 +349,30 @@ describe("pretty printer", () => {
   it("draws child output above an animating wait without debris", async () => {
     const output = sharedTerminal();
     const printer = createPrettyPrinter({ color: false, symbols: "unicode", ...output.writers });
-    const prompt: WaitPromptState = {
-      kind: "wait",
+    const prompt: WaitState = {
       message: "Working",
       status: "active",
       frame: 0,
     };
-    void printer.print({ type: "prompt", prompt });
+    void printer.print({ type: "wait", wait: prompt });
     void printer.print({ type: "exec-output", stream: "stdout", text: "line 1" });
-    void printer.print({ type: "prompt", prompt: { ...prompt, frame: 1 } });
+    void printer.print({ type: "wait", wait: { ...prompt, frame: 1 } });
     void printer.print({ type: "exec-output", stream: "stderr", text: "line 2" });
     expect(await terminalLines(output.chunks)).toEqual(["│  line 1", "│  line 2", "⠙  Working"]);
-    void printer.print({ type: "prompt", prompt: { ...prompt, status: "closed" } });
+    void printer.print({ type: "wait", wait: { ...prompt, status: "closed" } });
     expect(await terminalLines(output.chunks)).toEqual(["│  line 1", "│  line 2", "✔  Working"]);
   });
 
   it("settles an animated wait into one completion line by default", async () => {
     const output = sharedTerminal();
     const printer = createPrettyPrinter({ color: false, symbols: "unicode", ...output.writers });
-    const prompt: WaitPromptState = {
-      kind: "wait",
+    const prompt: WaitState = {
       message: "Loading",
       status: "active",
       frame: 0,
     };
-    void printer.print({ type: "prompt", prompt });
-    void printer.print({ type: "prompt", prompt: { ...prompt, status: "closed" } });
+    void printer.print({ type: "wait", wait: prompt });
+    void printer.print({ type: "wait", wait: { ...prompt, status: "closed" } });
     void printer.print({ type: "output", kind: "text", text: "after\n" });
     expect(await terminalLines(output.chunks)).toEqual(["✔  Loading", "after"]);
   });
@@ -371,14 +380,13 @@ describe("pretty printer", () => {
   it("uses the ascii success mark for a completion line", async () => {
     const output = sharedTerminal();
     const printer = createPrettyPrinter({ color: false, symbols: "ascii", ...output.writers });
-    const prompt: WaitPromptState = {
-      kind: "wait",
+    const prompt: WaitState = {
       message: "Loading",
       status: "active",
       frame: 0,
     };
-    void printer.print({ type: "prompt", prompt });
-    void printer.print({ type: "prompt", prompt: { ...prompt, status: "closed", end: "done" } });
+    void printer.print({ type: "wait", wait: prompt });
+    void printer.print({ type: "wait", wait: { ...prompt, status: "closed", end: "done" } });
     expect(await terminalLines(output.chunks)).toEqual(["+  Loading"]);
   });
 
@@ -390,14 +398,13 @@ describe("pretty printer", () => {
     async (symbols, mark) => {
       const output = sharedTerminal();
       const printer = createPrettyPrinter({ color: false, symbols, ...output.writers });
-      const prompt: WaitPromptState = {
-        kind: "wait",
+      const prompt: WaitState = {
         message: "Uploading",
         status: "active",
         frame: 0,
       };
-      void printer.print({ type: "prompt", prompt });
-      void printer.print({ type: "prompt", prompt: { ...prompt, status: "closed", failed: true } });
+      void printer.print({ type: "wait", wait: prompt });
+      void printer.print({ type: "wait", wait: { ...prompt, status: "closed", failed: true } });
       void printer.print({ type: "output", kind: "text", text: "after\n" });
       expect(await terminalLines(output.chunks)).toEqual([`${mark}  Uploading`, "after"]);
     },
@@ -406,26 +413,25 @@ describe("pretty printer", () => {
   it("keeps the bar on continuation lines of a failure line", async () => {
     const output = sharedTerminal();
     const printer = createPrettyPrinter({ color: false, symbols: "unicode", ...output.writers });
-    const prompt: WaitPromptState = {
-      kind: "wait",
+    const prompt: WaitState = {
       message: "Uploading\nreport.pdf",
       status: "active",
       frame: 0,
     };
-    void printer.print({ type: "prompt", prompt });
-    void printer.print({ type: "prompt", prompt: { ...prompt, status: "closed", failed: true } });
+    void printer.print({ type: "wait", wait: prompt });
+    void printer.print({ type: "wait", wait: { ...prompt, status: "closed", failed: true } });
     expect(await terminalLines(output.chunks)).toEqual(["✖  Uploading", "│  report.pdf"]);
   });
 
   it("erases a failed wait that asked to vanish", async () => {
     const output = sharedTerminal();
     const printer = createPrettyPrinter({ color: false, symbols: "unicode", ...output.writers });
-    const prompt: WaitPromptState = { kind: "wait", message: "Typing", status: "active", frame: 0 };
+    const prompt: WaitState = { message: "Typing", status: "active", frame: 0 };
     void printer.print({ type: "output", kind: "text", text: "before\n" });
-    void printer.print({ type: "prompt", prompt });
+    void printer.print({ type: "wait", wait: prompt });
     void printer.print({
-      type: "prompt",
-      prompt: { ...prompt, status: "closed", end: "vanish", failed: true },
+      type: "wait",
+      wait: { ...prompt, status: "closed", end: "vanish", failed: true },
     });
     expect(await terminalLines(output.chunks)).toEqual(["before"]);
   });
@@ -433,14 +439,13 @@ describe("pretty printer", () => {
   it("shows the failure line once, above the error that follows it", async () => {
     const output = sharedTerminal();
     const printer = createPrettyPrinter({ color: false, symbols: "unicode", ...output.writers });
-    const prompt: WaitPromptState = {
-      kind: "wait",
+    const prompt: WaitState = {
       message: "Uploading",
       status: "active",
       frame: 0,
     };
-    void printer.print({ type: "prompt", prompt });
-    void printer.print({ type: "prompt", prompt: { ...prompt, status: "closed", failed: true } });
+    void printer.print({ type: "wait", wait: prompt });
+    void printer.print({ type: "wait", wait: { ...prompt, status: "closed", failed: true } });
     void printer.print({
       type: "error",
       error: { kind: "error", name: "Error", message: "failed" },
@@ -451,10 +456,10 @@ describe("pretty printer", () => {
   it("leaves nothing behind when an animated wait vanishes", async () => {
     const output = sharedTerminal();
     const printer = createPrettyPrinter({ color: false, symbols: "unicode", ...output.writers });
-    const prompt: WaitPromptState = { kind: "wait", message: "Typing", status: "active", frame: 0 };
+    const prompt: WaitState = { message: "Typing", status: "active", frame: 0 };
     void printer.print({ type: "output", kind: "text", text: "before\n" });
-    void printer.print({ type: "prompt", prompt });
-    void printer.print({ type: "prompt", prompt: { ...prompt, status: "closed", end: "vanish" } });
+    void printer.print({ type: "wait", wait: prompt });
+    void printer.print({ type: "wait", wait: { ...prompt, status: "closed", end: "vanish" } });
     void printer.print({ type: "output", kind: "text", text: "after\n" });
     expect(await terminalLines(output.chunks)).toEqual(["before", "after"]);
   });
@@ -462,19 +467,18 @@ describe("pretty printer", () => {
   it("restores the rail once when an error removes an animated wait", async () => {
     const output = sharedTerminal();
     const printer = createPrettyPrinter({ color: false, symbols: "unicode", ...output.writers });
-    const prompt: WaitPromptState = {
-      kind: "wait",
+    const prompt: WaitState = {
       message: "Loading",
       status: "active",
       frame: 0,
     };
-    void printer.print({ type: "prompt", prompt });
+    void printer.print({ type: "wait", wait: prompt });
     void printer.print({
       type: "error",
       error: { kind: "error", name: "Error", message: "failed" },
     });
     expect(await terminalLines(output.chunks)).toEqual(["│", "■  failed"]);
-    void printer.print({ type: "prompt", prompt: { ...prompt, status: "closed" } });
+    void printer.print({ type: "wait", wait: { ...prompt, status: "closed" } });
     void printer.print({ type: "output", kind: "text", text: "after\n" });
     expect(await terminalLines(output.chunks)).toEqual(["│", "■  failed", "after"]);
   });
@@ -487,12 +491,11 @@ describe("pretty printer", () => {
     (symbols, rail, mark) => {
       const output = sharedTerminal();
       const printer = createPrettyPrinter({ color: false, symbols, ...output.writers });
-      const prompt: WaitPromptState = {
-        kind: "wait",
+      const prompt: WaitState = {
         message: "データ取得中\nReceiving data",
         status: "active",
       };
-      void printer.print({ type: "prompt", prompt });
+      void printer.print({ type: "wait", wait: prompt });
       void printer.print({
         type: "log",
         record: {
@@ -506,7 +509,7 @@ describe("pretty printer", () => {
         },
       });
       void printer.print({ type: "output", kind: "text", text: "partial" });
-      void printer.print({ type: "prompt", prompt: { ...prompt, status: "closed" } });
+      void printer.print({ type: "wait", wait: { ...prompt, status: "closed" } });
       void printer.print({ type: "output", kind: "text", text: " tail\n" });
       expect(output.chunks).toEqual([
         `${rail}  データ取得中\n${rail}  Receiving data\n`,
@@ -551,9 +554,9 @@ describe("pretty printer", () => {
     });
     expect(output.chunks.slice(1)).toEqual([erase, "●  still working\n", inputFrame]);
     void printer.print({ type: "output", kind: "text", text: "result\n" });
-    expect(output.chunks.slice(-2)).toEqual([`${erase}result\n`, inputFrame]);
+    expect(output.chunks.slice(-3)).toEqual([erase, "result\n", inputFrame]);
     void printer.print({ type: "output", kind: "text", text: "partial" });
-    expect(output.chunks.slice(-2)).toEqual([`${erase}partial`, `\n${inputFrame}`]);
+    expect(output.chunks.slice(-3)).toEqual([erase, "partial", `\n${inputFrame}`]);
 
     const selected: AutocompletePromptState = {
       ...prompt,
@@ -567,7 +570,7 @@ describe("pretty printer", () => {
     expect(selectedFrame).toContain("SELECT · ↑/↓ move · Enter choose · Esc edit");
     expect(selectedFrame.endsWith("\u001b[6G\u001b[?25l")).toBe(true);
     void printer.print({ type: "output", kind: "text", text: "selected\n" });
-    expect(output.chunks.slice(-2)).toEqual([`${erase}selected\n`, selectedFrame]);
+    expect(output.chunks.slice(-3)).toEqual([erase, "selected\n", selectedFrame]);
     void printer.print({ type: "prompt", prompt: { ...selected, status: "submitted" } });
     expect(output.chunks.at(-1)).toBe(`${erase}\u001b[?25h✔  Language: Rust\n`);
     void printer.print({ type: "output", kind: "text", text: "done" });
@@ -584,8 +587,8 @@ describe("pretty printer", () => {
     const printer = createPrettyPrinter({
       color: true,
       symbols: "unicode",
-      stdout: { ...output.writers.stdout, columns },
-      stderr: output.writers.stderr,
+      stdout: output.writers.stdout,
+      stderr: { ...output.writers.stderr, columns },
     });
     const prompt: AutocompletePromptState = {
       kind: "autocomplete",
@@ -596,10 +599,10 @@ describe("pretty printer", () => {
       choices: [],
     };
     void printer.print({ type: "prompt", prompt });
-    expect(output.stdout[0]).toContain("No matches. Keep typing or backspace.");
-    expect(output.stdout[0]!.endsWith(`\u001b[${column}G\u001b[?25h`)).toBe(true);
+    expect(output.stderr[0]).toContain("No matches. Keep typing or backspace.");
+    expect(output.stderr[0]!.endsWith(`\u001b[${column}G\u001b[?25h`)).toBe(true);
     void printer.print({ type: "prompt", prompt: { ...prompt, status: "closed" } });
-    expect(output.stdout[1]).toBe(`\u001b[?25l\u001b[${row}A\r\u001b[0J\u001b[?25h`);
+    expect(output.stderr[1]).toBe(`\u001b[?25l\u001b[${row}A\r\u001b[0J\u001b[?25h`);
   });
 
   it("restores a hidden autocomplete cursor when an error removes its frame", () => {
@@ -703,8 +706,9 @@ describe("pretty printer", () => {
     ];
     for (const event of events) void printer.print(event);
 
-    expect(output.stdout.join("")).toContain("\u001b[1A\u001b[2K");
-    expect(await terminalLines(output.stdout)).toEqual([
+    expect(output.stdout).toEqual([]);
+    expect(output.stderr.join("")).toContain("\u001b[1A\u001b[2K");
+    expect(await terminalLines(output.stderr)).toEqual([
       "✔  Environment: Production",
       "✔  Continue?: Yes",
       "✔  Name: fox",
@@ -722,9 +726,9 @@ describe("pretty printer", () => {
       type: "prompt",
       prompt: { kind: "confirm", message: "Deploy?", status: "active", value: false },
     });
-    expect(colorOut.stdout[0]).toContain("\u001b[4mY\u001b[24m");
-    expect(colorOut.stdout[0]).toContain("\u001b[4mN\u001b[24m");
-    expect(colorOut.stdout[0]).toContain("←/→ switch · y/n choose · Enter confirm · Esc cancel");
+    expect(colorOut.stderr[0]).toContain("\u001b[4mY\u001b[24m");
+    expect(colorOut.stderr[0]).toContain("\u001b[4mN\u001b[24m");
+    expect(colorOut.stderr[0]).toContain("←/→ switch · y/n choose · Enter confirm · Esc cancel");
 
     const asciiOut = memoryWriters();
     const asciiPrinter = createPrettyPrinter({
@@ -736,7 +740,7 @@ describe("pretty printer", () => {
       type: "prompt",
       prompt: { kind: "confirm", message: "Deploy?", status: "active", value: true },
     });
-    expect(asciiOut.stdout[0]).toBe(
+    expect(asciiOut.stderr[0]).toBe(
       "?  Deploy?\n|  * Yes   o No\n|\n|  ←/→ switch · y/n choose · Enter confirm · Esc cancel\n",
     );
 
@@ -757,7 +761,7 @@ describe("pretty printer", () => {
         error: "Too short",
       },
     });
-    expect(textOut.stdout[0]).toBe(
+    expect(textOut.stderr[0]).toBe(
       "?  Release note\n│  > ab \n│  ▲ Too short\n│\n│  type to edit · Enter submit · Esc cancel\n" +
         "\u001b[4A\u001b[8G\u001b[?25h",
     );
@@ -794,7 +798,7 @@ describe("pretty printer", () => {
   });
 
   it("removes and redraws an active prompt around command output", () => {
-    const output = memoryWriters();
+    const output = sharedTerminal();
     const printer = createPrettyPrinter({ color: false, symbols: "unicode", ...output.writers });
     void printer.print({
       type: "prompt",
@@ -806,7 +810,7 @@ describe("pretty printer", () => {
       prompt: { kind: "confirm", message: "Continue?", status: "submitted", value: true },
     });
 
-    expect(effectiveTerminalLines(output.stdout)).toEqual(["result", "✔  Continue?: Yes"]);
+    expect(effectiveTerminalLines(output.chunks)).toEqual(["result", "✔  Continue?: Yes"]);
   });
 
   it("writes command output undecorated: text as given and JSON indented", () => {
@@ -845,6 +849,40 @@ describe("pretty printer", () => {
     expect(output.stderr[0]).toContain("\u001b[");
   });
 
+  it("draws prompts and waits on stderr with its color and leaves stdout to command output", () => {
+    const output = memoryWriters();
+    const printer = createPrettyPrinter({
+      color: { stdout: false, stderr: true },
+      symbols: "unicode",
+      ...output.writers,
+    });
+    void printer.print({
+      type: "prompt",
+      prompt: { kind: "confirm", message: "Deploy?", status: "active", value: false },
+    });
+    void printer.print({ type: "output", kind: "text", text: "data\n" });
+    void printer.print({
+      type: "prompt",
+      prompt: { kind: "confirm", message: "Deploy?", status: "submitted", value: true },
+    });
+    void printer.print({
+      type: "wait",
+      wait: { message: "Loading", status: "active", frame: 0 },
+    });
+    void printer.print({
+      type: "wait",
+      wait: { message: "Loading", status: "closed", frame: 0 },
+    });
+    void printer.print({ type: "wait", wait: { message: "Static", status: "active" } });
+
+    expect(output.stdout).toEqual(["data\n"]);
+    const stderr = output.stderr.join("");
+    expect(stderr).toContain("Deploy?");
+    expect(stderr).toContain("Loading");
+    expect(stderr).toContain("Static");
+    expect(stderr).toContain("\u001b[36m");
+  });
+
   it("closes an unsuccessful prompt before later logs", async () => {
     const output = sharedTerminal();
     const printer = createPrettyPrinter({ color: false, symbols: "unicode", ...output.writers });
@@ -875,12 +913,12 @@ describe("pretty printer", () => {
   });
 
   it("counts wrapped, multiline, ANSI, and wide-character terminal rows", () => {
-    const stdout: string[] = [];
+    const stderr: string[] = [];
     const printer = createPrettyPrinter({
       color: true,
       symbols: "unicode",
-      stdout: { columns: 20, write: (value) => void stdout.push(value) },
-      stderr: { write: () => undefined },
+      stdout: { write: () => undefined },
+      stderr: { columns: 20, write: (value) => void stderr.push(value) },
     });
     void printer.print({
       type: "prompt",
@@ -903,7 +941,7 @@ describe("pretty printer", () => {
       },
     });
 
-    expect(stdout[1]!.startsWith("\u001b[1A\u001b[2K".repeat(4))).toBe(true);
+    expect(stderr[1]!.startsWith("\u001b[1A\u001b[2K".repeat(4))).toBe(true);
   });
 
   it("uses explicit newlines only when output columns are unknown", () => {
@@ -918,8 +956,8 @@ describe("pretty printer", () => {
       prompt: { kind: "text", message: "Long", status: "submitted", value: "x".repeat(36) },
     });
 
-    expect(output.stdout[0]!.endsWith("\u001b[3A\u001b[42G\u001b[?25h")).toBe(true);
-    expect(output.stdout[1]!.startsWith("\u001b[?25l\u001b[1A\r\u001b[0J\u001b[?25h")).toBe(true);
+    expect(output.stderr[0]!.endsWith("\u001b[3A\u001b[42G\u001b[?25h")).toBe(true);
+    expect(output.stderr[1]!.startsWith("\u001b[?25l\u001b[1A\r\u001b[0J\u001b[?25h")).toBe(true);
   });
   it("distinguishes every level, step, and success without color", () => {
     const output = memoryWriters();

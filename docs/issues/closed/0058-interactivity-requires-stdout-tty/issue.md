@@ -35,4 +35,4 @@ What a reader of the README and the call site predicts, compared with the curren
 - `src/printer.ts` — `resolveTerminalMode`, event streams
 - `src/pretty.ts` — prompt rendering
 - `src/prompts.ts` — non-interactive error
-- `docs/issues/open/0048-separate-wait-from-prompt/issue.md`
+- `docs/issues/closed/0048-separate-wait-from-prompt/issue.md`

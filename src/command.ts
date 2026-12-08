@@ -5,6 +5,7 @@ import type { Logger } from "./logger.ts";
 import type { AppPaths } from "./paths.ts";
 import type { Printer, PrintStream } from "./printer.ts";
 import type { Prompter } from "./prompts.ts";
+import type { WaitOptions } from "./wait.ts";
 import type { Stdin } from "./stdin.ts";
 import { aliasList, kebabCase } from "./options.ts";
 import {
@@ -49,6 +50,11 @@ export interface CommandContext<S extends ArgsSchema, Data = unknown, Root = unk
   output: Output;
   logger: Logger;
   prompt: Prompter;
+  /**
+   * Show `options.message` on stderr while `work` runs and resolve with its result.
+   * Non-interactive invocations run `work` without animation.
+   */
+  wait: <T>(work: () => T | Promise<T>, options: WaitOptions) => Promise<T>;
   exec: Exec;
   stdin: Stdin;
   signal: AbortSignal;

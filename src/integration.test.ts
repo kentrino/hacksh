@@ -200,7 +200,8 @@ describe("terminal output integration", () => {
     const deployment = runCommand(root, ["deploy", "--target", "api"], {
       printer,
       stdin: input,
-      stdout: output,
+      stdout: { isTTY: false, write: () => undefined },
+      stderr: output,
       env: {},
     });
     await nextTurn();
@@ -223,7 +224,8 @@ describe("terminal output integration", () => {
           argv: ["prompt"],
           printer,
           stdin: input,
-          stdout: { isTTY: false, write: () => undefined },
+          stdout: { isTTY: true, write: () => undefined },
+          stderr: { isTTY: false, write: () => undefined },
           env: {},
         }),
       ).rejects.toThrow("exit:1");
@@ -245,6 +247,7 @@ describe("terminal output integration", () => {
       error: {
         kind: "prompt",
         reason: "non-interactive",
+        nonInteractiveReason: "stderr-not-tty",
         prompt: { kind: "confirm", message: "Continue?" },
       },
     });

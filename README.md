@@ -435,7 +435,8 @@ Every `run` handler receives a `CommandContext` with:
 - `exec` — runs external commands under the invocation's environment, printer, and cancellation.
 - `output` — writes the command's results to stdout through the invocation's printer.
 - `logger` — emits structured log records to stderr through the invocation's printer.
-- `prompt` — requests interactive `select`, `confirm`, or `text` input.
+- `prompt` — requests interactive `select`, `autocomplete`, `confirm`, or `text` input.
+- `wait(work, { message })` — shows a spinner on stderr while `work` runs and returns its result.
 - `signal` — an `AbortSignal` for the invocation.
 - `paths` — config, cache, data, and state directories for the root command name.
 - `data` — the value for this call. `defineCommand` types it as `unknown`.
@@ -763,9 +764,13 @@ produces `input-error` with the original error as `cause`.
 Explicit option types take the whole item type, for example
 `SelectOptions<{ value: "staging" | "production"; priority: number }>`.
 
-Input prompts require TTY stdin and stdout and an unset or empty `CI`, regardless of the printer.
+Input prompts require TTY stdin and stderr and an unset or empty `CI`, regardless of the printer.
+Stdout does not matter: prompts render on stderr, so `my-cli | jq .` still prompts on the terminal.
 In a non-interactive invocation, an input prompt rejects with `HackshPromptError` and reason
-`non-interactive` without waiting for input, even if a default is available.
+`non-interactive` without waiting for input, even if a default is available. Its
+`nonInteractiveReason` names the first cause that applies: `ci` (`CI` is set), `stdin-not-tty`, or
+`stderr-not-tty`, and the message says the same, for example
+`Cannot request text input because standard input is not a terminal: Name`.
 The error's `reason` and `prompt` fields identify why input failed and the prompt's
 `kind`, `message`, and select/autocomplete `choices`. Reasons distinguish `non-interactive`, `cancelled`,
 `aborted`, `eof`, `overlapping`, `invalid-options`, `input-error`, and `printer-error`. Ctrl-C and
@@ -777,44 +782,50 @@ restored after every outcome.
 Failed prompts emit a non-visible `closed` prompt state through the same printer before rejecting,
 so callers that catch cancellation, EOF, input, or printer errors do not leave stale terminal UI.
 
-Active pretty prompts redraw in place rather than appending a block for every key. A completed
-prompt collapses to one result line. If a logger or output event arrives while a prompt is active, the
-printer removes the prompt, renders the event, and then redraws the current prompt state.
-Physical rows are calculated from explicit newlines, ANSI-free Unicode display width, and
-`stdout.columns`, including terminal wrapping. When a custom output writer does not expose a
+Active pretty prompts draw on stderr and redraw in place rather than appending a block for every
+key. A completed prompt collapses to one result line. If a logger or output event arrives while a
+prompt is active, the printer removes the prompt, renders the event on its own stream, and then
+redraws the current prompt state. Physical rows are calculated from explicit newlines, ANSI-free
+Unicode display width, and `stderr.columns`, including terminal wrapping. When a custom output writer does not expose a
 positive `columns` value, the renderer conservatively counts explicit lines only.
 
 ### Waiting for work
 
-Use `prompt.wait` to display a spinner in the left rail while a callback runs:
+Use the context's `wait` to display a spinner in the left rail while a callback runs:
 
 ```ts
-const data = await prompt.wait(() => fetchData(), { message: "Fetching data" });
+const data = await wait(() => fetchData(), { message: "Fetching data" });
 ```
 
+`wait` is not an input prompt: it does not read input and works in non-interactive invocations.
 Pass a non-empty `message` in the second argument. The callback may return a value or a
 promise; `wait` infers and returns its result, and propagates its thrown error unchanged.
-`wait` sends `active` and `closed` prompt events with `kind: "wait"` to the invocation's printer.
+`wait` sends `active` and `closed` events of `type: "wait"` to the invocation's printer.
 Interactive waits include animation frames. Non-interactive waits still run the callback but omit
-frames, so the built-in renderer writes a static message to stdout.
+frames, so the built-in renderer writes a static message to stderr.
 
 Logger and output events remain visible during the wait. The built-in renderer replaces an animated
 wait with the original message and a success or failure mark. Use `end: "vanish"` to clear the
 animated display without leaving a line.
 With `printer: createPrettyPrinter({ symbols: "ascii" })`, the spinner and rail use ASCII. Only one prompt or wait may be
-active per invocation. Nested waits, input prompts, and terminal-owning external
-commands are rejected with `overlapping`; captured `exec` calls remain available.
+active per invocation. A wait started while a prompt, another wait, a stdin read, or a
+terminal-owning external command holds the terminal rejects with an `Error` that names the owner;
+input prompts and terminal-owning commands started during a wait fail with `overlapping`. Captured
+`exec` calls remain available. An empty `message` or a non-function callback rejects with a
+`TypeError`.
 
 Wait does not read stdin or enable raw mode. An invocation abort stops the animation
 and closes the display, but still awaits the callback and retains the terminal lock
 until it settles. Pass the command context's `signal` to cancellable work. If the
 callback rejects, its error takes precedence; otherwise an aborted wait rejects with
-`HackshPromptError` (`aborted`). Printer failures similarly close the display and
-reject with `printer-error` once the callback settles.
+the signal's `reason`. Printer failures similarly close the display and rethrow the printer's
+error once the callback settles.
 
-Custom printers receive `WaitPromptState` through ordinary prompt events. `frame` is
+Custom printers receive a `WaitState` in each `{ type: "wait", wait }` event. `frame` is
 present for animated waits (including their closing event), and absent for static
-waits.
+waits. The closing state carries `end` when the caller passed it and `failed: true` when the work
+threw or the wait was aborted. `wait` always uses the built-in implementation, including under
+`runTestCommand`, where the invocation is non-interactive and the callback runs directly.
 
 ### Standard input
 
@@ -934,12 +945,14 @@ its `error` property, so the default `info` level hides it. Set `<CLI_NAME>_LOG_
 The terminal mode controls color and interaction. Neither setting `CI` nor piping stdout changes
 the renderer.
 
-The built-in renderer writes command results, help, and version to stdout. It writes logs, errors,
-and `exec` events to stderr, so a pipe such as `my-cli | jq` receives command results while logs
-remain visible on the terminal. Direct writes such as `console.log` bypass the printer.
+The built-in renderer writes command results, help, and version to stdout. It writes prompts,
+waits, logs, errors, and `exec` events to stderr, so a pipe such as `my-cli | jq` receives command
+results while prompts and logs remain visible on the terminal. Direct writes such as `console.log` bypass the printer.
 
 The resolved `TerminalMode` has `interactive` and `color` fields. Interaction is enabled only when
-`CI` is unset or empty and both stdin and stdout are TTYs. `color` has a `stdout` flag and a
+`CI` is unset or empty and both stdin and stderr are TTYs; stdout is not considered. When
+interaction is disabled, `nonInteractiveReason` is `ci`, `stdin-not-tty`, or `stderr-not-tty`,
+checked in that order. `color` has a `stdout` flag and a
 `stderr` flag. Each flag is enabled only when `CI` is unset or empty, `NO_COLOR` is unset or empty,
 and that stream is a TTY. Logs stay colored on the terminal when stdout is redirected and `CI` is
 unset. `RunMainOptions` and `RunCommandOptions` accept `env`, `stdin`, `stdout`, and `stderr` for
@@ -1153,14 +1166,16 @@ const printer: Printer = {
 };
 ```
 
-The current events are `usage`, `version`, `error`, `log`, `prompt`, `output`, `exec`, and
-`exec-output`. Usage events include the resolved command's schema-free name, version, description,
+The current events are `usage`, `version`, `error`, `log`, `prompt`, `wait`, `output`, `exec`, and
+`exec-output`. `eventStream` returns `stdout` for `output`, `version`, and usage that asks for
+stdout, and `stderr` for everything else, including `prompt` and `wait`. Usage events include the resolved command's schema-free name, version, description,
 synopsis, arguments, options, and visible child
 commands, plus rendered text and the intended `stdout` or `stderr` stream. Version events include
 the version string. Error events contain a schema-free summary with an explicit `kind`, standard
 `Error` fields, custom enumerable properties, and recursively canonical causes. A usage error adds
 `reason` and, when the command path is known, `route` with `commandPath`. An unknown command also
-adds `token` and the visible `candidates`. A prompt error adds `reason` and `prompt` on the summary.
+adds `token` and the visible `candidates`. A prompt error adds `reason` and `prompt` on the summary,
+plus `nonInteractiveReason` when `reason` is `non-interactive`.
 `HackshErrorSummary` is a union discriminated by `kind`: `error`, `usage`, `validation`, `config`,
 `prompt`, `stdin`, `exec`, `exit`, `thrown`, or `unexpected`. Narrow on `kind` before reading the
 fields of that kind; the same property names on other errors stay in `properties`. `runMain` uses
@@ -1181,7 +1196,9 @@ A validation error uses `reason` `invalid-arguments` and lists issues. Each issu
 `reason` and may name `option`, `positional`, or `env`. Zod's `code`, `path`, and `details` stay on
 the issue and can change with the Zod version. Summaries omit Zod's raw `input`. Log events contain
 the structured record described above. Prompt events contain
-the prompt kind, status, current value or choices, placeholder, and validation message. Output
+the prompt kind (`select`, `autocomplete`, `confirm`, or `text`), status, current value or choices,
+placeholder, and validation message. Wait events contain the `WaitState` described in
+[Waiting for work](#waiting-for-work). Output
 events carry `kind: "text"` with `text` or `kind: "json"` with `data`. Printer calls are serialized, may be asynchronous, and are
 drained before `runCommand` or `runMain` completes or exits. A printer rejection rejects
 `runCommand`.
@@ -1338,7 +1355,8 @@ Pass `stdin` as a string or a `TerminalInput` stream. Omit it for immediate EOF.
 `prompt` and `exec` default to stubs that throw when the command asks for an answer or runs a
 command you did not describe. The test still fails when the command catches that error.
 Pass answers and an exec handler for the calls you expect. `calls` lists each prompt and each
-external command in order.
+external command in order. `createStubPrompter` stubs only input prompts; `wait` is not stubbed:
+the command's `wait` runs its callback directly and records `wait` events in `result.events`.
 
 ```ts
 import { defineCommand } from "hacksh";

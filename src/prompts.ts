@@ -11,10 +11,9 @@ import type {
   SelectPromptState,
   TerminalInput,
   TextPromptState,
-  WaitEnd,
-  WaitPromptState,
+  NonInteractiveReason,
 } from "./printer.ts";
-import { TerminalLock, type TerminalOwner } from "./terminal.ts";
+import { terminalInUseMessage, type TerminalLock } from "./terminal.ts";
 
 export interface SelectOption<T extends string> {
   value: T;
@@ -49,16 +48,6 @@ export interface TextOptions {
   validate?(value: string): string | undefined;
 }
 
-export interface WaitOptions {
-  message: string;
-  /**
-   * How the wait ends on an animated terminal.
-   * "done" (default) settles the message into one line: a completion line, or a failure line
-   * when the work threw or the wait was aborted. "vanish" erases the line in every case.
-   */
-  end?: WaitEnd;
-}
-
 export interface Prompter {
   select<const TItem extends SelectOption<string>>(
     options: SelectOptions<TItem>,
@@ -68,7 +57,6 @@ export interface Prompter {
   ): Promise<TItem["value"]>;
   confirm(options: ConfirmOptions): Promise<boolean>;
   text(options: TextOptions): Promise<string>;
-  wait<T>(work: () => T | Promise<T>, options: WaitOptions): Promise<T>;
 }
 
 interface Key {
@@ -80,6 +68,8 @@ interface Key {
 
 interface PromptControllerOptions {
   interactive: boolean;
+  /** Why the terminal is not interactive, from `TerminalMode`. */
+  nonInteractiveReason?: NonInteractiveReason;
   input: TerminalInput;
   print(event: Parameters<Printer["print"]>[0]): Promise<void>;
   terminal: TerminalLock;
@@ -109,11 +99,11 @@ function details(
   };
 }
 
-function terminalInUseMessage(owner: TerminalOwner | undefined): string {
-  if (owner === "exec") return "A command is using the terminal";
-  if (owner === "stdin") return "Standard input is being read";
-  return "Another prompt is already active";
-}
+const nonInteractiveMessages: Record<NonInteractiveReason, string> = {
+  ci: "CI is set",
+  "stdin-not-tty": "standard input is not a terminal",
+  "stderr-not-tty": "standard error is not a terminal",
+};
 
 function promptError(
   reason: PromptErrorReason,
@@ -232,6 +222,7 @@ function asInput(value: TerminalInput, prompt: PromptErrorDetails): TerminalInpu
 
 export class PromptController implements Prompter {
   readonly #interactive: boolean;
+  readonly #nonInteractiveReason: NonInteractiveReason | undefined;
   readonly #inputValue: TerminalInput;
   readonly #printEvent: PromptControllerOptions["print"];
   readonly #bufferedKeys: BufferedKeypress[] = [];
@@ -240,6 +231,7 @@ export class PromptController implements Prompter {
 
   constructor(options: PromptControllerOptions) {
     this.#interactive = options.interactive;
+    this.#nonInteractiveReason = options.nonInteractiveReason;
     this.#inputValue = options.input;
     this.#printEvent = (event) => options.print(event);
     this.#terminal = options.terminal;
@@ -264,10 +256,18 @@ export class PromptController implements Prompter {
     cancelOnEscape: () => boolean = () => true,
   ): Promise<T> {
     if (!this.#interactive) {
-      throw promptError(
-        "non-interactive",
-        prompt,
-        `Cannot request ${prompt.kind} input in non-interactive mode: ${prompt.message}`,
+      const reason = this.#nonInteractiveReason;
+      const cause =
+        reason === undefined
+          ? "in non-interactive mode"
+          : `because ${nonInteractiveMessages[reason]}`;
+      throw new HackshPromptError(
+        `Cannot request ${prompt.kind} input ${cause}: ${prompt.message}`,
+        {
+          reason: "non-interactive",
+          prompt,
+          ...(reason === undefined ? {} : { nonInteractiveReason: reason }),
+        },
       );
     }
     if (this.#signal.aborted) {
@@ -436,92 +436,6 @@ export class PromptController implements Prompter {
     } finally {
       this.#terminal.release();
     }
-  }
-
-  async wait<T>(work: () => T | Promise<T>, options: WaitOptions): Promise<T> {
-    const message = options?.message;
-    const prompt = details("wait", message);
-    validateMessage("wait", message);
-    if (typeof work !== "function") {
-      throw promptError("invalid-options", prompt, "Wait work must be a function");
-    }
-    if (this.#signal.aborted) {
-      throw promptError("aborted", prompt, "Prompt aborted", this.#signal.reason);
-    }
-    if (!this.#terminal.acquire("prompt")) {
-      throw promptError("overlapping", prompt, terminalInUseMessage(this.#terminal.owner));
-    }
-
-    let frame = 0;
-    let stopped = false;
-    let timer: NodeJS.Timeout | undefined;
-    let rendering = Promise.resolve();
-    let closing: Promise<void> | undefined;
-    let failure: unknown;
-    let succeeded = false;
-    const end: WaitEnd | undefined = options.end;
-    const state = (status: PromptStatus): WaitPromptState => ({
-      kind: "wait",
-      message,
-      status,
-      ...(status === "closed" && end !== undefined ? { end } : {}),
-      ...(status === "closed" && !succeeded ? { failed: true } : {}),
-      ...(this.#interactive ? { frame } : {}),
-    });
-    const recordFailure = (error: unknown): void => {
-      failure ??= error;
-    };
-    const close = (): Promise<void> => {
-      stopped = true;
-      clearTimeout(timer);
-      timer = undefined;
-      closing ??= rendering.then(() => this.#print(state("closed"), prompt)).catch(recordFailure);
-      return closing;
-    };
-    const tick = (): void => {
-      timer = undefined;
-      frame += 1;
-      rendering = rendering
-        .then(() => this.#print(state("active"), prompt))
-        .then(
-          () => {
-            if (!stopped) timer = setTimeout(tick, 80);
-          },
-          (error: unknown) => {
-            recordFailure(error);
-            void close();
-          },
-        );
-    };
-    const onAbort = (): void => {
-      recordFailure(promptError("aborted", prompt, "Prompt aborted", this.#signal.reason));
-      void close();
-    };
-    let outcome: { ok: true; value: T } | { ok: false; error: unknown };
-    try {
-      rendering = rendering.then(() => this.#print(state("active"), prompt)).catch(recordFailure);
-      this.#signal.addEventListener("abort", onAbort, { once: true });
-      if (this.#signal.aborted) onAbort();
-      await rendering;
-      if (failure !== undefined) throw failure;
-      if (this.#interactive) timer = setTimeout(tick, 80);
-      const value = await work();
-      succeeded = failure === undefined;
-      outcome = { ok: true, value };
-    } catch (error) {
-      outcome = { ok: false, error };
-    } finally {
-      try {
-        await close();
-      } finally {
-        this.#signal.removeEventListener("abort", onAbort);
-        this.#terminal.release();
-      }
-    }
-    // The callback remains awaited even after abort or a failed redraw, and its error wins.
-    if (!outcome.ok) throw outcome.error;
-    if (failure !== undefined) throw failure;
-    return outcome.value;
   }
 
   async select<const TItem extends SelectOption<string>>(

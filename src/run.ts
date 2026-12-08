@@ -41,6 +41,7 @@ import {
   createPrintQueue,
   resolveTerminalMode,
   type Printer,
+  type NonInteractiveReason,
   type PrintQueue,
   type TerminalInput,
 } from "./printer.ts";
@@ -48,6 +49,7 @@ import { PromptController, type Prompter } from "./prompts.ts";
 import { POSITIONALS_KEY, readPositionals, schemaShape } from "./schema.ts";
 import { createStdin } from "./stdin.ts";
 import { TerminalLock } from "./terminal.ts";
+import { createWait } from "./wait.ts";
 import { selectOutputPrinter, type OutputOptions } from "./output.ts";
 import type {
   CommandExplanation,
@@ -371,11 +373,20 @@ async function executeCommand<Data>(
       hooks?.prompt ??
       new PromptController({
         interactive: output.interactive,
+        ...(output.nonInteractiveReason === undefined
+          ? {}
+          : { nonInteractiveReason: output.nonInteractiveReason }),
         input: output.input,
         print: (event) => output.printChecked(event),
         terminal: output.terminal,
         signal,
       }),
+    wait: createWait({
+      interactive: output.interactive,
+      print: (event) => output.printChecked(event),
+      terminal: output.terminal,
+      signal,
+    }),
     exec: hooks?.exec ?? createExec(execContext),
     stdin,
     signal,
@@ -544,6 +555,7 @@ async function invocationConfig(
 
 interface PreparedOutput extends PrintQueue {
   interactive: boolean;
+  nonInteractiveReason?: NonInteractiveReason;
   input: TerminalInput;
   terminal: TerminalLock;
   setCategory(category: readonly string[]): void;
@@ -602,6 +614,9 @@ function prepareOutput(
       if (hasCloseError) throw closeError;
     },
     interactive: mode.interactive,
+    ...(mode.nonInteractiveReason === undefined
+      ? {}
+      : { nonInteractiveReason: mode.nonInteractiveReason }),
     input,
     terminal: new TerminalLock(),
     setCategory(category) {

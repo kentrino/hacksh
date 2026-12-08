@@ -10,8 +10,13 @@ export interface StreamColors {
   stderr: boolean;
 }
 
+/** Why prompts cannot run: the first of `CI` set, stdin not a TTY, stderr not a TTY. */
+export type NonInteractiveReason = "ci" | "stdin-not-tty" | "stderr-not-tty";
+
 export interface TerminalMode {
   readonly interactive: boolean;
+  /** Present only when `interactive` is false. */
+  readonly nonInteractiveReason?: NonInteractiveReason;
   readonly color: StreamColors;
 }
 
@@ -37,7 +42,10 @@ function isTruthyEnv(value: string | undefined): boolean {
   return value !== undefined && value !== "";
 }
 
-/** Resolve terminal interactivity and color before command routing or argument parsing. */
+/**
+ * Resolve terminal interactivity and color before command routing or argument parsing.
+ * Prompts render on stderr and read stdin, so interactivity ignores stdout.
+ */
 export function resolveTerminalMode(options: ResolveTerminalModeOptions = {}): TerminalMode {
   const env = options.env ?? process.env;
   const ci = isTruthyEnv(readEnvironment(env, "CI"));
@@ -46,10 +54,17 @@ export function resolveTerminalMode(options: ResolveTerminalModeOptions = {}): T
   const stdoutIsTTY = options.stdoutIsTTY ?? process.stdout.isTTY === true;
   const stderrIsTTY = options.stderrIsTTY ?? process.stderr.isTTY === true;
   const colorable = !ci && !noColor;
-  return {
-    interactive: !ci && stdinIsTTY && stdoutIsTTY,
-    color: { stdout: colorable && stdoutIsTTY, stderr: colorable && stderrIsTTY },
-  };
+  const color = { stdout: colorable && stdoutIsTTY, stderr: colorable && stderrIsTTY };
+  const nonInteractiveReason: NonInteractiveReason | undefined = ci
+    ? "ci"
+    : !stdinIsTTY
+      ? "stdin-not-tty"
+      : !stderrIsTTY
+        ? "stderr-not-tty"
+        : undefined;
+  return nonInteractiveReason === undefined
+    ? { interactive: true, color }
+    : { interactive: false, nonInteractiveReason, color };
 }
 
 export interface UsagePrintEvent {
@@ -116,11 +131,25 @@ export interface AutocompletePromptState extends PromptStateBase {
   value?: string;
 }
 
+export type PromptState =
+  | SelectPromptState
+  | ConfirmPromptState
+  | TextPromptState
+  | AutocompletePromptState;
+
+export interface PromptPrintEvent {
+  type: "prompt";
+  prompt: PromptState;
+}
+
 export type WaitEnd = "done" | "vanish";
 
-/** Waiting for callback completion; frame is present only for animated output. */
-export interface WaitPromptState extends PromptStateBase {
-  kind: "wait";
+/** Waiting for callback completion. */
+export interface WaitState {
+  message: string;
+  status: PromptStatus;
+  error?: string;
+  /** Present only for animated output. */
   frame?: number;
   /** What the caller asked for at the end: a settled line ("done", default) or none ("vanish"). */
   end?: WaitEnd;
@@ -128,16 +157,9 @@ export interface WaitPromptState extends PromptStateBase {
   failed?: true;
 }
 
-export type PromptState =
-  | SelectPromptState
-  | ConfirmPromptState
-  | TextPromptState
-  | AutocompletePromptState
-  | WaitPromptState;
-
-export interface PromptPrintEvent {
-  type: "prompt";
-  prompt: PromptState;
+export interface WaitPrintEvent {
+  type: "wait";
+  wait: WaitState;
 }
 
 /** Command output: exact text written to stdout, or a JSON value. */
@@ -173,6 +195,7 @@ export type PrintEvent =
   | ErrorPrintEvent
   | LogPrintEvent
   | PromptPrintEvent
+  | WaitPrintEvent
   | OutputPrintEvent
   | ExecPrintEvent
   | ExecOutputPrintEvent;
@@ -184,11 +207,14 @@ export interface Printer {
 
 /**
  * Returns the stream the built-in printer uses for an event.
- * Usage events use their declared stream. Errors, logs, exec events, and child output use
- * `stderr`, even when child output came from the child's `stdout`. Other events use `stdout`.
+ * Usage events use their declared stream. Command output and version use `stdout`.
+ * Everything else, including prompts, waits, errors, logs, exec events, and child output,
+ * uses `stderr`, even when child output came from the child's `stdout`.
  */
 export function eventStream(event: PrintEvent): PrintStream {
   if (
+    event.type === "prompt" ||
+    event.type === "wait" ||
     event.type === "error" ||
     event.type === "exec" ||
     event.type === "exec-output" ||
