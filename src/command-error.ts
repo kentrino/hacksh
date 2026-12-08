@@ -2,6 +2,7 @@ import { resolveCommandPath, type AnyCommandDef } from "./command.ts";
 import {
   HackshExitError,
   HackshPromptError,
+  HackshStdinError,
   HackshUsageError,
   HackshValidationError,
   summarizeError,
@@ -13,6 +14,7 @@ import { showUsage } from "./usage.ts";
 export function commandErrorExitCode(error: HackshError): number {
   if (error instanceof HackshExitError) return error.exitCode;
   if (error instanceof HackshPromptError && error.reason === "cancelled") return 130;
+  if (error instanceof HackshStdinError && error.reason === "tty") return 2;
   if (error instanceof HackshUsageError || error instanceof HackshValidationError) return 2;
   return 1;
 }
