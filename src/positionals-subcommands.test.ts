@@ -436,4 +436,84 @@ describe("positionals with subCommands", () => {
       issues: [{ arg: "--repo", option: "repo", reason: "missing-argument" }],
     });
   });
+
+  it("runs object-level refinements, transforms, and zod/mini checks on parent descent", async () => {
+    const refined = defineCommand({
+      name: "tool",
+      args: z
+        .object({
+          x: z.string().optional(),
+          y: z.string().optional(),
+          positionals: z.tuple([z.string()]),
+        })
+        .refine((v) => !(v.x && v.y), { message: "x and y exclusive", path: ["x"] }),
+      subCommands: { sub: defineCommand({ run() {} }) },
+      run() {},
+    });
+
+    const fallbackFail = await runTestCommand(refined, ["target", "--x", "1", "--y", "2"]);
+    expect(fallbackFail.exitCode).toBe(2);
+    expect(fallbackFail.error).toBeInstanceOf(HackshValidationError);
+    expect(fallbackFail.error).toMatchObject({
+      issues: [{ arg: "--x", option: "x", message: "x and y exclusive" }],
+    });
+
+    const descentFail = await runTestCommand(refined, ["--x", "1", "--y", "2", "sub"]);
+    expect(descentFail.exitCode).toBe(2);
+    expect(descentFail.error).toBeInstanceOf(HackshValidationError);
+    expect(descentFail.error).toMatchObject({
+      route: { commandPath: [] },
+      issues: [{ arg: "--x", option: "x", message: "x and y exclusive" }],
+    });
+
+    const explained = await explainCommand(refined, ["--x", "1", "--y", "2", "sub"], { env: {} });
+    expect(explained.ok).toBe(false);
+    expect(explained.issues).toMatchObject([
+      { arg: "--x", option: "x", message: "x and y exclusive" },
+    ]);
+
+    await expect(runCommand(refined, ["--x", "1", "sub"])).resolves.toBe(0);
+
+    const seen: unknown[] = [];
+    const transformed = defineCommand({
+      name: "tool",
+      args: z
+        .object({
+          env: z.string().default("dev"),
+          positionals: z.tuple([z.string()]),
+        })
+        .transform((v) => ({ ...v, env: v.env.toUpperCase() })) as never,
+      subCommands: {
+        sub: defineCommand({
+          run({ rootArgs }) {
+            seen.push(rootArgs);
+          },
+        }),
+      },
+      run() {},
+    });
+    await expect(runCommand(transformed, ["sub"])).resolves.toBe(0);
+    expect(seen).toEqual([{ env: "DEV" }]);
+
+    const miniRefined = defineCommand({
+      name: "mini-tool",
+      args: mini
+        .object({
+          x: mini.optional(mini.string()),
+          y: mini.optional(mini.string()),
+          positionals: mini.tuple([mini.string()]),
+        })
+        .check(mini.refine((v) => !(v.x && v.y), { message: "mini exclusive", path: ["x"] })),
+      subCommands: { sub: defineCommand({ run() {} }) },
+      run() {},
+    });
+    const miniFail = await runTestCommand(miniRefined, ["--x", "1", "--y", "2", "sub"]);
+    expect(miniFail.exitCode).toBe(2);
+    expect(miniFail.error).toBeInstanceOf(HackshValidationError);
+    expect(miniFail.error).toMatchObject({
+      route: { commandPath: [] },
+      issues: [{ arg: "--x", option: "x", message: "mini exclusive" }],
+    });
+    await expect(runCommand(miniRefined, ["--x", "1", "sub"])).resolves.toBe(0);
+  });
 });

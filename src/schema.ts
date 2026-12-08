@@ -1,4 +1,10 @@
-import { globalRegistry, type $ZodObject, type $ZodType, type JSONSchemaMeta } from "zod/v4/core";
+import {
+  clone,
+  globalRegistry,
+  type $ZodObject,
+  type $ZodType,
+  type JSONSchemaMeta,
+} from "zod/v4/core";
 import type {} from "zod";
 import type {} from "zod/v4";
 
@@ -297,6 +303,24 @@ export function schemaShape(schema: ArgsSchema): Record<string, $ZodType> {
     current = def.in as $ZodType;
   }
   return schema._zod.def.shape as Record<string, $ZodType>;
+}
+
+/**
+ * Return a derived schema with the `positionals` field omitted, preserving object-level
+ * checks, refinements, catchall policies, and outer pipe/transform wrappers.
+ */
+export function omitPositionals(schema: $ZodType): $ZodType {
+  const def = definition(schema);
+  if (def.type === "pipe") {
+    return clone(schema, { ...def, in: omitPositionals(def.in as $ZodType) } as never);
+  }
+  if (def.type === "object") {
+    const shape = { ...(def.shape as Record<string, $ZodType>) };
+    if (!Object.hasOwn(shape, POSITIONALS_KEY)) return schema;
+    delete shape[POSITIONALS_KEY];
+    return clone(schema, { ...def, shape } as never);
+  }
+  return schema;
 }
 
 export type InputValueType = "string" | "number" | "boolean" | "json";

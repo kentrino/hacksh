@@ -17,6 +17,7 @@ import { aliasList, kebabCase } from "./options.ts";
 import type { ResolvedCandidate, ResolvedField, ValueSource } from "./provenance.ts";
 import {
   namedOptionForm,
+  omitPositionals,
   optionConfigKey,
   POSITIONALS_KEY,
   readArgInfo,
@@ -919,40 +920,8 @@ export async function settleCommandArgs(
       extraArgs: resolved.extraArgs,
     };
   }
-  const shape = schemaShape(command.args);
-  if (!includePositionals && Object.hasOwn(shape, POSITIONALS_KEY)) {
-    const parsed: Record<string, unknown> = {};
-    const fieldIssues: $ZodIssue[] = [];
-    for (const [key, fieldSchema] of Object.entries(shape)) {
-      if (key === POSITIONALS_KEY) continue;
-      const result = await safeParseAsync(fieldSchema, resolved.input[key]);
-      if (result.success) {
-        if (result.data !== undefined || Object.hasOwn(resolved.input, key)) {
-          parsed[key] = result.data;
-        }
-      } else {
-        for (const issue of result.error.issues) {
-          fieldIssues.push({ ...issue, path: [key, ...issue.path] });
-        }
-      }
-    }
-    if (fieldIssues.length > 0) {
-      return {
-        fields: resolved.fields,
-        issues: zodIssues(command, fieldIssues, sourceMap(resolved.fields), resolved.input),
-        passthrough: resolved.passthrough,
-        extraArgs: resolved.extraArgs,
-      };
-    }
-    return {
-      args: parsed as output<ArgsSchema>,
-      fields: resolved.fields,
-      issues: [],
-      passthrough: resolved.passthrough,
-      extraArgs: resolved.extraArgs,
-    };
-  }
-  const result = await safeParseAsync(command.args, resolved.input);
+  const schema = includePositionals ? command.args : omitPositionals(command.args);
+  const result = await safeParseAsync(schema, resolved.input);
   if (!result.success) {
     return {
       fields: resolved.fields,
@@ -962,7 +931,7 @@ export async function settleCommandArgs(
     };
   }
   return {
-    args: result.data,
+    args: result.data as output<ArgsSchema>,
     fields: resolved.fields,
     issues: [],
     passthrough: resolved.passthrough,
