@@ -504,11 +504,11 @@ describe("help and version", () => {
     await expect(runCommand(root, ["child", "--child-flag=no"], { onError })).resolves.toBe(2);
     await expect(runCommand(root, ["child", "--enabled=no"], { onError })).resolves.toBe(2);
     expect(onError.mock.calls.map(([error]) => error)).toMatchObject([
-      { issues: [{ arg: "--enabled", message: "expects true or false" }] },
-      { issues: [{ arg: "--child-flag", message: "expects true or false" }] },
+      { issues: [{ arg: "--enabled", message: "expects true, false, 1, 0" }] },
+      { issues: [{ arg: "--child-flag", message: "expects true, false, 1, 0" }] },
       {
         route: { commandPath: [] },
-        issues: [{ arg: "--enabled", message: "expects true or false" }],
+        issues: [{ arg: "--enabled", message: "expects true, false, 1, 0" }],
       },
     ]);
     expect(childRun).not.toHaveBeenCalled();

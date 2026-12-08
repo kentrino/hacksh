@@ -341,6 +341,26 @@ describe("file and directory log destinations", () => {
     expect(text).not.toContain('{"type":');
   });
 
+  it("treats an empty <PREFIX>_LOG_LEVEL as unset", async () => {
+    const levels: string[] = [];
+    const command = defineCommand({
+      name: "svc",
+      run({ logger }) {
+        logger.debug("dbg");
+        logger.info("inf");
+      },
+    });
+    await runCommand(command, [], {
+      env: { SVC_LOG_LEVEL: "" },
+      printer: {
+        print(event) {
+          if (event.type === "log") levels.push(event.record.level);
+        },
+      },
+    });
+    expect(levels).toEqual(["info"]);
+  });
+
   it("supports <PREFIX>_LOG_LEVEL, <PREFIX>_LOG_FILE, and <PREFIX>_LOG_DIR environment variables", async () => {
     const root = await makeTempDir();
     const envFile = join(root, "env.jsonl");

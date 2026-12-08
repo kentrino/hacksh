@@ -91,8 +91,8 @@ cancellation. See [Arguments](#arguments) for option and positional rules,
 Boolean fields are flags and other fields take a value. Both a schema key and its kebab-case form
 are accepted (`--dryRun` and `--dry-run`). Every boolean flag also accepts a `--no-` prefixed form
 that sets it to `false`, such as `--no-verbose`, which is how a default-on flag is disabled.
-Boolean flags also accept the explicit forms `--verbose=true` and
-`--verbose=false`; other inline values and values on a negated flag (such as
+Boolean flags also accept the explicit forms `--verbose=true`, `--verbose=false`,
+`--verbose=1`, and `--verbose=0` (lowercase, exact match); other inline values and values on a negated flag (such as
 `--no-verbose=false`) are validation errors. Value options accept `--repo ./my-repo` and
 `--repo=./my-repo`; values such as `false` remain strings for non-boolean fields.
 
@@ -242,8 +242,9 @@ MY_CLI_DEPLOY_TARGET=prod MY_CLI_DEPLOY_DRY_RUN=true GITHUB_TOKEN=t my-cli deplo
 
 - A command-line argument wins over the environment, and the environment wins over a config file
   and the schema default. `--no-dry-run` overrides `MY_CLI_DEPLOY_DRY_RUN=true`.
-- Values go through the same schema as command-line values. Boolean options accept only `true`
-  and `false`. An empty value is a value, not an unset variable.
+- Values go through the same schema as command-line values. Boolean options accept only `true`,
+  `false`, `1`, and `0` (lowercase, exact match). An empty value is treated as unset, so the
+  default, config file value, or required-option error applies.
 - `env: "NAME"` replaces the derived name and `env: false` turns it off. Array and object options,
   and positional arguments get no derived name.
 - Help shows the name as `(Env: MY_CLI_DEPLOY_TARGET)`, and `UsageOptionSummary.env` carries it.

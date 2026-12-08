@@ -35,4 +35,4 @@ What a reader of the README and the call site predicts, compared with the curren
 - `src/schema.ts` — `namedOptionForm`
 - `src/command.ts` — `env` validation
 - `docs/issues/closed/0030-argument-environment/issue.md`
-- `docs/issues/open/0056-environment-value-conventions/issue.md`
+- `docs/issues/closed/0056-environment-value-conventions/issue.md`

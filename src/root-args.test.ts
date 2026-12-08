@@ -290,7 +290,7 @@ describe("root args", () => {
     ]);
 
     const invalid = await reported((onError) =>
-      runCommand(root, ["create"], { env: { MYCLI_VERBOSE: "1" }, onError }),
+      runCommand(root, ["create"], { env: { MYCLI_VERBOSE: "maybe" }, onError }),
     ).then(
       () => undefined,
       (caught: unknown) => caught,

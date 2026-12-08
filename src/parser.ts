@@ -13,7 +13,9 @@ import {
   type ValidationIssue,
   type ValidationIssueReason,
 } from "./errors.ts";
-import { aliasList, kebabCase } from "./options.ts";
+import { aliasList, BOOLEAN_SPELLINGS, kebabCase, parseBooleanValue } from "./options.ts";
+
+const booleanMessage = `expects ${BOOLEAN_SPELLINGS.join(", ")}`;
 import type { ResolvedCandidate, ResolvedField, ValueSource } from "./provenance.ts";
 import {
   namedOptionForm,
@@ -326,14 +328,14 @@ export function tokenizeCommandArgs(
         } else if (negativeIndexes.has(token.index)) {
           value = false;
         } else if (token.inlineValue) {
-          if (token.value === "true") value = true;
-          else if (token.value === "false") value = false;
+          const parsedBoolean = parseBooleanValue(token.value ?? "");
+          if (parsedBoolean !== undefined) value = parsedBoolean;
           else {
             issues.push({
               index: token.index,
               issue: {
                 arg: token.rawName,
-                message: "expects true or false",
+                message: booleanMessage,
                 reason: "invalid-boolean",
                 option: definition.kebabName,
               },
@@ -798,8 +800,9 @@ export function resolveArgLayers(
       const value = readEnvValue(env, envName);
       if (value === undefined) continue;
       const takesValue = readArgInfo(shape[key]!).takesValue;
-      const valid = takesValue || value === "true" || value === "false";
-      const parsed = takesValue ? value : value === "true";
+      const parsedBoolean = takesValue ? undefined : parseBooleanValue(value);
+      const valid = takesValue || parsedBoolean !== undefined;
+      const parsed = takesValue ? value : parsedBoolean;
       const candidates = candidatesByKey.get(key) ?? [];
       candidates.push(candidate({ kind: "env", name: envName }, valid ? parsed : value, true));
       candidatesByKey.set(key, candidates);
@@ -807,7 +810,7 @@ export function resolveArgLayers(
       if (!valid) {
         environmentIssues.push({
           arg: envName,
-          message: "expects true or false",
+          message: booleanMessage,
           reason: "invalid-boolean",
           option: kebabCase(key),
           env: envName,
