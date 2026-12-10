@@ -566,13 +566,21 @@ describe("argument parsing and validation", () => {
       }),
     });
     const usage = renderUsage(command);
-    expect(usage).toContain("-t, --tag=<tag>...  Labels (Repeatable) (Required)");
-    expect(usage).toContain("--count=<count>...  (Repeatable) (Required)");
-    expect(usage).toContain("--filter=<JSON>  (JSON object) (Required)");
-    expect(usage).toContain("--bag=<JSON>  (JSON object)");
-    expect(usage).toContain("--scaled=<COUNT>  (JSON object) (Required)");
-    expect(usage).toContain("--payload=<payload>  (Required)");
-    expect(usage).toContain("--note=<note>");
+    expect(usage).toContain(
+      "-t, --tag=<tag>...  Labels (Repeatable) (Required) (Env: TOOL_TAG=<JSON array of strings>)",
+    );
+    expect(usage).toContain(
+      "--count=<count>...  (Repeatable) (Required) (Env: TOOL_COUNT=<JSON array of strings>)",
+    );
+    expect(usage).toContain(
+      "--filter=<JSON>  (JSON object) (Required) (Env: TOOL_FILTER=<JSON object>)",
+    );
+    expect(usage).toContain("--bag=<JSON>  (JSON object) (Env: TOOL_BAG=<JSON object>)");
+    expect(usage).toContain(
+      "--scaled=<COUNT>  (JSON object) (Required) (Env: TOOL_SCALED=<JSON object>)",
+    );
+    expect(usage).toContain("--payload=<payload>  (Required) (Env: TOOL_PAYLOAD)");
+    expect(usage).toContain("--note=<note>  (Env: TOOL_NOTE)");
     expect(usage).not.toContain("--payload=<JSON>");
     expect(usage).not.toContain("--note=<note>...");
     const summary = summarizeUsage(command);
@@ -622,8 +630,15 @@ describe("argument parsing and validation", () => {
         expect.objectContaining({ name: "note", repeatable: false, valueType: "string" }),
       ]),
     );
-    expect(summary.options.find((option) => option.name === "filter")).not.toHaveProperty("env");
-    expect(summary.options.find((option) => option.name === "tag")).not.toHaveProperty("env");
+    expect(summary.options.map(({ name, env }) => ({ name, env }))).toEqual([
+      { name: "tag", env: "TOOL_TAG" },
+      { name: "count", env: "TOOL_COUNT" },
+      { name: "filter", env: "TOOL_FILTER" },
+      { name: "bag", env: "TOOL_BAG" },
+      { name: "payload", env: "TOOL_PAYLOAD" },
+      { name: "scaled", env: "TOOL_SCALED" },
+      { name: "note", env: "TOOL_NOTE" },
+    ]);
   });
 
   it("parses repeatable scalars and single JSON objects from zod/mini", async () => {

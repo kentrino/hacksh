@@ -236,9 +236,8 @@ array of objects or records, even with wrappers such as `.optional()`, `.default
 
 ### Environment variables
 
-Named options other than arrays, objects, and records can also be set from environment variables.
-The default variable name joins the root name, the subcommand keys on the route, and the option key
-in upper snake case.
+Named options can also be set from environment variables. The default variable name joins the root
+name, the subcommand keys on the route, and the option key in upper snake case.
 
 ```ts
 const deploy = defineCommand({
@@ -262,12 +261,26 @@ MY_CLI_DEPLOY_TARGET=prod MY_CLI_DEPLOY_DRY_RUN=true GITHUB_TOKEN=t my-cli deplo
 - Values go through the same schema as command-line values. Boolean options accept only `true`,
   `false`, `1`, and `0` (lowercase, exact match). An empty value is treated as unset, so the
   default, config file value, or required-option error applies.
-- `env: "NAME"` replaces the derived name and `env: false` turns it off. Array and object options,
-  and positional arguments get no derived name.
+- A repeatable (array) option reads a JSON array of strings. `MY_CLI_DEPLOY_TAG='["a","b"]'` is
+  the same as `--tag a --tag b`, so `z.coerce.number()` elements still coerce `["1","2"]`. Any
+  other value, such as `v1`, `[1]`, or `{}`, fails with `invalid-json`.
+- An object or record option reads a JSON object, such as `MY_CLI_DEPLOY_FILTER='{"env":"prod"}'`.
+  A value that is not a JSON object, including `null`, fails with `invalid-json`.
+- `[]` and `{}` are valid and replace the config file value and the default as a whole; values are
+  never merged. A whitespace-only value is not valid JSON and fails with `invalid-json`. A malformed
+  environment value fails even when a config file or default exists, unless a command-line value
+  overrides it.
+- `env: "NAME"` replaces the derived name and `env: false` turns it off. Positional arguments get no
+  derived name.
 - Help shows the name as `(Env: MY_CLI_DEPLOY_TARGET)`, and `UsageOptionSummary.env` carries it.
   For a boolean option, help also shows the accepted values, such as
-  `(Env: MY_CLI_DEPLOY_DRY_RUN=true|false|1|0)`.
+  `(Env: MY_CLI_DEPLOY_DRY_RUN=true|false|1|0)`. Array options show
+  `(Env: MY_CLI_DEPLOY_TAG=<JSON array of strings>)`, and object options show
+  `(Env: MY_CLI_DEPLOY_FILTER=<JSON object>)`, whatever their `valueName`.
   Errors name the variable but never include its value.
+- To find the encoding from a `UsageOptionSummary`, check `repeatable` first (JSON array of strings),
+  then `valueType === "json"` (JSON object). Otherwise `takesValue` means the value is used as is,
+  and an option without a value is a boolean (`true`, `false`, `1`, or `0`).
 - `runCommand` and `runMain` read the `env` option, defaulting to `process.env`.
   `parseArgs(command, argv, { env })` reads the environment only when `env` is given.
 - Two options that resolve to the same name on one route, such as a root `deployTarget` and a

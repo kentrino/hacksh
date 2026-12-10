@@ -1,7 +1,13 @@
 import { assertValidCommandName, type AnyCommandDef } from "./command.ts";
 import { kebabCase } from "./options.ts";
 import { runtimeEnvNames } from "./runtime-env.ts";
-import { namedOptionForm, POSITIONALS_KEY, readArgInfo, schemaShape } from "./schema.ts";
+import {
+  namedOptionForm,
+  POSITIONALS_KEY,
+  readArgInfo,
+  schemaShape,
+  type NamedOptionForm,
+} from "./schema.ts";
 
 export function commandEnvPath(
   rootName: string | undefined,
@@ -30,7 +36,7 @@ export function optionEnvNames(
   if (!command.args) return names;
   for (const [key, schema] of Object.entries(schemaShape(command.args))) {
     if (key === POSITIONALS_KEY) continue;
-    if (namedOptionForm(schema) !== "single") continue;
+    if (namedOptionForm(schema) === undefined) continue;
     const configured = readArgInfo(schema).env;
     if (configured === false) continue;
     if (typeof configured === "string") {
@@ -78,6 +84,57 @@ export function assertUniqueEnvNames(
       owners.set(envName, label);
     }
   }
+}
+
+/** Parse one JSON object, rejecting arrays and `null`. Never exposes the parser's message. */
+export function jsonObject(raw: string): object | undefined {
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (typeof value === "object" && value !== null && !Array.isArray(value)) return value;
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+function jsonStringArray(raw: string): string[] | undefined {
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (!Array.isArray(value)) return undefined;
+    const items: unknown[] = value;
+    return items.every((item) => typeof item === "string") ? (items as string[]) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** How an environment variable value encodes a non-scalar named option. */
+export interface EnvJsonEncoding {
+  /** Help text inside `NAME=<...>`. */
+  readonly label: string;
+  /** `invalid-json` issue message. Never includes the raw value. */
+  readonly message: string;
+  /** Decoded value, or `undefined` when the raw value does not match the encoding. */
+  readonly decode: (raw: string) => unknown;
+}
+
+const repeatableEncoding: EnvJsonEncoding = {
+  label: "JSON array of strings",
+  message: 'expects a JSON array of strings, e.g. ["a","b"]',
+  decode: jsonStringArray,
+};
+
+const objectEncoding: EnvJsonEncoding = {
+  label: "JSON object",
+  message: "expects a JSON object",
+  decode: jsonObject,
+};
+
+/** Environment encoding for a named option form. `single` options keep scalar handling. */
+export function envEncoding(form: NamedOptionForm): EnvJsonEncoding | undefined {
+  if (form === "repeatable") return repeatableEncoding;
+  if (form === "json") return objectEncoding;
+  return undefined;
 }
 
 export function readEnvValue(

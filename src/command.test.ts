@@ -62,22 +62,12 @@ describe("defineCommand", () => {
     ["value-option negation collision", { args: z.object({ "no-focus": z.string() }) }],
     ["empty environment name", { args: z.object({ x: z.string().meta({ env: "" }) }) }],
     [
-      "array environment name",
-      { args: z.object({ x: z.array(z.string()).meta({ env: "TAGS" }) }) },
+      "empty array environment name",
+      { args: z.object({ x: z.array(z.string()).meta({ env: "" }) }) },
     ],
     [
-      "array environment disable",
-      { args: z.object({ x: z.array(z.string()).meta({ env: false }) }) },
-    ],
-    [
-      "object environment name",
-      {
-        args: z.object({ x: z.object({ a: z.string() }).meta({ env: "META" }) }),
-      },
-    ],
-    [
-      "record environment name",
-      { args: z.object({ x: z.record(z.string(), z.string()).meta({ env: "META" }) }) },
+      "empty object environment name",
+      { args: z.object({ x: z.object({ a: z.string() }).meta({ env: "" }) }) },
     ],
     ["boolean array", { args: z.object({ x: z.array(z.boolean()) }) }],
     ["nested array", { args: z.object({ x: z.array(z.array(z.string())) }) }],
@@ -223,14 +213,14 @@ describe("defineCommand", () => {
     ).not.toThrow();
   });
 
-  it("rejects environment names for records with the object message", () => {
-    expect(() =>
-      defineCommand({
-        args: z.object({ bag: z.record(z.string(), z.string()).meta({ env: false }) }),
-      }),
-    ).toThrow(
-      new TypeError("Option `bag` cannot use an environment variable because it accepts an object"),
-    );
+  it.each([
+    ["array environment name", z.array(z.string()).meta({ env: "TAGS" })],
+    ["array environment disable", z.array(z.string()).meta({ env: false })],
+    ["object environment name", z.object({ a: z.string() }).meta({ env: "META" })],
+    ["record environment name", z.record(z.string(), z.string()).meta({ env: "META" })],
+    ["record environment disable", z.record(z.string(), z.string()).meta({ env: false })],
+  ])("accepts env metadata on repeatable and JSON options: %s", (_name, schema) => {
+    expect(() => defineCommand({ args: z.object({ x: schema }) })).not.toThrow();
   });
 
   it.each([

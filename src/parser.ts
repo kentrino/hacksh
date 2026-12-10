@@ -5,6 +5,8 @@ import { assertUniqueConfigKeys, lookupConfigValue, type LoadedConfig } from "./
 import {
   assertUniqueEnvNames,
   commandEnvPath,
+  envEncoding,
+  jsonObject,
   optionEnvNames,
   readEnvValue,
 } from "./environment.ts";
@@ -213,16 +215,6 @@ function ordinal(index: number): string {
 function optionArg(kebabName: string, index?: number): string {
   const name = `--${kebabName}`;
   return index === undefined ? name : `${name} (${ordinal(index)} value)`;
-}
-
-function jsonObject(raw: string): object | undefined {
-  try {
-    const value: unknown = JSON.parse(raw);
-    if (typeof value === "object" && value !== null && !Array.isArray(value)) return value;
-  } catch {
-    return undefined;
-  }
-  return undefined;
 }
 
 function jsonObjectIssue(kebabName: string): ValidationIssue {
@@ -825,13 +817,31 @@ export function resolveArgLayers(
     for (const [key, envName] of optionEnvNames(command, envPath)) {
       const value = readEnvValue(env, envName);
       if (value === undefined) continue;
+      const candidates = candidatesByKey.get(key) ?? [];
+      candidatesByKey.set(key, candidates);
+      const encoding = envEncoding(namedOptionForm(shape[key]!) ?? "single");
+      if (encoding) {
+        const decoded = encoding.decode(value);
+        candidates.push(candidate({ kind: "env", name: envName }, decoded ?? value, true));
+        if (input[key] !== undefined) continue;
+        if (decoded === undefined) {
+          environmentIssues.push({
+            arg: envName,
+            message: encoding.message,
+            reason: "invalid-json",
+            option: kebabCase(key),
+            env: envName,
+          });
+          continue;
+        }
+        input[key] = decoded;
+        continue;
+      }
       const takesValue = readArgInfo(shape[key]!).takesValue;
       const parsedBoolean = takesValue ? undefined : parseBooleanValue(value);
       const valid = takesValue || parsedBoolean !== undefined;
       const parsed = takesValue ? value : parsedBoolean;
-      const candidates = candidatesByKey.get(key) ?? [];
       candidates.push(candidate({ kind: "env", name: envName }, valid ? parsed : value, true));
-      candidatesByKey.set(key, candidates);
       if (input[key] !== undefined) continue;
       if (!valid) {
         environmentIssues.push({

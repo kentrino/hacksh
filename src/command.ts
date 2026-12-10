@@ -329,24 +329,11 @@ function validateArgsSchema(
       }
       continue;
     }
-    const form = namedOptionForm(field);
-    if (form === undefined) {
+    if (namedOptionForm(field) === undefined) {
       throw new TypeError(`Option \`${key}\` cannot use ${unsupportedNamedOptionPhrase(field)}`);
     }
-    if (options.env !== undefined) {
-      if (options.env === "") {
-        throw new TypeError(`Environment variable name for \`${key}\` cannot be empty`);
-      }
-      if (form === "repeatable") {
-        throw new TypeError(
-          `Option \`${key}\` cannot use an environment variable because it accepts an array`,
-        );
-      }
-      if (form === "json") {
-        throw new TypeError(
-          `Option \`${key}\` cannot use an environment variable because it accepts an object`,
-        );
-      }
+    if (options.env === "") {
+      throw new TypeError(`Environment variable name for \`${key}\` cannot be empty`);
     }
     if (options.alias === undefined) continue;
     for (const alias of aliasList(options.alias)) {
