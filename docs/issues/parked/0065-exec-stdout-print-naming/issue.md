@@ -12,9 +12,9 @@ The channel separation itself is intentional and desirable, but reading `{ stdou
 
 # Expected vs Actual
 
-| Invocation                                | Expected                                            | Actual                                                                |
-| ----------------------------------------- | --------------------------------------------------- | --------------------------------------------------------------------- |
-| `exec("git", ["push"], { stdout: "print" })` | Child stdout is printed to parent stdout            | Child stdout is captured and emitted via printer events (stderr by default) |
+| Invocation                                   | Expected                                 | Actual                                                                      |
+| -------------------------------------------- | ---------------------------------------- | --------------------------------------------------------------------------- |
+| `exec("git", ["push"], { stdout: "print" })` | Child stdout is printed to parent stdout | Child stdout is captured and emitted via printer events (stderr by default) |
 
 # Rules
 

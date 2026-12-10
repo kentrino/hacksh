@@ -13,10 +13,10 @@ Two small naming and discoverability gaps exist around root options in subcomman
 
 # Expected vs Actual
 
-| Invocation / Usage                          | Expected                                         | Actual                                                       |
-| ------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------ |
-| `ctx.rootArgs` in a subcommand `run`        | Same shape as `ctx.args` (including `positionals`) | Named options only; `positionals` key is omitted             |
-| `my-cli deploy --profile prod`              | Unclear from synopsis whether trailing root options are valid | Accepted (exit 0); help has `ROOT OPTIONS` section, synopsis has `[OPTIONS]` only |
+| Invocation / Usage                   | Expected                                                      | Actual                                                                            |
+| ------------------------------------ | ------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `ctx.rootArgs` in a subcommand `run` | Same shape as `ctx.args` (including `positionals`)            | Named options only; `positionals` key is omitted                                  |
+| `my-cli deploy --profile prod`       | Unclear from synopsis whether trailing root options are valid | Accepted (exit 0); help has `ROOT OPTIONS` section, synopsis has `[OPTIONS]` only |
 
 # Rules
 

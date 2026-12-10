@@ -13,9 +13,9 @@ After this is resolved, `renderExplanation` renders validation issues whenever `
 
 # Expected vs Actual
 
-| Input                                                               | Expected                                              | Actual                                               |
-| ------------------------------------------------------------------- | ----------------------------------------------------- | ---------------------------------------------------- |
-| `renderExplanation(await explainCommand(cmd, ["--limit", "abc"]))`  | Renders value provenance and the validation error     | Renders only `segments`; `issues` are not included   |
+| Input                                                              | Expected                                          | Actual                                             |
+| ------------------------------------------------------------------ | ------------------------------------------------- | -------------------------------------------------- |
+| `renderExplanation(await explainCommand(cmd, ["--limit", "abc"]))` | Renders value provenance and the validation error | Renders only `segments`; `issues` are not included |
 
 # Rules
 
