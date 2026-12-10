@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.31.0](https://github.com/kentrino/hacksh/compare/v0.30.0...v0.31.0) (2026-12-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* **command,run:** A subcommand is identified by its parent's subCommands key in help, usage, and describeCommandTree; its own name is not read. runCommand, runMain, runTestCommand, explainCommand, and describeCommandTree take RootCommandDef, which is now exported. A root that sets rootArgs is a type error. describeCommandTree throws TypeError for a broken root and no longer accepts an ordinary subcommand; use summarizeUsage for one subcommand. CommandContext.input is CommandContext.rawArgs, and parseArgs returns { args, rawArgs } instead of the schema output. runCommand no longer rejects with HackshError: it reports the error and resolves to its exit code. Pass onError to receive the error. A command may define both positionals and subcommands, and a hybrid command cannot declare object-level schema constraints.
+
+### Features
+
+* **command,run:** key subcommands, rawArgs, and runCommand exit codes ([721be45](https://github.com/kentrino/hacksh/commit/721be45c32031967860100228644099f6a0efaf8))
+
 ## [0.30.0](https://github.com/kentrino/hacksh/compare/v0.29.0...v0.30.0) (2026-12-10)
 
 
