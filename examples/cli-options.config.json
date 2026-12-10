@@ -1,0 +1,9 @@
+{
+  "profile": "staging",
+  "meta": {
+    "derived": "from-config-file"
+  },
+  "auth": {
+    "token": "config-secret-token"
+  }
+}
