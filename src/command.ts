@@ -99,6 +99,10 @@ export interface CommandDef<
   /** Root schema this command reads. Omit it to type `ctx.rootArgs` as `unknown`. */
   rootArgs?: ArgsSchema;
   subCommands?: Children;
+  /**
+   * Return nothing for exit code 0, or an integer exit code from 0 to 255. Any other value is a
+   * programmer error: `runCommand` rejects with `TypeError` without calling `onError`.
+   */
   run?(context: CommandContext<S, Data, Root>): number | void | Promise<number | void>;
 }
 

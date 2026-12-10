@@ -447,7 +447,8 @@ export interface ConfigRunOptions {
 interface ErrorHandlerOption {
   /**
    * Called with each `HackshError` instead of the default report through the printer.
-   * The exit code stays the one the default report would use.
+   * The exit code stays the one the default report would use. Other errors, including the
+   * `TypeError` for an invalid `run` return value, never reach it.
    */
   onError?: (error: HackshError) => void | Promise<void>;
 }
@@ -767,6 +768,11 @@ export async function runCommandOutcome<
 }
 
 // NoInfer reads `Data` from the command. Inferring it from options would accept a payload for `unknown`.
+/**
+ * Run a command and resolve to its exit code from 0 to 255, reporting a thrown `HackshError`.
+ * Rejects with `TypeError` when `run` returns an invalid exit code, and with any other thrown value
+ * unchanged; neither calls `onError`.
+ */
 export async function runCommand<
   S extends ArgsSchema = EmptyArgs,
   Children extends Record<string, AnyCommandDef> = Record<string, AnyCommandDef>,

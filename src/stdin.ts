@@ -12,6 +12,11 @@ export interface CommandStdin extends Stdin {
   readonly blocksInheritedStdin: boolean;
 }
 
+/**
+ * The invocation's standard input. Like `Response.text()`, it can be read once, by any one method:
+ * after a read ends, every later read rejects with `HackshStdinError` reason `"consumed"`, even
+ * when the first read hit EOF or read empty input.
+ */
 export interface Stdin {
   readonly isTTY: boolean;
   readText(options?: StdinReadOptions): Promise<string>;

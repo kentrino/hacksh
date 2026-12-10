@@ -559,6 +559,14 @@ prefix and shows `cwd` when set. Pass `display: false` to suppress the `exec` ev
 `redact` with secret values to replace every occurrence in the file, arguments, and cwd with `***`
 in the event, the result's `command`, the `HackshExecError` message, and a `spawn` failure's
 `error`. The child still receives the real values, and its captured output is returned unchanged.
+Every `redact` entry must be a non-empty string. An empty string rejects with `TypeError`, even
+with `reject: false`, so that a secret you meant to hide but never set fails early instead of
+silently going unredacted. Leave unset values out before calling `exec`:
+
+```ts
+const token = process.env.API_TOKEN;
+await exec("deploy", ["--token", token ?? ""], { redact: token ? [token] : [] });
+```
 
 `dryRun: true` does not start the child and does not write `input`. The result is
 `{ status: "skipped", command }` with the redacted command and no `stdout`, `stderr`, or `exitCode`.
@@ -789,7 +797,8 @@ Explicit option types take the whole item type, for example
 Input prompts require TTY stdin and stderr and an unset or empty `CI`, regardless of the printer.
 Stdout does not matter: prompts render on stderr, so `my-cli | jq .` still prompts on the terminal.
 In a non-interactive invocation, an input prompt rejects with `HackshPromptError` and reason
-`non-interactive` without waiting for input, even if a default is available. Its
+`non-interactive` without waiting for input, even if a default is available. `initialValue` only
+sets the initial selection or the answer Enter accepts; it is not a fallback for non-interactive mode. Its
 `nonInteractiveReason` names the first cause that applies: `ci` (`CI` is set), `stdin-not-tty`, or
 `stderr-not-tty`, and the message says the same, for example
 `Cannot request text input because standard input is not a terminal: Name`.
@@ -874,8 +883,9 @@ empty or whitespace-only input. `readJsonLines()` skips blank lines. JSON is par
 event envelope removed. A schema failure rejects with `invalid-value` and `issues`. A JSON Lines
 failure includes the 1-based `line`.
 
-A terminal rejects every read unless you pass `{ allowTTY: true }`. The first read consumes stdin.
-A later read rejects with `consumed`. A second read that starts while the first is still running
+A terminal rejects every read unless you pass `{ allowTTY: true }`. As with `Response.text()`,
+the first read consumes stdin, whichever method it uses. A later read rejects with `consumed`, even
+when the first read reached EOF or returned `""`. A second read that starts while the first is still running
 rejects with `overlapping`, as does a read while a prompt or a terminal command holds the terminal.
 
 Reading from a terminal is an input mistake, so a `tty` error makes `runCommand` and `runMain` exit
@@ -892,7 +902,8 @@ It is not destroyed.
 
 Handlers return `number | void | Promise<number | void>`. A returned integer from 0 through 255
 is the exit code; `undefined` (including a handler with no return) means 0. Other values, including
-fractions, `NaN`, infinities, out-of-range numbers, and non-numbers, cause a `TypeError`.
+fractions, `NaN`, infinities, out-of-range numbers, and non-numbers, cause a `TypeError`: a
+programmer error that `runCommand` rejects with and never passes to `onError`.
 `runCommand` always returns `Promise<number>`: it resolves to the selected handler's exit code,
 0 for help or version, or the exit code of a reported `HackshError` (see below). It rejects with
 other thrown values unchanged. It does not print return values or exit the process.
@@ -1051,7 +1062,7 @@ stdin, and exec failures, is reported through the invocation's printer (with usa
 and resolves to its exit code, as `runMain` would exit. A missing subcommand on a root without `run`
 reports `missing-command` and resolves to 2. Pass `onError` to receive the original error, typed as
 `HackshError`, instead of that report; the exit code stays the same. Invalid return values reject
-with `TypeError`, and other exceptions and output failures reject the promise. `runCommand` never
+with `TypeError` without calling `onError`, and other exceptions and output failures reject the promise. `runCommand` never
 exits or prints a return value.
 
 ```ts
@@ -1398,8 +1409,12 @@ the command's `wait` runs its callback directly and records `wait` events in `re
 Each `exec.calls` entry is `{ command, options }`. `command` has the same `{ file, args, cwd }`
 shape as `ExecResult.command` (`args` defaults to `[]`), but holds the values the child process
 would receive: `redact` is not applied, so a handler can match on and assert secret arguments.
-The exec handler receives the same shape. As with the real `exec`, a call with invalid arguments
-returns a rejected promise; it is not recorded.
+The exec handler receives the same shape. Return `{}` for an empty successful result, or
+`undefined` for a command the test does not expect, which fails the setup like an unanswered prompt.
+The stub sends the same `exec` events and strips one final newline from `stdout` and `stderr`, as
+the real `exec` does. As with the real `exec`, a call with invalid arguments returns a rejected
+promise; it is not recorded. A stub exec or prompt call with no valid answer rejects the
+`runTestCommand` promise; `result.error` holds only a `HackshError` the command reported.
 
 ```ts
 import { defineCommand } from "hacksh";
