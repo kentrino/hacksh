@@ -67,6 +67,25 @@ describe("run logger", () => {
     });
   });
 
+  it("uses subCommands keys rather than subcommand names in the category", async () => {
+    const categories: (readonly string[])[] = [];
+    const root = defineCommand({
+      name: "app",
+      subCommands: {
+        deploy: defineCommand({
+          name: "ship",
+          run({ logger }) {
+            categories.push(logger.category);
+          },
+        }),
+      },
+    });
+
+    await runCommand(root, ["deploy"], { printer: { print() {} } });
+
+    expect(categories).toEqual([["app", "deploy"]]);
+  });
+
   it("merges bound properties with call precedence and composes child categories", async () => {
     const records: LogRecord[] = [];
     const leaf = defineCommand({

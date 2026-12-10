@@ -4,6 +4,7 @@ import { formatExecCommand } from "./exec.ts";
 import type { LogLevel, LogRecord } from "./logger.ts";
 import {
   eventStream,
+  resolveTerminalMode,
   type AutocompletePromptState,
   type ConfirmPromptState,
   type OutputPrintEvent,
@@ -111,10 +112,17 @@ const markStyles: Record<PrettyMark, TextStyle> = {
   execSkip: "gray",
 };
 
+/** Symbol set for marks, the rail, choices, and the spinner. */
+export type SymbolSet = "unicode" | "ascii";
+
 export interface PrettyPrinterOptions {
-  /** One flag for both streams, or a flag per stream. */
-  color: boolean | StreamColors;
-  unicode: boolean;
+  /**
+   * One flag for both streams, or a flag per stream.
+   * Omit it to decide per stream from `CI`, `NO_COLOR`, and whether the stream is a TTY.
+   */
+  color?: boolean | StreamColors;
+  /** Symbols for marks, the rail, choices, and the spinner. Defaults to "unicode". */
+  symbols?: SymbolSet;
   stdout?: TerminalOutput;
   stderr?: OutputWriter;
 }
@@ -158,14 +166,19 @@ function errorLines(error: HackshErrorSummary): string[] {
   const lines = error.message.split("\n");
   const details: Record<string, unknown> = {};
   if (error.properties !== undefined) Object.assign(details, error.properties);
-  if (error.reason !== undefined) details.reason = error.reason;
-  if (error.file !== undefined) details.file = error.file;
-  if (error.route !== undefined) details.route = error.route;
-  if (error.prompt !== undefined) details.prompt = error.prompt;
-  if (error.line !== undefined) details.line = error.line;
-  if (error.column !== undefined) details.column = error.column;
+  if ("reason" in error && error.reason !== undefined) details.reason = error.reason;
+  if (error.kind === "config") details.file = error.file;
+  if ((error.kind === "usage" || error.kind === "validation") && error.route !== undefined) {
+    details.route = error.route;
+  }
+  if (error.kind === "prompt") details.prompt = error.prompt;
+  if ((error.kind === "config" || error.kind === "stdin") && error.line !== undefined) {
+    details.line = error.line;
+  }
+  if (error.kind === "config" && error.column !== undefined) details.column = error.column;
+  if (error.kind === "exit") details.exitCode = error.exitCode;
   if (error.cause !== undefined) details.cause = error.cause;
-  if (error.value !== undefined) details.value = error.value;
+  if (error.kind === "thrown" && error.value !== undefined) details.value = error.value;
   lines.push(...propertyLines(details));
   if (error.kind === "stdin") {
     for (const { path, message } of error.issues ?? []) {
@@ -323,15 +336,42 @@ interface ActivePrompt {
   cursor?: TerminalPosition & { visible: boolean };
 }
 
+function consoleWriter(method: "log" | "error", stream: TerminalOutput): TerminalOutput {
+  return {
+    get isTTY() {
+      return stream.isTTY;
+    },
+    get columns() {
+      return stream.columns;
+    },
+    write(text) {
+      if (!text.endsWith("\n")) return stream.write(text);
+      console[method](text.slice(0, -1));
+    },
+  };
+}
+
+function isTTYWriter(writer: OutputWriter): boolean {
+  return (writer as { readonly isTTY?: unknown }).isTTY === true;
+}
+
 /** Create the fixed human-readable renderer used for pretty output. */
-export function createPrettyPrinter(options: PrettyPrinterOptions): Printer {
-  const stdout = options.stdout ?? process.stdout;
-  const stderr = options.stderr ?? process.stderr;
-  const symbols = options.unicode ? unicodeSymbols : asciiSymbols;
+export function createPrettyPrinter(options: PrettyPrinterOptions = {}): Printer {
+  const useConsole = options.stdout === undefined && options.stderr === undefined;
+  const stdout =
+    options.stdout ?? (useConsole ? consoleWriter("log", process.stdout) : process.stdout);
+  const stderr =
+    options.stderr ?? (useConsole ? consoleWriter("error", process.stderr) : process.stderr);
+  const symbols = options.symbols === "ascii" ? asciiSymbols : unicodeSymbols;
   const colors =
-    typeof options.color === "boolean"
-      ? { stdout: options.color, stderr: options.color }
-      : options.color;
+    options.color === undefined
+      ? resolveTerminalMode({
+          stdoutIsTTY: isTTYWriter(stdout),
+          stderrIsTTY: isTTYWriter(stderr),
+        }).color
+      : typeof options.color === "boolean"
+        ? { stdout: options.color, stderr: options.color }
+        : options.color;
   let activePrompt: ActivePrompt | undefined;
 
   function promptHeaderLines(

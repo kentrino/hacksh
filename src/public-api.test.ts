@@ -5,6 +5,7 @@ import * as mini from "zod/mini";
 import {
   defineCommand,
   runCommand,
+  runMain,
   HackshError,
   HackshExitError,
   HackshPromptError,
@@ -58,10 +59,12 @@ import {
   type PromptPrintEvent,
   type PromptState,
   type ResolveTerminalModeOptions,
+  type SymbolSet,
   type TerminalInput,
   type TerminalMode,
   type TerminalOutput,
 } from "./printer-api.ts";
+import { runTestCommand } from "./testing.ts";
 
 describe("argument metadata types", () => {
   it("types alias, env, and valueName without closing other metadata keys", () => {
@@ -399,6 +402,60 @@ describe("public parsing API", () => {
   });
 });
 
+describe("readonly argv", () => {
+  it("accepts readonly argv without changing it", async () => {
+    const schema = z.object({ dryRun: z.boolean().default(false) });
+    const command = defineCommand({ name: "command", args: schema, run: () => 0 });
+    const argv: readonly string[] = Object.freeze(["--dry-run"]);
+    const mutable: string[] = ["--dry-run"];
+
+    expectTypeOf(runCommand).parameter(1).toEqualTypeOf<readonly string[]>();
+    expectTypeOf(parseArgs).parameter(1).toEqualTypeOf<readonly string[]>();
+    expectTypeOf(runTestCommand).parameter(1).toEqualTypeOf<readonly string[]>();
+    expectTypeOf<RunMainOptions["argv"]>().toEqualTypeOf<readonly string[] | undefined>();
+
+    await expect(runCommand(command, argv)).resolves.toBe(0);
+    await expect(runCommand(command, mutable)).resolves.toBe(0);
+    await expect(parseArgs(command, argv)).resolves.toEqual({ dryRun: true });
+    await expect(parseArgs(command, mutable)).resolves.toEqual({ dryRun: true });
+    await expect(runTestCommand(command, argv)).resolves.toMatchObject({ exitCode: 0 });
+    await expect(runTestCommand(command, mutable)).resolves.toMatchObject({ exitCode: 0 });
+    const initialExitCode = process.exitCode;
+    try {
+      await runMain(command, { argv });
+      await runMain(command, { argv: mutable });
+    } finally {
+      process.exitCode = initialExitCode;
+    }
+
+    expect(argv).toEqual(["--dry-run"]);
+    expect(mutable).toEqual(["--dry-run"]);
+  });
+
+  it("passes a copy of argv to the command input", async () => {
+    let received: string[] | undefined;
+    const command = defineCommand({
+      name: "command",
+      allowUnknownArgs: true,
+      run: ({ input }) => {
+        received = input.argv;
+        input.argv.push("--changed");
+        return 0;
+      },
+    });
+    const argv = ["--flag"];
+    await expect(runCommand(command, argv)).resolves.toBe(0);
+    expect(received).not.toBe(argv);
+    expect(argv).toEqual(["--flag"]);
+  });
+
+  it("does not export the log destination base type", () => {
+    // @ts-expect-error LogDestinationBase is not a public export
+    type Base = import("./index.ts").LogDestinationBase;
+    expectTypeOf<Base>().toBeAny();
+  });
+});
+
 describe("public logger API", () => {
   it("infers logger types on the command context and print event", () => {
     defineCommand({
@@ -486,7 +543,7 @@ describe("public logger API", () => {
     void bothDest;
     expectTypeOf<LogKind>().toEqualTypeOf<"message" | "step" | "success">();
     expectTypeOf<HackshErrorKind>().toEqualTypeOf<
-      "config" | "error" | "prompt" | "stdin" | "usage" | "validation" | "thrown"
+      "config" | "error" | "exec" | "exit" | "prompt" | "stdin" | "usage" | "validation" | "thrown"
     >();
     expectTypeOf<LogPrintEvent["record"]>().toEqualTypeOf<LogRecord>();
     expectTypeOf<PromptPrintEvent>().toMatchTypeOf<PrintEvent>();
@@ -841,17 +898,44 @@ describe("public usage API", () => {
       stdin?: TerminalInput;
       stdout?: TerminalOutput;
       stderr?: TerminalOutput;
-      unicode?: boolean;
     };
     expectTypeOf<Pick<RunCommandOptions, keyof RunOutputFields>>().toEqualTypeOf<RunOutputFields>();
     expectTypeOf<Pick<RunMainOptions, keyof RunOutputFields>>().toEqualTypeOf<RunOutputFields>();
     expectTypeOf<PrettyPrinterOptions>().toEqualTypeOf<{
-      color: boolean | { stdout: boolean; stderr: boolean };
-      unicode: boolean;
+      color?: boolean | { stdout: boolean; stderr: boolean };
+      symbols?: "unicode" | "ascii";
       stdout?: TerminalOutput;
       stderr?: { write(text: string): unknown };
     }>();
-    expectTypeOf(createPrettyPrinter).parameter(0).toEqualTypeOf<PrettyPrinterOptions>();
+    expectTypeOf(createPrettyPrinter)
+      .parameter(0)
+      .toEqualTypeOf<PrettyPrinterOptions | undefined>();
+    expectTypeOf<SymbolSet>().toEqualTypeOf<"unicode" | "ascii">();
+  });
+
+  it("rejects symbols as a run option and takes them from the printer", () => {
+    const printer = createPrettyPrinter({ symbols: "ascii" });
+    const commandOptions: RunCommandOptions[] = [
+      // @ts-expect-error symbols belong to createPrettyPrinter, not the run options
+      { symbols: "ascii" },
+      { printer },
+    ];
+    const mainOptions: RunMainOptions[] = [
+      // @ts-expect-error symbols belong to createPrettyPrinter, not the run options
+      { symbols: "ascii" },
+      { printer },
+    ];
+    const command = defineCommand({ name: "tool" });
+    const typeOnly = () => {
+      // @ts-expect-error symbols belong to createPrettyPrinter, not the run options
+      void runMain(command, { symbols: "ascii" });
+      // @ts-expect-error symbols belong to createPrettyPrinter, not the run options
+      void runCommand(command, [], { symbols: "ascii" });
+      // @ts-expect-error symbols belong to createPrettyPrinter, not the run options
+      void runTestCommand(command, [], { symbols: "ascii" });
+      void runMain(command, { printer });
+    };
+    expect([commandOptions, mainOptions, typeOnly]).toHaveLength(3);
   });
 
   it("omits hidden subcommands from parent and nested listings", async () => {
@@ -908,6 +992,35 @@ describe("public usage API", () => {
     expect(usage).toContain("USAGE tool [OPTIONS] <COMMAND>");
     expect(usage).not.toContain("COMMANDS");
     expect(usage).not.toContain("internal");
+  });
+
+  it("shows an optional command placeholder when a command defines both run and subcommands", () => {
+    const command = defineCommand({
+      name: "tool",
+      run() {},
+      subCommands: {
+        group: defineCommand({
+          run() {},
+          subCommands: {
+            leaf: defineCommand({ run() {} }),
+          },
+        }),
+        required: defineCommand({
+          subCommands: {
+            leaf: defineCommand({ run() {} }),
+          },
+        }),
+      },
+    });
+
+    expect(summarizeUsage(command).synopsis).toBe("tool [OPTIONS] [COMMAND]");
+    expect(renderUsage(command)).toContain("USAGE tool [OPTIONS] [COMMAND]");
+    expect(summarizeUsage(command, { commandPath: ["group"] }).synopsis).toBe(
+      "tool group [OPTIONS] [COMMAND]",
+    );
+    expect(summarizeUsage(command, { commandPath: ["required"] }).synopsis).toBe(
+      "tool required [OPTIONS] <COMMAND>",
+    );
   });
 
   it.each([

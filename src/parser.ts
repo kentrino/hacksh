@@ -929,7 +929,7 @@ export async function settleCommandArgs(
 
 export async function parseCommandArgs<S extends ArgsSchema>(
   command: CommandDef<S, Record<string, AnyCommandDef>, any>,
-  rawArgs: string[],
+  rawArgs: readonly string[],
   tokenized: TokenizedCommandArgs = tokenizeCommandArgs(command, rawArgs),
   env?: Readonly<Record<string, string | undefined>>,
   envPath?: readonly string[],
@@ -965,7 +965,7 @@ export interface ParseArgsOptions {
 
 export async function parseArgs<S extends ArgsSchema>(
   command: CommandDef<S, Record<string, AnyCommandDef>, any>,
-  argv: string[],
+  argv: readonly string[],
   options?: ParseArgsOptions,
 ): Promise<output<S>> {
   const envPath = commandEnvPath(command.name, []);

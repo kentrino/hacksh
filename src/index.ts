@@ -19,13 +19,13 @@ export {
   type HackshConfigErrorOptions,
   type HackshExecErrorOptions,
   type HackshPromptErrorOptions,
-  type HackshPromptErrorReason,
+  type PromptErrorReason,
   type HackshStdinErrorOptions,
   type StdinErrorReason,
   type StdinIssue,
   type StdinIssueSummary,
   type HackshUsageErrorOptions,
-  type HackshUsageErrorReason,
+  type UsageErrorReason,
   type HackshValidationErrorOptions,
   type PromptErrorDetails,
   type PromptKind,
@@ -52,7 +52,6 @@ export type { AppPaths, ResolveAppPathsOptions } from "./paths.ts";
 export type { Output } from "./command-output.ts";
 export type {
   LogDestination,
-  LogDestinationBase,
   LogDirDestination,
   LogFileDestination,
   LogFileFormat,

@@ -308,7 +308,9 @@ export function summarizeUsage(root: AnyCommandDef, options?: UsageOptions): Usa
         ? `<${argument.name}>`
         : `[${argument.name}]`,
   );
-  if (command.subCommands && Object.keys(command.subCommands).length > 0) syntax.push("<COMMAND>");
+  if (command.subCommands && Object.keys(command.subCommands).length > 0) {
+    syntax.push(command.run ? "[COMMAND]" : "<COMMAND>");
+  }
   const commands = Object.entries(command.subCommands ?? {})
     .filter(([, child]) => !child.hidden)
     .map(([name, child]) => ({

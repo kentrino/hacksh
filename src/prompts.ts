@@ -1,6 +1,6 @@
 import { emitKeypressEvents } from "node:readline";
 import { PassThrough } from "node:stream";
-import type { HackshPromptErrorReason, PromptErrorDetails, PromptKind } from "./errors.ts";
+import type { PromptErrorReason, PromptErrorDetails, PromptKind } from "./errors.ts";
 import { HackshPromptError } from "./errors.ts";
 import type {
   AutocompletePromptState,
@@ -116,7 +116,7 @@ function terminalInUseMessage(owner: TerminalOwner | undefined): string {
 }
 
 function promptError(
-  reason: HackshPromptErrorReason,
+  reason: PromptErrorReason,
   prompt: PromptErrorDetails,
   message: string,
   cause?: unknown,
@@ -308,7 +308,7 @@ export class PromptController implements Prompter {
           completion = action;
           finalize();
         };
-        const fail = (reason: HackshPromptErrorReason, message: string, cause?: unknown): void => {
+        const fail = (reason: PromptErrorReason, message: string, cause?: unknown): void => {
           finish(() => reject(promptError(reason, prompt, message, cause)));
         };
         const handleKeypress = async (

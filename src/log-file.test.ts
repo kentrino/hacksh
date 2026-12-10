@@ -6,6 +6,7 @@ import { defineCommand, HackshError, HackshStdinError, runCommand, runMain } fro
 import {
   combinePrinters,
   createFileLogPrinter,
+  createPrettyPrinter,
   filterLogPrinter,
   type LogRecord,
   type PrintEvent,
@@ -42,10 +43,12 @@ describe("file and directory log destinations", () => {
 
     await expect(
       runCommand(command, [], {
-        unicode: false,
-        env: { NO_COLOR: "1" },
-        stdout: { isTTY: false, write: () => undefined },
-        stderr: { isTTY: false, write: (chunk) => void stderr.push(chunk) },
+        printer: createPrettyPrinter({
+          color: false,
+          symbols: "ascii",
+          stdout: { write: () => undefined },
+          stderr: { write: (chunk) => void stderr.push(chunk) },
+        }),
         log: { file: logPath },
       }),
     ).resolves.toBe(0);

@@ -308,7 +308,7 @@ export async function runTestCommand<
   Data = unknown,
 >(
   root: NamedCommandDef<S, Children, Data, ResolvedRootNamedArgs<S>>,
-  argv: string[],
+  argv: readonly string[],
   ...[options]: OptionsArg<TestInvocationOptions<NoInfer<Data>>>
 ): Promise<TestCommandResult> {
   const events: PrintEvent[] = [];

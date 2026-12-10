@@ -229,7 +229,7 @@ function visibleCommandKeys(command: AnyCommandDef): readonly string[] {
     .map(([key]) => key);
 }
 
-function resolveCommand(root: AnyCommandDef, rawArgs: string[]): CommandRoute {
+function resolveCommand(root: AnyCommandDef, rawArgs: readonly string[]): CommandRoute {
   assertRootCommandTree(root);
   const route = resolveCommandRoute(root, rawArgs);
   if (route.unknownToken !== undefined) {
@@ -258,7 +258,7 @@ function namedOptionValues(args: object): Record<string, unknown> {
 
 async function executeCommand<Data>(
   root: CommandDef<ArgsSchema, Record<string, any>, Data, any>,
-  argv: string[],
+  argv: readonly string[],
   output: PreparedOutput,
   env: ExecContext["env"],
   signal: AbortSignal,
@@ -320,7 +320,7 @@ async function executeCommand<Data>(
   }
   signal.throwIfAborted();
   const commandPath = [...resolved.commandPath];
-  const category = resolved.segments.flatMap(({ name }) => (name === undefined ? [] : [name]));
+  const category = [...(root.name === undefined ? [] : [root.name]), ...commandPath];
   output.setCategory(category);
   const stdin = createStdin(output.input, output.terminal, signal);
   const execContext: ExecContext = {
@@ -399,7 +399,6 @@ type DataOption<Data> = unknown extends Data
 type OptionsArg<O> = {} extends O ? [options?: O] : [options: O];
 
 type RunCommandFields = {
-  printer?: Printer;
   signal?: AbortSignal;
   prompt?: Prompter;
   exec?: Exec;
@@ -458,7 +457,7 @@ export async function explainCommand(
   options?: ExplainCommandOptions,
 ): Promise<CommandExplanation> {
   const env = options?.env ?? process.env;
-  const resolved = resolveCommand(root, [...argv]);
+  const resolved = resolveCommand(root, argv);
   const loadedConfig = await invocationConfig(root, env, options ?? {});
   const segments: CommandExplanation["segments"][number][] = [];
   const issues: ValidationIssue[] = [];
@@ -525,7 +524,7 @@ interface PreparedOutput extends PrintQueue {
 
 function prepareOutput(
   root: AnyCommandDef,
-  options: OutputOptions & { printer?: Printer },
+  options: OutputOptions,
   env: Readonly<Record<string, string | undefined>>,
 ): PreparedOutput {
   const envPrefix = commandEnvPrefix(root.name);
@@ -596,7 +595,7 @@ export async function runCommand<
   Data = unknown,
 >(
   root: NamedCommandDef<S, Children, Data, ResolvedRootNamedArgs<S>>,
-  argv: string[],
+  argv: readonly string[],
   ...[options]: OptionsArg<RunCommandOptions<NoInfer<Data>>>
 ): Promise<number> {
   const output = prepareOutput(root, options ?? {}, options?.env ?? process.env);
@@ -619,8 +618,7 @@ export async function runCommand<
 export type RunMainOptions<Data = unknown> = OutputOptions &
   ConfigRunOptions & {
     onError?: (error: HackshError) => void | Promise<void>;
-    argv?: string[];
-    printer?: Printer;
+    argv?: readonly string[];
   } & DataOption<Data>;
 
 const SIGNAL_EXIT_CODES = { SIGINT: 130, SIGTERM: 143 } as const;

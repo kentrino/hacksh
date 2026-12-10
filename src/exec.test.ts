@@ -205,7 +205,11 @@ describe("exec failures", () => {
     const summary = JSON.stringify(summarizeError(error));
     expect(summary).not.toContain("leak-out");
     expect(summary).not.toContain("leak-err");
-    expect(summarizeError(error)).toMatchObject({ kind: "error", name: "HackshExecError" });
+    expect(summarizeError(error)).toMatchObject({
+      kind: "exec",
+      reason: "exit-code",
+      name: "HackshExecError",
+    });
   });
 });
 

@@ -488,7 +488,7 @@ describe("context stdin", () => {
     const stderr: string[] = [];
     const pretty = createPrettyPrinter({
       color: false,
-      unicode: true,
+      symbols: "unicode",
       stdout: { write: () => undefined },
       stderr: { write: (value) => void stderr.push(String(value)) },
     });

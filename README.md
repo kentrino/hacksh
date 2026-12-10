@@ -646,8 +646,8 @@ object per line) and also supports ANSI-free `"text"`. Each destination has its 
 threshold (defaulting to `"trace"`) and creates its file lazily on the first matching log record.
 
 Properties passed to an individual call override properties bound by `with`. `getChild` appends a
-category segment; hacksh automatically starts the category with the named root and each resolved
-subcommand. Missing placeholders, and placeholders whose values cannot be converted to text,
+category segment; hacksh automatically starts the category with the named root's `name` and the
+`subCommands` key of each resolved subcommand (a subcommand's own `name` is not used). Missing placeholders, and placeholders whose values cannot be converted to text,
 remain unchanged without discarding their properties. Passing an `Error` to `error` or `fatal`
 uses its message and adds a canonical, schema-free error summary as `properties.error`. Error
 values nested in other log properties are summarized the same way before custom printers receive
@@ -776,7 +776,7 @@ frames, so the built-in renderer writes a static message to stdout.
 Logger and output events remain visible during the wait. The built-in renderer replaces an animated
 wait with the original message and a success or failure mark. Use `end: "vanish"` to clear the
 animated display without leaving a line.
-With `unicode: false`, the spinner and rail use ASCII. Only one prompt or wait may be
+With `printer: createPrettyPrinter({ symbols: "ascii" })`, the spinner and rail use ASCII. Only one prompt or wait may be
 active per invocation. Nested waits, input prompts, and terminal-owning external
 commands are rejected with `overlapping`; captured `exec` calls remain available.
 
@@ -937,10 +937,10 @@ block. All six log levels are displayed by default.
 ▲  [deploy] Cache was not cleared
 ```
 
-Text output uses Unicode symbols by default. Set `unicode: false` on `runMain` or `runCommand` for
-ASCII marks and bars. Color follows the terminal mode. Each event is colored only when its stream
-flag is on. Any non-empty `NO_COLOR` disables color, and so does a non-empty `CI`. Unicode
-selection does not change `output.json`. An invocation does not add automatic start or end
+Text output uses Unicode symbols by default. For ASCII marks and bars, pass
+`printer: createPrettyPrinter({ symbols: "ascii" })` to `runMain` or `runCommand`. Color follows the terminal mode. Each event is colored only when its stream
+flag is on. Any non-empty `NO_COLOR` disables color, and so does a non-empty `CI`.
+The symbol set does not change `output.json`. An invocation does not add automatic start or end
 messages. The renderer presents only the semantic events that the command emits.
 
 ## Programmatic API and errors
@@ -982,7 +982,7 @@ local function:
 ```ts
 import { runMain } from "hacksh";
 
-const mainEntry = (argv: string[] = ["--verbose"]) => runMain(main, { argv });
+const mainEntry = (argv: readonly string[] = ["--verbose"]) => runMain(main, { argv });
 await mainEntry(); // uses the local default
 await mainEntry([]); // explicitly supplies no arguments
 ```
@@ -1102,6 +1102,21 @@ the version string. Error events contain a schema-free summary with an explicit 
 `Error` fields, custom enumerable properties, and recursively canonical causes. A usage error adds
 `reason` and, when the command path is known, `route` with `commandPath`. An unknown command also
 adds `token` and the visible `candidates`. A prompt error adds `reason` and `prompt` on the summary.
+`HackshErrorSummary` is a union discriminated by `kind`: `error`, `usage`, `validation`, `config`,
+`prompt`, `stdin`, `exec`, `exit`, or `thrown`. Narrow on `kind` before reading the fields of that
+kind; the same property names on other errors stay in `properties`.
+
+```ts
+const printer: Printer = {
+  print(event) {
+    if (event.type !== "error") return;
+    if (event.error.kind === "prompt") console.error(event.error.prompt.kind, event.error.reason);
+    if (event.error.kind === "exec") console.error(event.error.reason);
+    if (event.error.kind === "exit") console.error(event.error.exitCode);
+  },
+};
+```
+
 A validation error uses `reason` `invalid-arguments` and lists issues. Each issue has a hacksh
 `reason` and may name `option`, `positional`, or `env`. Zod's `code`, `path`, and `details` stay on
 the issue and can change with the Zod version. Summaries omit Zod's raw `input`. Log events contain
@@ -1111,8 +1126,16 @@ events carry `kind: "text"` with `text` or `kind: "json"` with `data`. Printer c
 drained before `runCommand` or `runMain` completes or exits. A printer rejection rejects
 `runCommand`.
 
-Use `createPrettyPrinter({ color, unicode, stdout, stderr })` to reuse the built-in text
-renderer with custom writable targets. `color` is one boolean or a `{ stdout, stderr }` pair.
+Use `createPrettyPrinter({ color, symbols, stdout, stderr })` to reuse the built-in text
+renderer with custom writable targets. Every option is optional. `color` is one boolean or a
+`{ stdout, stderr }` pair; when omitted, each stream is colored by the `resolveTerminalMode` rules,
+using `process.env` and whether the stream the printer writes to is a TTY.
+`symbols` is `"unicode"` (the default) or `"ascii"`. When `stdout` and `stderr` are both omitted,
+the printer writes through the console like the built-in output, so `runMain(cli)` and
+`runMain(cli, { printer: createPrettyPrinter() })` print the same thing. When only one is omitted,
+that stream is written to `process.stdout` or `process.stderr` directly.
+When a run receives `printer`, the printer decides color, symbols, and destinations; the run's
+`env`, `stdout`, and `stderr` options do not affect how it renders.
 The renderer has no public theme API. Replacing the fixed presentation requires a custom `Printer`.
 Wrappers can import `resolveTerminalMode` from `hacksh/printer`. It accepts
 `ResolveTerminalModeOptions` (`env`, `stdinIsTTY`, `stdoutIsTTY`, and `stderrIsTTY`) and returns a
@@ -1188,7 +1211,7 @@ const args = await parseArgs(main, ["42", "--repo", "owner/repo"]);
 
 const text: string = renderUsage(main); // does not write output
 await showUsage(main, {
-  printer: createPrettyPrinter({ color: false, unicode: true }),
+  printer: createPrettyPrinter({ color: false }),
   stream: "stderr",
 });
 ```
@@ -1223,9 +1246,10 @@ code first, followed by an optional message and options.
   `reason`, `file`, and, when known, `line` and `column` on the summary. The message does not
   include file contents. Summaries omit the cause. This error does not print usage.
 - `HackshExecError` — external command failures when `reject` is not `false`, with the full failure
-  in `error.result`.
+  in `error.result`. Summaries have `kind: "exec"` and place only `result.reason` on the summary as
+  `reason`.
 - `HackshExitError` — thrown by a command handler to exit with a specific status code (`0`–`255`)
-  and optional message.
+  and optional message. Summaries have `kind: "exit"` and place `exitCode` on the summary.
 
 ### Test a command
 
