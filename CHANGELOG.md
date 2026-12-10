@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.33.0](https://github.com/kentrino/hacksh/compare/v0.32.0...v0.33.0) (2026-12-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* **parser,env:** Repeating a scalar or boolean option no longer keeps the last value. runCommand, parseArgs, and explainCommand report duplicate-option, and -vv fails. Repeatable and object or record options read their environment variables as JSON, and those names participate in route-time collision checks. Use .meta({ env: "NAME" }) or .meta({ env: false }) to rename or disable them.
+
+### Features
+
+* **parser,env:** reject duplicate options and parse JSON env ([a978735](https://github.com/kentrino/hacksh/commit/a978735bc50ddd6ffabd32273d068da1e26b3e71))
+
 ## [0.32.0](https://github.com/kentrino/hacksh/compare/v0.31.0...v0.32.0) (2026-12-10)
 
 
