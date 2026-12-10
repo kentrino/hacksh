@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.30.0](https://github.com/kentrino/hacksh/compare/v0.29.0...v0.30.0) (2026-12-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* **output,errors:** HackshUsageErrorReason is renamed to UsageErrorReason and HackshPromptErrorReason to PromptErrorReason. HackshErrorSummary fields must be read after narrowing on kind. HackshExecError and HackshExitError summaries use the new "exec" and "exit" kinds, and the exit summary moves exitCode out of properties.
+
+### Refactoring
+
+* **output,errors:** narrow error summaries and printer symbols ([#90](https://github.com/kentrino/hacksh/issues/90)) ([5dfdafe](https://github.com/kentrino/hacksh/commit/5dfdafe0efdfa8951b0400c453a1fb8c41487c6b))
+
 ## [0.29.0](https://github.com/kentrino/hacksh/compare/v0.28.0...v0.29.0) (2026-12-06)
 
 
