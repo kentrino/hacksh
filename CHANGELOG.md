@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.32.0](https://github.com/kentrino/hacksh/compare/v0.31.0...v0.32.0) (2026-12-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* The default log level is info, so debug and trace are hidden until the level is lowered, and HackshErrorSummary gains kind "unexpected" for errors runMain did not expect. An empty environment value is unset. Boolean options accept 1 and 0. A root without version no longer accepts --version or -v, and UsageSummary and CommandTreeNode require builtins. Prompter.wait, WaitPromptState, and prompt kind "wait" are removed; use ctx.wait. Interactivity ignores stdout and requires a TTY stderr. Reading stdin from a terminal exits 2. Stub exec calls are recorded as { command, options }, with the command unredacted, and an invalid call is rejected.
+
+### Features
+
+* tighten log level, env, version, prompts, stdin, and stubs ([720c503](https://github.com/kentrino/hacksh/commit/720c50379ef8e76320a7c4e8323f5bce7b630d32))
+
 ## [0.31.0](https://github.com/kentrino/hacksh/compare/v0.30.0...v0.31.0) (2026-12-10)
 
 
