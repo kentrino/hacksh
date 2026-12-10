@@ -5,7 +5,7 @@ import {
   findSubcommand,
   type AnyCommandDef,
   type CommandDef,
-  type NamedCommandDef,
+  type RootCommandDef,
   type ResolvedRootNamedArgs,
 } from "./command.ts";
 import { assertUniqueConfigKeys, loadConfig, type LoadedConfig } from "./config.ts";
@@ -43,7 +43,7 @@ import {
   type TerminalInput,
 } from "./printer.ts";
 import { PromptController, type Prompter } from "./prompts.ts";
-import { POSITIONALS_KEY } from "./schema.ts";
+import { POSITIONALS_KEY, readPositionals, schemaShape } from "./schema.ts";
 import { createStdin } from "./stdin.ts";
 import { TerminalLock } from "./terminal.ts";
 import { selectOutputPrinter, type OutputOptions } from "./output.ts";
@@ -122,7 +122,7 @@ function walkCommand(
     ? tokenized.tokens.find((token) => token.kind === "positional")
     : undefined;
   const candidates = Object.keys(command.subCommands ?? {});
-  if (positional === undefined) {
+  const makeTerminal = () => {
     const parsed = parsedTokens(command, ownedArgv(rawArgs, tokenized, undefined));
     const segment = {
       ...current,
@@ -134,12 +134,18 @@ function walkCommand(
       terminal: { ...current, commandPath: [...state.commandPath], candidates, segment },
       lifted: liftedArgv(rawArgs, tokenized, ancestors.length),
     };
+  };
+  if (positional === undefined) {
+    return makeTerminal();
   }
 
   const key = rawArgs[positional.index]!;
   const prefix = tokensBefore(tokenized, positional.index);
   const child = findSubcommand(command, key);
   if (child === undefined) {
+    if (command.args && readPositionals(schemaShape(command.args))) {
+      return makeTerminal();
+    }
     const rawPrefix = rawArgs.slice(0, positional.index);
     return {
       terminal: {
@@ -168,7 +174,7 @@ function walkCommand(
   state.commandPath.push(key);
   const descended = {
     command: child,
-    name: child.name ?? key,
+    name: key,
     allowUnknownArgs: child.allowUnknownArgs ?? current.allowUnknownArgs,
   };
   // Only the root command's options stay visible below it.
@@ -284,6 +290,7 @@ async function executeCommand<Data>(
   const parseSegment = (
     segment: CommandSegment,
     path: readonly string[],
+    includePositionals = true,
   ): ReturnType<typeof parseCommandArgs> =>
     parseCommandArgs(
       segment.command,
@@ -294,6 +301,7 @@ async function executeCommand<Data>(
       path,
       loadedConfig,
       segment.allowUnknownArgs,
+      includePositionals,
     );
   const rootSegment = resolved.parents[0];
   let rootArgs: Record<string, unknown>;
@@ -302,11 +310,11 @@ async function executeCommand<Data>(
     parsed = await parseSegment(resolved, resolved.commandPath);
     rootArgs = namedOptionValues(parsed.args);
   } else {
-    const rootParsed = await parseSegment(rootSegment, []);
+    const rootParsed = await parseSegment(rootSegment, [], false);
     rootArgs = namedOptionValues(rootParsed.args);
     for (let index = 1; index < resolved.parents.length; index += 1) {
       const parent = resolved.parents[index]!;
-      await parseSegment(parent, resolved.commandPath.slice(0, index));
+      await parseSegment(parent, resolved.commandPath.slice(0, index), false);
     }
     parsed = await parseSegment(resolved, resolved.commandPath);
   }
@@ -344,7 +352,7 @@ async function executeCommand<Data>(
       }),
     args: parsed.args,
     rootArgs,
-    input: {
+    rawArgs: {
       argv: resolved.rawArgs,
       unknown: parsed.extraArgs,
       passthrough: parsed.passthrough,
@@ -417,9 +425,18 @@ export interface ConfigRunOptions {
   config?: boolean | LoadedConfig | { cwd?: string };
 }
 
+interface ErrorHandlerOption {
+  /**
+   * Called with each `HackshError` instead of the default report through the printer.
+   * The exit code stays the one the default report would use.
+   */
+  onError?: (error: HackshError) => void | Promise<void>;
+}
+
 export type RunCommandOptions<Data = unknown> = OutputOptions &
   RunCommandFields &
   ConfigRunOptions &
+  ErrorHandlerOption &
   DataOption<Data>;
 
 export interface ExplainCommandOptions extends ConfigRunOptions {
@@ -452,7 +469,7 @@ function publishField(field: ResolvedField): ValueExplanation {
  * Config loads with the same rules as `runCommand`. Validation returns `ok: false`.
  */
 export async function explainCommand(
-  root: NamedCommandDef<ArgsSchema, Record<string, any>, any, any>,
+  root: RootCommandDef<ArgsSchema, Record<string, any>, any, any>,
   argv: readonly string[],
   options?: ExplainCommandOptions,
 ): Promise<CommandExplanation> {
@@ -463,6 +480,7 @@ export async function explainCommand(
   const issues: ValidationIssue[] = [];
   for (const [index, segment] of resolved.segments.entries()) {
     const commandPath = resolved.commandPath.slice(0, index);
+    const isTerminal = index === resolved.segments.length - 1;
     const settled = await settleCommandArgs(
       segment.command,
       segment.tokenized,
@@ -470,6 +488,7 @@ export async function explainCommand(
       commandEnvPath(root.name, commandPath),
       loadedConfig,
       segment.allowUnknownArgs,
+      isTerminal,
     );
     segments.push({
       commandPath,
@@ -588,36 +607,123 @@ function invocationData<Data>(options: { data?: Data } | undefined): Data {
   return options?.data as Data;
 }
 
+interface CommandOutcome {
+  exitCode: number;
+  error?: HackshError;
+}
+
+interface Invocation<Data> {
+  env: ExecContext["env"];
+  signal: AbortSignal;
+  data: Data;
+  hooks?: { prompt?: Prompter; exec?: Exec };
+  location?: ConfigRunOptions;
+  fallbackVersion?: () => Promise<string | undefined>;
+  onError?: ErrorHandlerOption["onError"];
+}
+
+async function handleCommandError(
+  error: HackshError,
+  printer: Printer,
+  root: AnyCommandDef,
+  onError: ErrorHandlerOption["onError"],
+): Promise<CommandOutcome> {
+  if (onError) await onError(error);
+  else await reportCommandError(error, printer, root);
+  return { exitCode: commandErrorExitCode(error), error };
+}
+
+/** Run a command and convert a thrown `HackshError` into a reported exit code. */
+async function invokeCommand<Data>(
+  root: CommandDef<ArgsSchema, Record<string, any>, Data, any>,
+  argv: readonly string[],
+  output: PreparedOutput,
+  invocation: Invocation<Data>,
+): Promise<CommandOutcome> {
+  try {
+    const exitCode = await executeCommand(
+      root,
+      argv,
+      output,
+      invocation.env,
+      invocation.signal,
+      invocation.data,
+      invocation.hooks,
+      invocation.location,
+      invocation.fallbackVersion,
+    );
+    return { exitCode };
+  } catch (error) {
+    if (!(error instanceof HackshError)) throw error;
+    return handleCommandError(error, output.printer, root, invocation.onError);
+  }
+}
+
+/**
+ * Prepare output, invoke the command, and drain output. A `HackshError` from output
+ * preparation is reported through the fallback printer.
+ */
+async function invokeWithOutput<Data>(
+  root: CommandDef<ArgsSchema, Record<string, any>, Data, any>,
+  argv: readonly string[],
+  options: OutputOptions,
+  invocation: Invocation<Data>,
+): Promise<CommandOutcome> {
+  let output: PreparedOutput;
+  try {
+    output = prepareOutput(root, options, options.env ?? process.env);
+  } catch (error) {
+    if (!(error instanceof HackshError)) throw error;
+    return handleCommandError(
+      error,
+      selectOutputPrinter(options, options.printer),
+      root,
+      invocation.onError,
+    );
+  }
+  try {
+    return await invokeCommand(root, argv, output, invocation);
+  } finally {
+    await output.drain();
+  }
+}
+
+/** Run a command through `runCommand`'s error contract and keep the reported error. */
+export async function runCommandOutcome<
+  S extends ArgsSchema,
+  Children extends Record<string, AnyCommandDef>,
+  Data,
+>(
+  root: RootCommandDef<S, Children, Data, ResolvedRootNamedArgs<S>>,
+  argv: readonly string[],
+  options: RunCommandOptions<NoInfer<Data>> | undefined,
+): Promise<CommandOutcome> {
+  return invokeWithOutput(root, argv, options ?? {}, {
+    env: options?.env,
+    signal: options?.signal ?? new AbortController().signal,
+    data: invocationData(options),
+    hooks: { prompt: options?.prompt, exec: options?.exec },
+    location: options,
+    onError: options?.onError,
+  });
+}
+
 // NoInfer reads `Data` from the command. Inferring it from options would accept a payload for `unknown`.
 export async function runCommand<
   S extends ArgsSchema = EmptyArgs,
   Children extends Record<string, AnyCommandDef> = Record<string, AnyCommandDef>,
   Data = unknown,
 >(
-  root: NamedCommandDef<S, Children, Data, ResolvedRootNamedArgs<S>>,
+  root: RootCommandDef<S, Children, Data, ResolvedRootNamedArgs<S>>,
   argv: readonly string[],
   ...[options]: OptionsArg<RunCommandOptions<NoInfer<Data>>>
 ): Promise<number> {
-  const output = prepareOutput(root, options ?? {}, options?.env ?? process.env);
-  try {
-    return await executeCommand(
-      root,
-      argv,
-      output,
-      options?.env,
-      options?.signal ?? new AbortController().signal,
-      invocationData(options),
-      { prompt: options?.prompt, exec: options?.exec },
-      options,
-    );
-  } finally {
-    await output.drain();
-  }
+  return (await runCommandOutcome(root, argv, options)).exitCode;
 }
 
 export type RunMainOptions<Data = unknown> = OutputOptions &
-  ConfigRunOptions & {
-    onError?: (error: HackshError) => void | Promise<void>;
+  ConfigRunOptions &
+  ErrorHandlerOption & {
     argv?: readonly string[];
   } & DataOption<Data>;
 
@@ -650,50 +756,31 @@ export async function runMain<
   Children extends Record<string, AnyCommandDef> = Record<string, AnyCommandDef>,
   Data = unknown,
 >(
-  command: NamedCommandDef<S, Children, Data, ResolvedRootNamedArgs<S>>,
+  command: RootCommandDef<S, Children, Data, ResolvedRootNamedArgs<S>>,
   ...[options]: OptionsArg<RunMainOptions<NoInfer<Data>>>
 ): Promise<void> {
-  let output: PreparedOutput | undefined;
   const signals = listenForExitSignals();
   let exitCode: number;
   try {
-    try {
-      output = prepareOutput(command, options ?? {}, options?.env ?? process.env);
-      exitCode = await executeCommand(
-        command,
-        options?.argv ?? process.argv.slice(2),
-        output,
-        options?.env,
-        signals.signal,
-        invocationData(options),
-        undefined,
-        options,
-        () => findPackageVersion(process.argv[1]),
-      );
-    } catch (error) {
-      const signalExitCode = signals.exitCode();
-      if (signalExitCode !== undefined && error === signals.signal.reason) {
-        exitCode = signalExitCode;
-      } else {
-        if (!(error instanceof HackshError)) throw error;
-        if (options?.onError) {
-          await options.onError(error);
-        } else {
-          await reportCommandError(
-            error,
-            output?.printer ?? selectOutputPrinter(options ?? {}, options?.printer),
-            command,
-          );
-        }
-        exitCode = commandErrorExitCode(error);
-      }
-    }
+    ({ exitCode } = await invokeWithOutput(
+      command,
+      options?.argv ?? process.argv.slice(2),
+      options ?? {},
+      {
+        env: options?.env,
+        signal: signals.signal,
+        data: invocationData(options),
+        location: options,
+        fallbackVersion: () => findPackageVersion(process.argv[1]),
+        onError: options?.onError,
+      },
+    ));
+  } catch (error) {
+    const signalExitCode = signals.exitCode();
+    if (signalExitCode === undefined || error !== signals.signal.reason) throw error;
+    exitCode = signalExitCode;
   } finally {
-    try {
-      await output?.drain();
-    } finally {
-      signals.release();
-    }
+    signals.release();
   }
   const code = signals.exitCode() ?? exitCode;
   if (code !== 0) process.exit(code);

@@ -285,12 +285,12 @@ export const cliOptions = defineAppCommand({
           .default(false)
           .meta({ description: "Output describeCommandTree(cliOptions) as JSON" }),
       }),
-      async run({ args, input, output }) {
+      async run({ args, rawArgs, output }) {
         if (args.tree) {
           output.json(describeCommandTree(cliOptions));
           return;
         }
-        const targetArgv = input.passthrough.length > 0 ? input.passthrough : ["meta"];
+        const targetArgv = rawArgs.passthrough.length > 0 ? rawArgs.passthrough : ["meta"];
         const explanation = await explainCommand(cliOptions, targetArgv, {
           config: { cwd: exampleDir },
         });

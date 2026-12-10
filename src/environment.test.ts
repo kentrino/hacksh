@@ -6,6 +6,7 @@ import {
   renderUsage,
   runCommand,
   HackshValidationError,
+  type HackshError,
 } from "./index.ts";
 import type { PrintEvent, Printer } from "./printer-api.ts";
 
@@ -29,6 +30,18 @@ function deployTree(capture: (args: object) => void = () => undefined) {
       capture(args);
     },
   });
+}
+
+/** Run with `onError` and reject with the reported `HackshError`, so assertions can read it. */
+async function reported(
+  invoke: (onError: (error: HackshError) => void) => Promise<number>,
+): Promise<number> {
+  let reportedError: HackshError | undefined;
+  const exitCode = await invoke((error) => {
+    reportedError = error;
+  });
+  if (reportedError !== undefined) throw reportedError;
+  return exitCode;
 }
 
 async function validationIssues(invocation: Promise<unknown>) {
@@ -80,12 +93,12 @@ describe("environment-backed options", () => {
       name: "app",
       args: z.object({ verbose: z.boolean().default(false) }),
     });
-    await expect(parseArgs(command, ["--verbose"], { env: { APP_VERBOSE: "1" } })).resolves.toEqual(
-      { verbose: true },
-    );
+    await expect(
+      parseArgs(command, ["--verbose"], { env: { APP_VERBOSE: "1" } }),
+    ).resolves.toMatchObject({ args: { verbose: true } });
     await expect(
       parseArgs(command, ["--no-verbose"], { env: { APP_VERBOSE: "yes" } }),
-    ).resolves.toEqual({ verbose: false });
+    ).resolves.toMatchObject({ args: { verbose: false } });
   });
 
   it("ignores replaced and disabled automatic names", async () => {
@@ -106,7 +119,9 @@ describe("environment-backed options", () => {
     await runCommand(root, [], { env: { MY_CLI_VERBOSE: "true" } });
     expect(capture).toHaveBeenCalledWith({ verbose: true });
     const issues = await validationIssues(
-      runCommand(root, ["deploy"], { env: { ...base, MY_CLI_VERBOSE: "1" } }),
+      reported((onError) =>
+        runCommand(root, ["deploy"], { env: { ...base, MY_CLI_VERBOSE: "1" }, onError }),
+      ),
     );
     expect(issues).toEqual([{ arg: "MY_CLI_VERBOSE", message: "expects true or false" }]);
   });
@@ -169,7 +184,9 @@ describe("environment-backed options", () => {
       label: "fallback",
       quiet: false,
     });
-    const issues = await validationIssues(runCommand(command, [], { env: { TOOL_QUIET: "" } }));
+    const issues = await validationIssues(
+      reported((onError) => runCommand(command, [], { env: { TOOL_QUIET: "" }, onError })),
+    );
     expect(issues).toEqual([{ arg: "TOOL_QUIET", message: "expects true or false" }]);
   });
 
@@ -184,7 +201,9 @@ describe("environment-backed options", () => {
       },
     });
     const issues = await validationIssues(
-      runCommand(command, [], { env: { TOOL_PORT: "secret-value" } }),
+      reported((onError) =>
+        runCommand(command, [], { env: { TOOL_PORT: "secret-value" }, onError }),
+      ),
     );
     expect(issues).toEqual([{ arg: "TOOL_PORT", message: expect.any(String) }]);
     expect(JSON.stringify(issues)).not.toContain("secret-value");
@@ -222,8 +241,8 @@ describe("environment-backed options", () => {
       await expect(runCommand(root, [], { env: {} })).rejects.toThrow(
         new RegExp(`Environment variable \`${envName}\`.*conflicts with built-in runtime variable`),
       );
-      await expect(parseArgs(root, [], { env: { [envName]: "value" } })).resolves.toEqual({
-        [optionKey]: "value",
+      await expect(parseArgs(root, [], { env: { [envName]: "value" } })).resolves.toMatchObject({
+        args: { [optionKey]: "value" },
       });
     },
   );
@@ -276,8 +295,8 @@ describe("environment-backed options", () => {
       }),
       run: () => undefined,
     });
-    await expect(parseArgs(unnamed, ["--output", "a"], { env: {} })).resolves.toEqual({
-      output: "a",
+    await expect(parseArgs(unnamed, ["--output", "a"], { env: {} })).resolves.toMatchObject({
+      args: { output: "a" },
     });
   });
 
@@ -299,12 +318,12 @@ describe("environment-backed options", () => {
       name: "tool",
       args: z.object({ mode: z.string().optional() }),
     });
-    await expect(parseArgs(command, [], { env: { TOOL_MODE: "fast" } })).resolves.toEqual({
-      mode: "fast",
+    await expect(parseArgs(command, [], { env: { TOOL_MODE: "fast" } })).resolves.toMatchObject({
+      args: { mode: "fast" },
     });
     process.env.TOOL_MODE = "fast";
     try {
-      await expect(parseArgs(command, [])).resolves.toEqual({});
+      await expect(parseArgs(command, [])).resolves.toMatchObject({ args: {} });
     } finally {
       delete process.env.TOOL_MODE;
     }

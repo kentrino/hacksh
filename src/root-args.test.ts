@@ -1,20 +1,34 @@
 import { describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
 import { z } from "zod";
-import type { CommandDef, NamedCommandDef } from "./command.ts";
+import type { CommandDef, RootCommandDef } from "./command.ts";
 import {
   defineCommand,
   defineCommandWith,
   describeCommandTree,
+  explainCommand,
   HackshUsageError,
   HackshValidationError,
   renderUsage,
   runCommand,
   runMain,
   summarizeUsage,
+  type HackshError,
   type UsageOptionSummary,
 } from "./index.ts";
 import type { PrintEvent } from "./printer-api.ts";
 import { runTestCommand } from "./testing.ts";
+
+/** Run with `onError` and reject with the reported `HackshError`, so assertions can read it. */
+async function reported(
+  invoke: (onError: (error: HackshError) => void) => Promise<number>,
+): Promise<number> {
+  let reportedError: HackshError | undefined;
+  const exitCode = await invoke((error) => {
+    reportedError = error;
+  });
+  if (reportedError !== undefined) throw reportedError;
+  return exitCode;
+}
 
 const repoSchema = z.object({ repo: z.string() });
 
@@ -123,8 +137,8 @@ describe("root args", () => {
     const leaf = defineCommand({
       args: z.object({ name: z.string() }),
       rootArgs: repoSchema,
-      run({ args, rootArgs, input }) {
-        seen(args, rootArgs, input);
+      run({ args, rootArgs, rawArgs }) {
+        seen(args, rootArgs, rawArgs);
       },
     });
     const mid = defineCommand({
@@ -150,16 +164,11 @@ describe("root args", () => {
       }),
     );
 
-    const rejected = await runCommand(root, [
-      "mid",
-      "leaf",
-      "--name",
-      "demo",
-      "--repo",
-      "app",
-      "--branch",
-      "topic",
-    ]).then(
+    const rejected = await reported((onError) =>
+      runCommand(root, ["mid", "leaf", "--name", "demo", "--repo", "app", "--branch", "topic"], {
+        onError,
+      }),
+    ).then(
       () => undefined,
       (caught: unknown) => caught,
     );
@@ -206,7 +215,9 @@ describe("root args", () => {
         }),
       },
     });
-    const error = await runCommand(root, ["--name", "create"]).then(
+    const error = await reported((onError) =>
+      runCommand(root, ["--name", "create"], { onError }),
+    ).then(
       () => undefined,
       (caught: unknown) => caught,
     );
@@ -239,7 +250,9 @@ describe("root args", () => {
       subCommands: { create: defineCommand({ run() {} }) },
     });
     await expect(runCommand(meta, ["create", "--meta", '{"a":"b"}'])).resolves.toBe(0);
-    const duplicate = await runCommand(meta, ["--meta", "{}", "create", "--meta", "{}"]).then(
+    const duplicate = await reported((onError) =>
+      runCommand(meta, ["--meta", "{}", "create", "--meta", "{}"], { onError }),
+    ).then(
       () => undefined,
       (caught: unknown) => caught,
     );
@@ -276,7 +289,9 @@ describe("root args", () => {
       { repo: "before", verbose: true },
     ]);
 
-    const invalid = await runCommand(root, ["create"], { env: { MYCLI_VERBOSE: "1" } }).then(
+    const invalid = await reported((onError) =>
+      runCommand(root, ["create"], { env: { MYCLI_VERBOSE: "1" }, onError }),
+    ).then(
       () => undefined,
       (caught: unknown) => caught,
     );
@@ -298,9 +313,12 @@ describe("root args", () => {
         }),
       },
     });
-    const error = await runCommand(root, ["mid", "leaf"], {
-      env: { MYCLI_MID_BRANCH: "topic", MYCLI_MID_LEAF_BRANCH: "nope" },
-    }).then(
+    const error = await reported((onError) =>
+      runCommand(root, ["mid", "leaf"], {
+        env: { MYCLI_MID_BRANCH: "topic", MYCLI_MID_LEAF_BRANCH: "nope" },
+        onError,
+      }),
+    ).then(
       () => undefined,
       (caught: unknown) => caught,
     );
@@ -320,8 +338,8 @@ describe("root args", () => {
       subCommands: {
         create: defineCommand({
           allowUnknownArgs: true,
-          run({ rootArgs, input }) {
-            seen(rootArgs, input.passthrough);
+          run({ rootArgs, rawArgs }) {
+            seen(rootArgs, rawArgs.passthrough);
           },
         }),
       },
@@ -452,7 +470,7 @@ describe("root args", () => {
       expect(routedText).toContain("(Env: MYCLI_REPO)");
       expect(routedText).toContain("(Env: MYCLI_DEPLOY_TARGET)");
       expect(routedSummary).toMatchObject({
-        name: name ?? "deploy",
+        name: "deploy",
         synopsis: "mycli deploy [OPTIONS]",
         rootOptions: [{ name: "repo", env: "MYCLI_REPO" }],
         options: [{ name: "target", env: "MYCLI_DEPLOY_TARGET" }],
@@ -778,6 +796,7 @@ describe("root args", () => {
 
   it("rejects a root that declares rootArgs and a descendant key the root does not define", async () => {
     await expect(
+      // @ts-expect-error the entry points reject a root that declares rootArgs
       runCommand({ name: "tool", rootArgs: z.object({ repo: z.string() }), run() {} }, []),
     ).rejects.toThrow(/cannot define rootArgs/);
 
@@ -786,7 +805,7 @@ describe("root args", () => {
       rootArgs: repoSchema,
       run() {},
     });
-    await expect(runCommand(defined as NamedCommandDef, [])).rejects.toThrow(
+    await expect(runCommand(defined as unknown as RootCommandDef, [])).rejects.toThrow(
       /cannot define rootArgs/,
     );
 
@@ -932,8 +951,8 @@ describe("root args", () => {
       subCommands: {
         create: defineCommand({
           args: z.object({ positionals: z.tuple([z.string()]) }),
-          run({ args, rootArgs, input }) {
-            unknownSeen(args, rootArgs, input.unknown);
+          run({ args, rootArgs, rawArgs }) {
+            unknownSeen(args, rootArgs, rawArgs.unknown);
           },
         }),
       },
@@ -943,7 +962,9 @@ describe("root args", () => {
       "-x",
     ]);
 
-    const rejected = await runCommand(root, ["create", "-Vq"]).then(
+    const rejected = await reported((onError) =>
+      runCommand(root, ["create", "-Vq"], { onError }),
+    ).then(
       () => undefined,
       (caught: unknown) => caught,
     );
@@ -1004,6 +1025,7 @@ function acceptedRootArgs(): void {
   void runCommand(root, []);
   void runMain(root, { argv: [] });
   void runTestCommand(root, []);
+  void explainCommand(root, []);
 
   const leaf = defineCommand({
     rootArgs: repoSchema,
@@ -1094,6 +1116,12 @@ function rejectedRootArgs(): void {
   });
   // @ts-expect-error a command that declares rootArgs is not a root command
   void runCommand(namedNeedsRepo, []);
+  // @ts-expect-error a command that declares rootArgs is not a root command
+  void runMain(namedNeedsRepo, { argv: [] });
+  // @ts-expect-error a command that declares rootArgs is not a root command
+  void runTestCommand(namedNeedsRepo, []);
+  // @ts-expect-error a command that declares rootArgs is not a root command
+  void explainCommand(namedNeedsRepo, []);
 }
 
 void acceptedRootArgs;

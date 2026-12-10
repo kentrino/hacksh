@@ -1,5 +1,6 @@
 import { describe, expect, expectTypeOf, it } from "vite-plus/test";
 import { z } from "zod";
+import * as mini from "zod/mini";
 import { defineCommand } from "./index.ts";
 
 describe("defineCommand", () => {
@@ -83,21 +84,6 @@ describe("defineCommand", () => {
     ["tuple option", { args: z.object({ x: z.tuple([z.string()]) }) }],
     ["map option", { args: z.object({ x: z.map(z.string(), z.string()) }) }],
     ["set option", { args: z.object({ x: z.set(z.string()) }) }],
-    [
-      "positional and subcommands",
-      { args: z.object({ positionals: z.tuple([z.string()]) }), subCommands: { sub: {} } },
-    ],
-    [
-      "positional and hidden-only subcommands",
-      {
-        args: z.object({ positionals: z.tuple([z.string()]) }),
-        subCommands: { sub: { hidden: true } },
-      },
-    ],
-    [
-      "variadic and subcommands",
-      { args: z.object({ positionals: z.array(z.string()) }), subCommands: { sub: {} } },
-    ],
   ])("rejects invalid definitions: %s", (_name, input) => {
     expect(() => defineCommand(input as never)).toThrow();
   });
@@ -146,6 +132,80 @@ describe("defineCommand", () => {
       /cannot use an array of objects/,
     );
   });
+
+  it("accepts commands that combine positionals and subCommands", () => {
+    expect(() =>
+      defineCommand({
+        args: z.object({ positionals: z.tuple([z.string()]) }),
+        subCommands: { sub: {} },
+      }),
+    ).not.toThrow();
+    expect(() =>
+      defineCommand({
+        args: z.object({ positionals: z.tuple([z.string()]) }),
+        subCommands: { sub: { hidden: true } },
+      }),
+    ).not.toThrow();
+    expect(() =>
+      defineCommand({
+        args: z.object({ positionals: z.array(z.string()) }),
+        subCommands: { sub: {} },
+      }),
+    ).not.toThrow();
+    expect(() =>
+      defineCommand({
+        args: z
+          .object({ positionals: z.tuple([z.string()]) })
+          .meta({ description: "Hybrid args" })
+          .describe("Hybrid args"),
+        subCommands: { sub: {} },
+      }),
+    ).not.toThrow();
+    expect(() =>
+      defineCommand({
+        args: mini
+          .object({ positionals: mini.tuple([mini.string()]) })
+          .check(mini.meta({ description: "Mini hybrid args" })),
+        subCommands: { sub: {} },
+      }),
+    ).not.toThrow();
+    expect(() =>
+      defineCommand({
+        args: z.object({ positionals: z.tuple([z.string()]) }).refine(() => true),
+        subCommands: {},
+      }),
+    ).not.toThrow();
+  });
+
+  it.each([
+    ["refine", z.object({ positionals: z.tuple([z.string()]) }).refine(() => true)],
+    ["superRefine", z.object({ positionals: z.tuple([z.string()]) }).superRefine(() => {})],
+    ["transform", z.object({ positionals: z.tuple([z.string()]) }).transform((value) => value)],
+    [
+      "pipe",
+      z
+        .object({ positionals: z.tuple([z.string()]) })
+        .pipe(z.object({ positionals: z.tuple([z.string()]) })),
+    ],
+    [
+      "zod/mini check",
+      mini.object({ positionals: mini.tuple([mini.string()]) }).check(mini.refine(() => true)),
+    ],
+  ])(
+    "rejects object-level %s on commands combining positionals and subCommands",
+    (_label, args) => {
+      expect(() =>
+        defineCommand({
+          args: args as never,
+          subCommands: { sub: {} },
+        }),
+      ).toThrow(
+        new TypeError(
+          "A command with both positional arguments and subcommands cannot use object-level schema checks or transforms",
+        ),
+      );
+    },
+  );
 
   it("accepts repeatable scalars and single JSON objects", () => {
     const all = z.literal("all");

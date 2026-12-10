@@ -1,6 +1,6 @@
 import { parseArgs as parseNodeArgs } from "node:util";
 import { safeParseAsync, type $ZodIssue, type output } from "zod/v4/core";
-import type { AnyCommandDef, CommandDef } from "./command.ts";
+import type { AnyCommandDef, CommandDef, RawArgs } from "./command.ts";
 import { assertUniqueConfigKeys, lookupConfigValue, type LoadedConfig } from "./config.ts";
 import {
   assertUniqueEnvNames,
@@ -17,6 +17,7 @@ import { aliasList, kebabCase } from "./options.ts";
 import type { ResolvedCandidate, ResolvedField, ValueSource } from "./provenance.ts";
 import {
   namedOptionForm,
+  omitPositionals,
   optionConfigKey,
   POSITIONALS_KEY,
   readArgInfo,
@@ -690,9 +691,10 @@ export function resolveArgLayers(
   envPath: readonly string[] | undefined,
   config: LoadedConfig | undefined,
   allowUnknownArgs = command.allowUnknownArgs ?? false,
+  includePositionals = true,
 ): ArgLayerResolution {
   const input: Record<string, unknown> = {};
-  const positionals = commandPositionals(command);
+  const positionals = includePositionals ? commandPositionals(command) : undefined;
   const positionalValues: string[] = [];
   if (positionals) input[POSITIONALS_KEY] = positionalValues;
   const extraArgs: string[] = [];
@@ -897,8 +899,17 @@ export async function settleCommandArgs(
   envPath: readonly string[] | undefined,
   config: LoadedConfig | undefined,
   allowUnknownArgs?: boolean,
+  includePositionals = true,
 ): Promise<SettledCommandArgs> {
-  const resolved = resolveArgLayers(command, tokenized, env, envPath, config, allowUnknownArgs);
+  const resolved = resolveArgLayers(
+    command,
+    tokenized,
+    env,
+    envPath,
+    config,
+    allowUnknownArgs,
+    includePositionals,
+  );
   const issues = [...layerIssues(resolved)];
   if (issues.length > 0 || !command.args) {
     return {
@@ -909,7 +920,8 @@ export async function settleCommandArgs(
       extraArgs: resolved.extraArgs,
     };
   }
-  const result = await safeParseAsync(command.args, resolved.input);
+  const schema = includePositionals ? command.args : omitPositionals(command.args);
+  const result = await safeParseAsync(schema, resolved.input);
   if (!result.success) {
     return {
       fields: resolved.fields,
@@ -919,7 +931,7 @@ export async function settleCommandArgs(
     };
   }
   return {
-    args: result.data,
+    args: result.data as output<ArgsSchema>,
     fields: resolved.fields,
     issues: [],
     passthrough: resolved.passthrough,
@@ -936,6 +948,7 @@ export async function parseCommandArgs<S extends ArgsSchema>(
   commandPath?: readonly string[],
   config?: LoadedConfig,
   allowUnknownArgs?: boolean,
+  includePositionals = true,
 ): Promise<ParsedCommand<S>> {
   const settled = await settleCommandArgs(
     command,
@@ -944,6 +957,7 @@ export async function parseCommandArgs<S extends ArgsSchema>(
     envPath,
     config,
     allowUnknownArgs,
+    includePositionals,
   );
   if (settled.issues.length > 0) throw invalidArguments(command, settled.issues, commandPath);
   return {
@@ -963,25 +977,33 @@ export interface ParseArgsOptions {
   readonly config?: LoadedConfig;
 }
 
+/** Result of `parseArgs`: validated values and the raw argument tokens. */
+export interface ParseArgsResult<S extends ArgsSchema> {
+  args: output<S>;
+  rawArgs: RawArgs;
+}
+
 export async function parseArgs<S extends ArgsSchema>(
   command: CommandDef<S, Record<string, AnyCommandDef>, any>,
   argv: readonly string[],
   options?: ParseArgsOptions,
-): Promise<output<S>> {
+): Promise<ParseArgsResult<S>> {
   const envPath = commandEnvPath(command.name, []);
   if (options?.env !== undefined) {
     assertUniqueEnvNames([{ command, path: envPath }], { reserveRuntimeEnv: false });
   }
   if (options?.config !== undefined) assertUniqueConfigKeys(command);
-  return (
-    await parseCommandArgs(
-      command,
-      argv,
-      tokenizeCommandArgs(command, argv),
-      options?.env,
-      envPath,
-      undefined,
-      options?.config,
-    )
-  ).args;
+  const parsed = await parseCommandArgs(
+    command,
+    argv,
+    tokenizeCommandArgs(command, argv),
+    options?.env,
+    envPath,
+    undefined,
+    options?.config,
+  );
+  return {
+    args: parsed.args,
+    rawArgs: { argv: [...argv], unknown: parsed.extraArgs, passthrough: parsed.passthrough },
+  };
 }

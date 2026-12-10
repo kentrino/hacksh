@@ -11,7 +11,7 @@ import {
   showUsage,
   summarizeUsage,
   type CommandDef,
-  type NamedCommandDef,
+  type RootCommandDef,
   type DefineCommand,
 } from "./index.ts";
 import type { EmptyArgs } from "./schema.ts";
@@ -112,8 +112,12 @@ describe("invocation data", () => {
         expectTypeOf(data).toEqualTypeOf<AppData>();
       },
     });
-    expectTypeOf(typed).toEqualTypeOf<CommandDef<typeof args, { plain: typeof plain }, AppData>>();
-    await expect(parseArgs(typed, ["--name", "ada"])).resolves.toEqual({ name: "ada" });
+    expectTypeOf(typed).toEqualTypeOf<
+      CommandDef<typeof args, { plain: typeof plain }, AppData> & { rootArgs?: undefined }
+    >();
+    await expect(parseArgs(typed, ["--name", "ada"])).resolves.toMatchObject({
+      args: { name: "ada" },
+    });
 
     const root = defineApp({ name: "command", subCommands: { plain, tenant: tenantChild } });
     const app = { tenant: "acme", user: "ada" };
@@ -160,7 +164,7 @@ describe("invocation data", () => {
 });
 
 function rejectedInvocationData(
-  dataRoot: NamedCommandDef<EmptyArgs, {}, AppData>,
+  dataRoot: RootCommandDef<EmptyArgs, {}, AppData>,
   narrow: DefineCommand<TenantData>,
   wide: CommandDef<EmptyArgs, {}, AppData>,
 ): void {

@@ -4,7 +4,9 @@ export type {
   CommandDef,
   DefineCommand,
   NamedCommandDef,
+  RawArgs,
   ResolvedRootNamedArgs,
+  RootCommandDef,
 } from "./command.ts";
 export {
   HackshConfigError,
@@ -68,7 +70,7 @@ export type {
   WaitOptions,
 } from "./prompts.ts";
 export { parseArgs } from "./parser.ts";
-export type { ParseArgsOptions } from "./parser.ts";
+export type { ParseArgsOptions, ParseArgsResult } from "./parser.ts";
 export { renderExplanation } from "./provenance.ts";
 export type {
   CommandExplanation,

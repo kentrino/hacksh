@@ -48,6 +48,18 @@ function summarizeAs<K extends HackshErrorKind>(
   return summary as Extract<HackshErrorSummary, { kind: K }>;
 }
 
+/** Run with `onError` and reject with the reported `HackshError`, so assertions can read it. */
+async function reported(
+  invoke: (onError: (error: HackshError) => void) => Promise<number>,
+): Promise<number> {
+  let reportedError: HackshError | undefined;
+  const exitCode = await invoke((error) => {
+    reportedError = error;
+  });
+  if (reportedError !== undefined) throw reportedError;
+  return exitCode;
+}
+
 async function rejection(invocation: Promise<unknown>): Promise<ValidationError> {
   try {
     await invocation;
@@ -114,11 +126,15 @@ describe("usage error reasons", () => {
   });
 
   it("reports an unknown command with its path, token, and visible candidates", async () => {
-    await expect(runCommand(root, ["nope"], { printer })).rejects.toMatchObject({
+    await expect(
+      reported((onError) => runCommand(root, ["nope"], { printer, onError })),
+    ).rejects.toMatchObject({
       reason: "unknown-command",
       route: { commandPath: [], token: "nope", candidates: ["mid"] },
     });
-    await expect(runCommand(root, ["mid", "nope"], { printer })).rejects.toMatchObject({
+    await expect(
+      reported((onError) => runCommand(root, ["mid", "nope"], { printer, onError })),
+    ).rejects.toMatchObject({
       reason: "unknown-command",
       route: { commandPath: ["mid"], token: "nope", candidates: ["leaf"] },
     });
@@ -132,12 +148,11 @@ describe("usage error reasons", () => {
         secret: defineCommand({ hidden: true, run: () => 0 }),
       },
     });
-    const error = await runCommand(
-      defineCommand({ name: "command", subCommands: { open } }),
-      ["open"],
-      {
+    const error = await reported((onError) =>
+      runCommand(defineCommand({ name: "command", subCommands: { open } }), ["open"], {
         printer,
-      },
+        onError,
+      }),
     ).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(HackshUsageError);
     expect(error).toMatchObject({
@@ -146,14 +161,18 @@ describe("usage error reasons", () => {
     });
     expect((error as HackshUsageError).route).not.toHaveProperty("token");
 
-    await expect(runCommand(open, [], { printer })).rejects.toMatchObject({
+    await expect(
+      reported((onError) => runCommand(open, [], { printer, onError })),
+    ).rejects.toMatchObject({
       reason: "missing-command",
       route: { commandPath: [], candidates: ["leaf"] },
     });
   });
 
   it("uses the failing segment path for parent and leaf validation", async () => {
-    const parent = await rejection(runCommand(root, ["--verbose=maybe", "mid"], { printer }));
+    const parent = await rejection(
+      reported((onError) => runCommand(root, ["--verbose=maybe", "mid"], { printer, onError })),
+    );
     expect(parent.reason).toBe("invalid-arguments");
     expect(parent.route).toEqual({ commandPath: [] });
     expect(parent.issues[0]).toMatchObject({
@@ -162,7 +181,9 @@ describe("usage error reasons", () => {
       arg: "--verbose",
     });
 
-    const middle = await rejection(runCommand(root, ["mid", "leaf"], { printer }));
+    const middle = await rejection(
+      reported((onError) => runCommand(root, ["mid", "leaf"], { printer, onError })),
+    );
     expect(middle.route).toEqual({ commandPath: ["mid"] });
     expect(middle.issues[0]).toMatchObject({
       reason: "missing-argument",
@@ -171,7 +192,9 @@ describe("usage error reasons", () => {
     });
 
     const nested = await rejection(
-      runCommand(root, ["mid", "--token", "t", "leaf", "--child", "nope"], { printer }),
+      reported((onError) =>
+        runCommand(root, ["mid", "--token", "t", "leaf", "--child", "nope"], { printer, onError }),
+      ),
     );
     expect(nested.route).toEqual({ commandPath: ["mid", "leaf"] });
     expect(nested.issues[0]).toMatchObject({ reason: "invalid-value", option: "child" });
@@ -221,7 +244,9 @@ describe("validation issue reasons", () => {
   });
 
   it("classifies parser failures and keeps option, env, and clamped positional targets", async () => {
-    const missingValue = await rejection(runCommand(flags, ["--port"], { printer, env: {} }));
+    const missingValue = await rejection(
+      reported((onError) => runCommand(flags, ["--port"], { printer, env: {}, onError })),
+    );
     expect(missingValue.issues[0]).toMatchObject({
       reason: "missing-value",
       option: "port",
@@ -229,7 +254,9 @@ describe("validation issue reasons", () => {
     });
 
     const unexpectedValue = await rejection(
-      runCommand(flags, ["--no-dry-run=secret"], { printer, env: {} }),
+      reported((onError) =>
+        runCommand(flags, ["--no-dry-run=secret"], { printer, env: {}, onError }),
+      ),
     );
     expect(unexpectedValue.issues[0]).toMatchObject({
       reason: "unexpected-value",
@@ -239,7 +266,7 @@ describe("validation issue reasons", () => {
     expect(JSON.stringify(unexpectedValue.issues)).not.toContain("secret");
 
     const invalidBoolean = await rejection(
-      runCommand(flags, ["--dry-run=maybe"], { printer, env: {} }),
+      reported((onError) => runCommand(flags, ["--dry-run=maybe"], { printer, env: {}, onError })),
     );
     expect(invalidBoolean.issues[0]).toMatchObject({
       reason: "invalid-boolean",
@@ -247,7 +274,9 @@ describe("validation issue reasons", () => {
       arg: "--dry-run",
     });
 
-    const fromEnv = await rejection(runCommand(flags, [], { printer, env: { DRY_RUN: "maybe" } }));
+    const fromEnv = await rejection(
+      reported((onError) => runCommand(flags, [], { printer, env: { DRY_RUN: "maybe" }, onError })),
+    );
     expect(fromEnv.issues[0]).toMatchObject({
       reason: "invalid-boolean",
       option: "dry-run",
@@ -255,7 +284,9 @@ describe("validation issue reasons", () => {
       arg: "DRY_RUN",
     });
 
-    const schemaEnv = await rejection(runCommand(flags, [], { printer, env: { PORT: "nope" } }));
+    const schemaEnv = await rejection(
+      reported((onError) => runCommand(flags, [], { printer, env: { PORT: "nope" }, onError })),
+    );
     expect(schemaEnv.issues[0]).toMatchObject({
       reason: "invalid-value",
       option: "port",
@@ -276,7 +307,9 @@ describe("validation issue reasons", () => {
       run: () => 0,
     });
     const unexpected = await rejection(
-      runCommand(fixed, ["src", "--token=secret", "overflow"], { printer }),
+      reported((onError) =>
+        runCommand(fixed, ["src", "--token=secret", "overflow"], { printer, onError }),
+      ),
     );
     expect(unexpected.issues).toMatchObject([
       { reason: "unexpected-argument", arg: "--token" },
@@ -295,7 +328,9 @@ describe("validation issue reasons", () => {
       run: () => 0,
     });
     const variadic = await rejection(
-      runCommand(variadicCommand, ["src", "bad", "also"], { printer }),
+      reported((onError) =>
+        runCommand(variadicCommand, ["src", "bad", "also"], { printer, onError }),
+      ),
     );
     expect(variadic.issues).toMatchObject([
       { reason: "invalid-value", positional: 2, arg: "<FILE...>" },
@@ -466,8 +501,8 @@ describe("validation issue reasons", () => {
     const permissive = defineCommand({
       name: "command",
       allowUnknownArgs: true,
-      run: ({ input }) => {
-        expect(input.unknown).toEqual(["--token=secret"]);
+      run: ({ rawArgs }) => {
+        expect(rawArgs.unknown).toEqual(["--token=secret"]);
         return 0;
       },
     });

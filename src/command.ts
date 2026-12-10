@@ -14,10 +14,21 @@ import {
   POSITIONALS_KEY,
   readArgInfo,
   readPositionals,
+  schemaCarriesConstraint,
   schemaShape,
   type ArgsSchema,
   type EmptyArgs,
 } from "./schema.ts";
+
+/** Unparsed CLI argument tokens. Not standard input (`ctx.stdin`) or prompt input. */
+export interface RawArgs {
+  /** Argv tokens owned by this command. */
+  argv: string[];
+  /** Unknown options and excess positionals kept when `allowUnknownArgs` is true. */
+  unknown: string[];
+  /** Arguments after `--`. */
+  passthrough: string[];
+}
 
 export interface CommandContext<S extends ArgsSchema, Data = unknown, Root = unknown> {
   command: CommandDef<S>;
@@ -34,11 +45,7 @@ export interface CommandContext<S extends ArgsSchema, Data = unknown, Root = unk
   args: output<S>;
   /** Named options parsed for the root command. Positional arguments are omitted. */
   rootArgs: Root;
-  input: {
-    argv: string[];
-    unknown: string[];
-    passthrough: string[];
-  };
+  rawArgs: RawArgs;
   output: Output;
   logger: Logger;
   prompt: Prompter;
@@ -72,7 +79,7 @@ export interface CommandDef<
   version?: string;
   description?: string;
   hidden?: boolean;
-  /** Keep unknown options and excess positionals in input.unknown. Inherits from the parent; defaults to false. */
+  /** Keep unknown options and excess positionals in rawArgs.unknown. Inherits from the parent; defaults to false. */
   allowUnknownArgs?: boolean;
   args?: S;
   /** Root schema this command reads. Omit it to type `ctx.rootArgs` as `unknown`. */
@@ -94,6 +101,23 @@ export interface NamedCommandDef<
 > extends CommandDef<S, Children, Data, Root> {
   name: string;
 }
+
+/**
+ * Root type accepted by `runCommand`, `runMain`, `runTestCommand`, and `explainCommand`.
+ * A named command without `rootArgs` is assignable. One that sets `rootArgs` is not.
+ * Annotate roots with this type rather than `NamedCommandDef`, whose `rootArgs` may be set.
+ */
+export type RootCommandDef<
+  S extends ArgsSchema = EmptyArgs,
+  Children extends Record<string, AnyCommandDef> = Record<string, AnyCommandDef>,
+  Data = unknown,
+  Root = unknown,
+> = NamedCommandDef<S, Children, Data, Root> & {
+  rootArgs?: undefined;
+  // Intersections are compared structurally, where the method `run` is bivariant.
+  // This property form checks `Root` strictly, as the `in Root` annotation intends.
+  run?: (context: CommandContext<any, any, Root>) => unknown;
+};
 
 export type AnyCommandDef = CommandDef<ArgsSchema, Record<string, any>, any, any>;
 
@@ -173,14 +197,22 @@ export interface DefineCommand<Data> {
     Name extends string | undefined = undefined,
   >(
     def: WithRootArgs<S, Children, Data, RootSchema, Name>,
-  ): NoInfer<DefinedCommand<S, Children, Data, BubbledRoot<RootSchema, Children>, Name>>;
+  ): NoInfer<
+    DefinedCommand<S, Children, Data, BubbledRoot<RootSchema, Children>, Name> & {
+      rootArgs: RootSchema;
+    }
+  >;
   <
     S extends ArgsSchema = EmptyArgs,
     Children extends Record<string, ChildCommand<Data>> = {},
     Name extends string | undefined = undefined,
   >(
     def: WithoutRootArgs<S, Children, Data, Name>,
-  ): NoInfer<DefinedCommand<S, Children, Data, BubbledRoot<undefined, Children>, Name>>;
+  ): NoInfer<
+    DefinedCommand<S, Children, Data, BubbledRoot<undefined, Children>, Name> & {
+      rootArgs?: undefined;
+    }
+  >;
 }
 
 const COMMAND_NAME_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
@@ -323,6 +355,20 @@ function validateArgsSchema(
   return positionals;
 }
 
+function assertHybridArgsConstraint(command: AnyCommandDef, hasPositionals: boolean): void {
+  if (
+    command.args &&
+    hasPositionals &&
+    command.subCommands &&
+    Object.keys(command.subCommands).length > 0 &&
+    schemaCarriesConstraint(command.args)
+  ) {
+    throw new TypeError(
+      "A command with both positional arguments and subcommands cannot use object-level schema checks or transforms",
+    );
+  }
+}
+
 function validateCommand(def: AnyCommandDef): AnyCommandDef {
   if (def.name !== undefined) {
     assertValidCommandName(def.name, "Command name");
@@ -337,9 +383,7 @@ function validateCommand(def: AnyCommandDef): AnyCommandDef {
   }
   if (def.args) {
     const positionals = validateArgsSchema(def.args);
-    if (positionals && def.subCommands && Object.keys(def.subCommands).length > 0) {
-      throw new TypeError("A command cannot define both positional arguments and subcommands");
-    }
+    assertHybridArgsConstraint(def, Boolean(positionals));
   }
   if (def.rootArgs !== undefined) {
     validateArgsSchema(def.rootArgs, "rootArgs");
@@ -373,7 +417,11 @@ function namedOptionKeys(schema: ArgsSchema | undefined): readonly string[] {
   return Object.keys(schemaShape(schema)).filter((key) => key !== POSITIONALS_KEY);
 }
 
-/** Check a root command tree before it runs. `describeCommandTree` does not call this. */
+/**
+ * Check a root command tree before it runs.
+ * `runCommand`, `runMain`, `runTestCommand`, `explainCommand`, and `describeCommandTree` call this.
+ * `summarizeUsage`, `renderUsage`, and `showUsage` do not, so they accept partial trees.
+ */
 export function assertRootCommandTree(root: AnyCommandDef): void {
   if (root.name === undefined) {
     throw new TypeError("The root command must define a name");
@@ -385,6 +433,9 @@ export function assertRootCommandTree(root: AnyCommandDef): void {
   const rootFlags = new Set(optionFlags(root));
   const rootKeys = new Set(namedOptionKeys(root.args));
   const visit = (command: AnyCommandDef, path: readonly string[]): void => {
+    if (command.args) {
+      assertHybridArgsConstraint(command, Boolean(readPositionals(schemaShape(command.args))));
+    }
     if (path.length > 0) {
       const label = commandLabel(path, command);
       for (const flag of optionFlags(command)) {

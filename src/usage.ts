@@ -1,7 +1,13 @@
-import { resolveCommandPath, type AnyCommandDef } from "./command.ts";
+import {
+  assertRootCommandTree,
+  resolveCommandPath,
+  type AnyCommandDef,
+  type RootCommandDef,
+} from "./command.ts";
 import { commandEnvPath, optionEnvNames } from "./environment.ts";
 import { summarizeErrors } from "./errors.ts";
 import { aliasList, kebabCase } from "./options.ts";
+import { createPrettyPrinter } from "./pretty.ts";
 import type { Printer, PrintStream } from "./printer.ts";
 import {
   namedOptionForm,
@@ -11,6 +17,7 @@ import {
   readPositionals,
   schemaCarriesConstraint,
   schemaShape,
+  type ArgsSchema,
   type InputValueType,
 } from "./schema.ts";
 
@@ -123,7 +130,7 @@ export interface UsageSummary {
  * One command and its descendants.
  *
  * `commandPath` is empty at the command passed to `describeCommandTree`.
- * Each child appends its subcommand key, which can differ from `name`.
+ * Each child appends its subcommand key, which is also its `name`.
  * Hidden commands stay in `commands` with `hidden: true`.
  * Arguments after `--` are passthrough for every command and are not a field here.
  * `opaque` is true when the args object itself has a check, refinement, or transform.
@@ -270,7 +277,7 @@ function describeLevel(
   const commands = Object.entries(command.subCommands ?? {}).map(([key, child]) =>
     describeLevel(child, [...commandPath, key], rootName, allowUnknownArgs),
   );
-  const name = command.name ?? commandPath.at(-1);
+  const name = commandPath.length > 0 ? commandPath.at(-1) : command.name;
   return {
     ...describeCommand(command, commandEnvPath(rootName, commandPath), name),
     allowUnknownArgs,
@@ -282,9 +289,13 @@ function describeLevel(
 /**
  * Describe `root` and every nested subcommand.
  * The passed command is the root. `commandPath` is `[]`, and environment names are derived from that command.
+ * It validates the root tree like `runCommand` and throws `TypeError` for a broken one.
  * This does not call `run`, does not mutate `root`, and does not reject duplicate environment names.
  */
-export function describeCommandTree(root: AnyCommandDef): CommandTreeNode {
+export function describeCommandTree(
+  root: RootCommandDef<ArgsSchema, Record<string, any>, any, any>,
+): CommandTreeNode {
+  assertRootCommandTree(root);
   return describeLevel(root, [], root.name);
 }
 
@@ -293,24 +304,27 @@ export interface UsageOptions {
   readonly commandPath?: readonly string[];
 }
 
-/** Build a serializable help summary without retaining command or schema objects. */
+/**
+ * Build a serializable help summary without retaining command or schema objects.
+ * It does not validate the command tree.
+ */
 export function summarizeUsage(root: AnyCommandDef, options?: UsageOptions): UsageSummary {
   const commandPath = options?.commandPath ?? [];
   const { command, unknownToken } = resolveCommandPath(root, commandPath);
   if (unknownToken === "") throw new TypeError("Command path contains an empty segment");
   if (unknownToken !== undefined) throw new TypeError(`Unknown command \`${unknownToken}\``);
-  const name = command.name ?? commandPath.at(-1);
+  const name = commandPath.length > 0 ? commandPath.at(-1) : command.name;
   const described = describeCommand(command, commandEnvPath(root.name, commandPath), name);
-  const syntax = described.arguments.map((argument) =>
+  const argSyntax = described.arguments.map((argument) =>
     argument.variadic
       ? `[${argument.name}...]`
       : argument.required
         ? `<${argument.name}>`
         : `[${argument.name}]`,
   );
-  if (command.subCommands && Object.keys(command.subCommands).length > 0) {
-    syntax.push(command.run ? "[COMMAND]" : "<COMMAND>");
-  }
+  const hasSubCommands = Boolean(
+    command.subCommands && Object.keys(command.subCommands).length > 0,
+  );
   const commands = Object.entries(command.subCommands ?? {})
     .filter(([, child]) => !child.hidden)
     .map(([name, child]) => ({
@@ -319,12 +333,20 @@ export function summarizeUsage(root: AnyCommandDef, options?: UsageOptions): Usa
     }));
   const title = heading(command, name);
   const invocation = [root.name ?? "command", ...commandPath].join(" ");
+  let synopsisTail = "";
+  if (argSyntax.length > 0 && hasSubCommands) {
+    synopsisTail = ` ${argSyntax.join(" ")} | <COMMAND>`;
+  } else if (argSyntax.length > 0) {
+    synopsisTail = ` ${argSyntax.join(" ")}`;
+  } else if (hasSubCommands) {
+    synopsisTail = ` ${command.run ? "[COMMAND]" : "<COMMAND>"}`;
+  }
   return {
     name: described.name,
     ...(title === undefined ? {} : { heading: title }),
     ...(described.version === undefined ? {} : { version: described.version }),
     ...(described.description === undefined ? {} : { description: described.description }),
-    synopsis: `${invocation} [OPTIONS]${syntax.length ? ` ${syntax.join(" ")}` : ""}`,
+    synopsis: `${invocation} [OPTIONS]${synopsisTail}`,
     arguments: described.arguments,
     options: described.options,
     rootOptions:
@@ -383,23 +405,29 @@ function formatUsage(summary: UsageSummary): string {
 }
 
 export interface ShowUsageOptions extends UsageOptions {
-  printer: Printer;
+  /** Defaults to the built-in pretty printer on process stdout and stderr. */
+  printer?: Printer;
   stream?: PrintStream;
 }
 
-/** Generate usage text without writing to stdout or stderr. */
+/** Generate usage text without writing to stdout or stderr. It does not validate the command tree. */
 export function renderUsage(command: AnyCommandDef, options?: UsageOptions): string {
   return formatUsage(summarizeUsage(command, options));
 }
 
-/** Generate a usage event and await its printer. */
-export async function showUsage(command: AnyCommandDef, options: ShowUsageOptions): Promise<void> {
+/**
+ * Generate a usage event and await its printer.
+ * Omit `printer` to print with `createPrettyPrinter()`.
+ * It does not validate the command tree, so it accepts a partial tree.
+ */
+export async function showUsage(command: AnyCommandDef, options?: ShowUsageOptions): Promise<void> {
   const usage = summarizeUsage(command, options);
   const text = formatUsage(usage);
-  return options.printer.print({
+  const printer = options?.printer ?? createPrettyPrinter();
+  return printer.print({
     type: "usage",
     usage,
     text,
-    stream: options.stream ?? "stdout",
+    stream: options?.stream ?? "stdout",
   });
 }

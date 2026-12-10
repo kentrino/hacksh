@@ -8,12 +8,25 @@ import {
   summarizeUsage,
   runCommand,
   type CommandTreeNode,
+  type HackshError,
   type InputValueType,
   type UsageArgumentSummary,
   type UsageOptionSummary,
 } from "./index.ts";
 import type { PrintEvent, UsagePrintEvent } from "./printer-api.ts";
 import { resolveCommandRoute } from "./run.ts";
+
+/** Run with `onError` and reject with the reported `HackshError`, so assertions can read it. */
+async function reported(
+  invoke: (onError: (error: HackshError) => void) => Promise<number>,
+): Promise<number> {
+  let reportedError: HackshError | undefined;
+  const exitCode = await invoke((error) => {
+    reportedError = error;
+  });
+  if (reportedError !== undefined) throw reportedError;
+  return exitCode;
+}
 
 type ShapeCase = {
   valueType?: InputValueType;
@@ -43,6 +56,25 @@ function expectShape(
 }
 
 describe("describeCommandTree", () => {
+  it("rejects broken root trees with the same TypeError as runCommand", () => {
+    const nameless = defineCommand({});
+    // @ts-expect-error the root command must define a name
+    expect(() => describeCommandTree(nameless)).toThrow(TypeError);
+
+    const withRootArgs = defineCommand({ name: "tool", rootArgs: z.object({ v: z.string() }) });
+    // @ts-expect-error the root command cannot define rootArgs
+    expect(() => describeCommandTree(withRootArgs)).toThrow(TypeError);
+
+    const child = defineCommand({ args: z.object({ verbose: z.boolean().optional() }) });
+    const colliding = defineCommand({
+      name: "tool",
+      args: z.object({ verbose: z.boolean().optional() }),
+      subCommands: { child },
+    });
+    expect(() => describeCommandTree(colliding)).toThrow(TypeError);
+    expect(() => summarizeUsage(colliding)).not.toThrow();
+  });
+
   it("exports the tree and the summary types from the package entry", () => {
     expectTypeOf(describeCommandTree).returns.toEqualTypeOf<CommandTreeNode>();
     expectTypeOf<UsageOptionSummary["opaque"]>().toEqualTypeOf<boolean>();
@@ -85,7 +117,7 @@ describe("describeCommandTree", () => {
       allowUnknownArgs: true,
       opaque: false,
     });
-    expect(tree.commands.map((command) => command.name)).toEqual(["hidden", "display-name"]);
+    expect(tree.commands.map((command) => command.name)).toEqual(["hidden", "visible"]);
     expect(tree.commands[0]).toMatchObject({
       name: "hidden",
       commandPath: ["hidden"],
@@ -95,7 +127,7 @@ describe("describeCommandTree", () => {
     });
     const visible = tree.commands[1]!;
     expect(visible).toMatchObject({
-      name: "display-name",
+      name: "visible",
       commandPath: ["visible"],
       allowUnknownArgs: true,
       runnable: false,
@@ -120,6 +152,31 @@ describe("describeCommandTree", () => {
     expect(summarizeUsage(root).commands).toEqual([{ name: "visible" }]);
     expect(summarizeUsage(root).arguments).toEqual(tree.arguments);
     expect(summarizeUsage(root).options).toEqual(tree.options);
+  });
+
+  it("identifies a subcommand by its key, not by its name", () => {
+    const root = defineCommand({
+      name: "tool",
+      subCommands: {
+        deploy: defineCommand({
+          name: "publish",
+          version: "2.0.0",
+          description: "Ship it",
+          subCommands: { run: defineCommand({ name: "other" }) },
+        }),
+      },
+    });
+
+    const tree = describeCommandTree(root);
+    expect(tree.name).toBe("tool");
+    expect(tree.commands[0]?.name).toBe("deploy");
+    expect(tree.commands[0]?.commands[0]?.name).toBe("run");
+
+    const summary = summarizeUsage(root, { commandPath: ["deploy"] });
+    expect(summary.name).toBe("deploy");
+    expect(summary.heading).toBe("Ship it (deploy v2.0.0)");
+    expect(summarizeUsage(root, { commandPath: ["deploy", "run"] }).name).toBe("run");
+    expect(summarizeUsage(root).name).toBe("tool");
   });
 
   it("uses the same argument and option summaries as help, and filters hidden children only there", () => {
@@ -202,7 +259,7 @@ describe("describeCommandTree", () => {
     });
     const nested = describeCommandTree(root).commands[0]!.commands[0]!;
     expect(nested.commandPath).toEqual(["db", "run-migrations"]);
-    expect(nested.name).toBe("display-name");
+    expect(nested.name).toBe("run-migrations");
     expect(nested.options[0]).toMatchObject({
       name: "max-retries",
       valueType: "number",
@@ -260,7 +317,10 @@ describe("describeCommandTree", () => {
       ),
     ];
     for (const args of cases) {
-      const node = describeCommandTree(defineCommand({ name: "tool", args: args as never }));
+      const node = describeCommandTree({
+        name: "tool",
+        args: args as never,
+      });
       expect(node.opaque).toBe(true);
       expect(node.options[0]).toMatchObject({ valueType: "string", opaque: false });
     }
@@ -462,7 +522,9 @@ describe("resolveCommandRoute", () => {
     expect(rootRoute.commandPath).toEqual([]);
     expect(rootRoute.unknownToken).toBe("missing");
     expect(rootRoute.candidates).toEqual(["hidden", "db"]);
-    await expect(runCommand(root, ["missing"])).rejects.toMatchObject({
+    await expect(
+      reported((onError) => runCommand(root, ["missing"], { onError })),
+    ).rejects.toMatchObject({
       message: "Unknown command `missing`",
       command: root,
     });

@@ -27,7 +27,7 @@ async function verifyPhaseTwo(label, phaseCommand) {
   ]) {
     if (!usage.includes(expected)) throw new Error(label + " help omitted " + expected + "\\n" + usage);
   }
-  const parsed = await parseArgs(phaseCommand, [
+  const { args: parsed } = await parseArgs(phaseCommand, [
     "fast",
     "txt",
     "md",
@@ -41,7 +41,7 @@ async function verifyPhaseTwo(label, phaseCommand) {
   ) {
     throw new Error(label + " combined phase 2 parse failed: " + JSON.stringify(parsed));
   }
-  const explicitTrue = await parseArgs(phaseCommand, ["safe", "--enabled=true"]);
+  const { args: explicitTrue } = await parseArgs(phaseCommand, ["safe", "--enabled=true"]);
   if (explicitTrue.enabled !== true || explicitTrue.positionals.join(",") !== "safe") {
     throw new Error(label + " explicit true or empty variadic failed");
   }
@@ -110,8 +110,8 @@ const legacyCommand = defineCommand({
     repo: z.string().optional().meta({ alias: ["R", "Q"] }),
     positionals: z.array(z.string().transform((value) => value.toUpperCase())),
   }),
-  run({ command, args, input }) {
-    console.log(JSON.stringify({ command: command.name, args, input }));
+  run({ command, args, rawArgs }) {
+    console.log(JSON.stringify({ command: command.name, args, rawArgs }));
   },
 });
 function terminalCommand(flavor, args) {
@@ -268,7 +268,7 @@ const miniCommand = defineCommand({
     positionals: mini.optional(mini.array(mini.string())),
   }),
 });
-const miniArgs = await parseArgs(miniCommand, ["one", "two"]);
+const { args: miniArgs } = await parseArgs(miniCommand, ["one", "two"]);
 if (miniArgs.value !== "mini" || miniArgs.positionals?.join(",") !== "one,two") {
   throw new Error("zod/mini variadic parseArgs failed");
 }
@@ -433,6 +433,8 @@ import {
   type HackshValidationErrorOptions,
   type LogDestination,
   type LogLevel,
+  type ParseArgsResult,
+  type RawArgs,
   type StdinIssueSummary,
   type UsageErrorRoute,
   type UsageSummary,
@@ -500,10 +502,12 @@ const schema = z.object({
 const command = defineCommand({
   name: "packed-consumer",
   args: schema,
-  run({ command, args, input, renderUsage }) {
+  run({ command, args, rawArgs, renderUsage }) {
     const same: CommandDef<typeof schema> = command;
     const help: string = renderUsage();
-    const channels: { argv: string[]; unknown: string[]; passthrough: string[] } = input;
+    const channels: RawArgs = rawArgs;
+    const channelShape: { argv: string[]; unknown: string[]; passthrough: string[] } = channels;
+    void channelShape;
     void channels;
     const output: {
       positionals: ["fast" | "safe", ...string[]];
@@ -571,11 +575,18 @@ const reported: Promise<void> = runMain(failure, {
     }
   },
 });
+const reportedExitCode: Promise<number> = runCommand(failure, [], {
+  onError(error) {
+    const expected: HackshError = error;
+    void expected;
+  },
+});
 void [
   commandResult, numericResult, routedResult, voidResult, asyncVoidResult,
   numericExact, routedExact, voidExact, asyncVoidExact, typedCommand, asyncTypedCommand, typedRoot, reported,
+  reportedExitCode,
 ];
-const parsed: Promise<z.output<typeof schema>> = parseArgs(command, [
+const parsed: Promise<ParseArgsResult<typeof schema>> = parseArgs(command, [
   "fast",
   "--count",
   "2",
@@ -597,8 +608,11 @@ const miniCommand = defineCommand({
   args: miniSchema,
 });
 const miniParsed: Promise<{
-  positionals: ["fast" | "safe", ...string[]];
-  enabled: boolean;
+  args: {
+    positionals: ["fast" | "safe", ...string[]];
+    enabled: boolean;
+  };
+  rawArgs: RawArgs;
 }> = parseArgs(miniCommand, ["fast", "one"]);
 const hiddenSchema = z.object({
   mode: z.enum(["fast", "safe"]),
