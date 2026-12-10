@@ -61,16 +61,23 @@ describe("real process behavior", () => {
     expect(result.stderr).toBe("");
   });
 
-  it("leaves an invalid returned exit status to the runtime", () => {
-    const result = spawnSync(
-      process.execPath,
-      ["src/fixtures/exit-cli.ts", "--count", "3", "--exit-code", "1.5"],
-      { encoding: "utf8" },
-    );
+  it("reports an invalid returned exit status and exits with 1", () => {
+    const argv = ["src/fixtures/exit-cli.ts", "--count", "3", "--exit-code", "1.5"];
+    const result = spawnSync(process.execPath, argv, { encoding: "utf8" });
     expect(result.status).toBe(1);
     expect(result.stdout).toBe("3\n");
-    expect(result.stderr).toMatch(/^TypeError:/m);
+    expect(result.stderr).toContain("Exit code must be an integer from 0 to 255");
+    expect(result.stderr).not.toMatch(/^TypeError:/m);
+    expect(result.stderr).not.toMatch(/^\s+at /m);
     expect(result.stderr).not.toContain("USAGE");
+
+    const debug = spawnSync(process.execPath, argv, {
+      encoding: "utf8",
+      env: { ...process.env, EXIT_FIXTURE_LOG_LEVEL: "debug" },
+    });
+    expect(debug.status).toBe(1);
+    expect(debug.stderr).toContain("TypeError: Exit code must be an integer from 0 to 255");
+    expect(debug.stderr).toMatch(/^.*\s+at /m);
   });
 
   it("prints help to stdout and exits zero", () => {

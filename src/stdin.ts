@@ -310,7 +310,10 @@ class StdinController implements Stdin {
       throw new HackshStdinError("Standard input has already been read", { reason: "consumed" });
     }
     if (this.isTTY && options?.allowTTY !== true) {
-      throw new HackshStdinError("Cannot read standard input from a terminal", { reason: "tty" });
+      throw new HackshStdinError(
+        "Standard input is a terminal; pipe or redirect input to this command (for example `cat file | <command>` or `<command> < file`)",
+        { reason: "tty" },
+      );
     }
     if (this.#signal.aborted) {
       throw aborted(this.#signal);

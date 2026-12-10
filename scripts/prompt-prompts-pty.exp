@@ -4,8 +4,14 @@ set timeout 5
 set node [lindex $argv 0]
 set fixture [lindex $argv 1]
 set mode [lindex $argv 2]
+# Optional: redirect the command's stdout to this file, leaving stdin and stderr on the terminal.
+set stdoutFile [lindex $argv 3]
 
-spawn -noecho /bin/sh -c {stty columns 20; exec "$@"} prompt-probe env NODE_NO_WARNINGS=1 NO_COLOR=1 $node --experimental-strip-types $fixture $mode
+if {$stdoutFile eq ""} {
+  spawn -noecho /bin/sh -c {stty columns 20; exec "$@"} prompt-probe env NODE_NO_WARNINGS=1 NO_COLOR=1 $node --experimental-strip-types $fixture $mode
+} else {
+  spawn -noecho /bin/sh -c {stty columns 20; out="$1"; shift; exec "$@" > "$out"} prompt-probe $stdoutFile env NODE_NO_WARNINGS=1 NO_COLOR=1 $node --experimental-strip-types $fixture $mode
+}
 if {$mode eq "flow"} {
   expect "Environment"
   send "\033\[B\r"

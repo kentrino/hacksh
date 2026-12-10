@@ -44,7 +44,15 @@ import {
   type ShowUsageOptions,
   type UsageOptionSummary,
 } from "./index.ts";
-import type { AutocompleteOptions, Prompter, SelectOption, SelectOptions } from "./index.ts";
+import type {
+  AutocompleteOptions,
+  HackshPromptError as HackshPromptErrorType,
+  NonInteractiveReason,
+  Prompter,
+  SelectOption,
+  SelectOptions,
+  WaitOptions,
+} from "./index.ts";
 import type { EmptyArgs } from "./schema.ts";
 import {
   createPrettyPrinter,
@@ -66,8 +74,11 @@ import {
   type TerminalInput,
   type TerminalMode,
   type TerminalOutput,
+  type WaitPrintEvent,
+  type WaitState,
+  type NonInteractiveReason as PrinterNonInteractiveReason,
 } from "./printer-api.ts";
-import { runTestCommand } from "./testing.ts";
+import { createStubPrompter, runTestCommand, type StubPrompter } from "./testing.ts";
 
 describe("argument metadata types", () => {
   it("types alias, env, and valueName without closing other metadata keys", () => {
@@ -509,7 +520,7 @@ describe("readonly argv", () => {
 describe("public logger API", () => {
   it("infers logger types on the command context and print event", () => {
     defineCommand({
-      run({ logger, output, prompt }) {
+      run({ logger, output, prompt, wait }) {
         expectTypeOf(output).toEqualTypeOf<Output>();
         expectTypeOf<Output["print"]>().toEqualTypeOf<(text: string) => void>();
         expectTypeOf<Output["println"]>().toEqualTypeOf<(text?: string) => void>();
@@ -548,15 +559,20 @@ describe("public logger API", () => {
         >().toEqualTypeOf<never>();
         expectTypeOf(prompt.confirm({ message: "Continue?" })).toEqualTypeOf<Promise<boolean>>();
         expectTypeOf(prompt.text({ message: "Name" })).toEqualTypeOf<Promise<string>>();
-        expectTypeOf(
-          prompt.wait(async () => ({ count: 3 }), { message: "Counting" }),
-        ).toEqualTypeOf<Promise<{ count: number }>>();
+        expectTypeOf(wait(async () => ({ count: 3 }), { message: "Counting" })).toEqualTypeOf<
+          Promise<{ count: number }>
+        >();
         const work = () => "ready" as const;
-        expectTypeOf(prompt.wait(work, { message: "Loading" })).toEqualTypeOf<Promise<"ready">>();
+        expectTypeOf(wait(work, { message: "Loading" })).toEqualTypeOf<Promise<"ready">>();
+        expectTypeOf(wait).parameter(1).toEqualTypeOf<WaitOptions>();
         // @ts-expect-error wait requires an options argument
-        void prompt.wait(work);
+        void wait(work);
         // @ts-expect-error wait options require a message
-        void prompt.wait(work, {});
+        void wait(work, {});
+        expectTypeOf<Extract<keyof Prompter, "wait">>().toEqualTypeOf<never>();
+        expectTypeOf<Extract<keyof StubPrompter, "wait">>().toEqualTypeOf<never>();
+        // @ts-expect-error wait is not a prompt
+        void createStubPrompter().wait;
       },
     });
 
@@ -593,7 +609,16 @@ describe("public logger API", () => {
     void bothDest;
     expectTypeOf<LogKind>().toEqualTypeOf<"message" | "step" | "success">();
     expectTypeOf<HackshErrorKind>().toEqualTypeOf<
-      "config" | "error" | "exec" | "exit" | "prompt" | "stdin" | "usage" | "validation" | "thrown"
+      | "config"
+      | "error"
+      | "exec"
+      | "exit"
+      | "prompt"
+      | "stdin"
+      | "usage"
+      | "validation"
+      | "thrown"
+      | "unexpected"
     >();
     expectTypeOf<LogPrintEvent["record"]>().toEqualTypeOf<LogRecord>();
     expectTypeOf<PromptPrintEvent>().toMatchTypeOf<PrintEvent>();
@@ -612,11 +637,22 @@ describe("public logger API", () => {
         expectTypeOf(state.value).toEqualTypeOf<string | undefined>();
         expectTypeOf(state.query).toEqualTypeOf<string>();
         expectTypeOf(state.phase).toEqualTypeOf<"input" | "select">();
-      } else if (state.kind === "wait") {
-        expectTypeOf(state.frame).toEqualTypeOf<number | undefined>();
       } else expectTypeOf(state.value).toEqualTypeOf<string>();
     };
     expectTypeOf(inspectPrompt).toBeFunction();
+    expectTypeOf<PromptState["kind"]>().toEqualTypeOf<
+      "select" | "confirm" | "text" | "autocomplete"
+    >();
+    expectTypeOf<WaitPrintEvent>().toMatchTypeOf<PrintEvent>();
+    expectTypeOf<WaitPrintEvent>().toEqualTypeOf<{ type: "wait"; wait: WaitState }>();
+    expectTypeOf<WaitState["frame"]>().toEqualTypeOf<number | undefined>();
+    expectTypeOf<WaitState["end"]>().toEqualTypeOf<"done" | "vanish" | undefined>();
+    expectTypeOf<WaitState["failed"]>().toEqualTypeOf<true | undefined>();
+    expectTypeOf<NonInteractiveReason>().toEqualTypeOf<PrinterNonInteractiveReason>();
+    expectTypeOf<NonInteractiveReason>().toEqualTypeOf<"ci" | "stdin-not-tty" | "stderr-not-tty">();
+    expectTypeOf<HackshPromptErrorType["nonInteractiveReason"]>().toEqualTypeOf<
+      NonInteractiveReason | undefined
+    >();
     expectTypeOf(
       new HackshPromptError("no", {
         reason: "cancelled",
@@ -923,6 +959,7 @@ describe("public usage API", () => {
         options: [],
         rootOptions: [],
         commands: [],
+        builtins: [{ name: "help", flags: ["-h", "--help"], description: "Show help" }],
       });
     }
   });
@@ -930,6 +967,7 @@ describe("public usage API", () => {
   it("exposes terminal mode separately from printer and run options", () => {
     expectTypeOf<TerminalMode>().toEqualTypeOf<{
       readonly interactive: boolean;
+      readonly nonInteractiveReason?: "ci" | "stdin-not-tty" | "stderr-not-tty";
       readonly color: { stdout: boolean; stderr: boolean };
     }>();
     expectTypeOf<ResolveTerminalModeOptions>().toEqualTypeOf<{
@@ -955,7 +993,7 @@ describe("public usage API", () => {
       color?: boolean | { stdout: boolean; stderr: boolean };
       symbols?: "unicode" | "ascii";
       stdout?: TerminalOutput;
-      stderr?: { write(text: string): unknown };
+      stderr?: TerminalOutput;
     }>();
     expectTypeOf(createPrettyPrinter)
       .parameter(0)
@@ -1189,7 +1227,7 @@ describe("public usage API", () => {
     const usage = renderUsage(command);
     expect(usage).toContain("USAGE copy [OPTIONS] <DESTINATION> [FILES...]");
     expect(usage).toContain("FILES...  Input files");
-    expect(usage).not.toContain("OPTIONS\n");
+    expect(usage).toContain("OPTIONS\n\n  -h, --help  Show help");
     expect(usage).not.toContain("--positionals");
   });
 

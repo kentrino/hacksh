@@ -36,4 +36,4 @@ What a reader of the README and the call site predicts, compared with the curren
 - `src/parser.ts` — built-in flag and boolean parsing
 - `src/pretty.ts` — help rendering
 - `docs/issues/closed/0008-machine-readable-definition/issue.md`
-- `docs/issues/open/0054-implicit-version-flag/issue.md`
+- `docs/issues/closed/0054-implicit-version-flag/issue.md`

@@ -5,6 +5,7 @@ import type { Logger } from "./logger.ts";
 import type { AppPaths } from "./paths.ts";
 import type { Printer, PrintStream } from "./printer.ts";
 import type { Prompter } from "./prompts.ts";
+import type { WaitOptions } from "./wait.ts";
 import type { Stdin } from "./stdin.ts";
 import { aliasList, kebabCase } from "./options.ts";
 import {
@@ -49,6 +50,11 @@ export interface CommandContext<S extends ArgsSchema, Data = unknown, Root = unk
   output: Output;
   logger: Logger;
   prompt: Prompter;
+  /**
+   * Show `options.message` on stderr while `work` runs and resolve with its result.
+   * Non-interactive invocations run `work` without animation.
+   */
+  wait: <T>(work: () => T | Promise<T>, options: WaitOptions) => Promise<T>;
   exec: Exec;
   stdin: Stdin;
   signal: AbortSignal;
@@ -76,6 +82,14 @@ export interface CommandDef<
   in Root = unknown,
 > {
   name?: string;
+  /**
+   * On the root command, enables `--version` (and `-v` unless a user option claims the alias `v`).
+   * Without it, `--version` is an unknown option.
+   * A string other than `"auto"` is printed as is.
+   * `"auto"` reads `version` from the nearest `package.json` above the real path of `process.argv[1]`.
+   * Only that one file is read, and an `Error` is thrown when it is missing, unreadable, not JSON, or has no string `version`.
+   * On a subcommand, this only appears in the help heading and does not enable `--version`.
+   */
   version?: string;
   description?: string;
   hidden?: boolean;

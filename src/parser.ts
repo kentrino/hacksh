@@ -13,8 +13,11 @@ import {
   type ValidationIssue,
   type ValidationIssueReason,
 } from "./errors.ts";
-import { aliasList, kebabCase } from "./options.ts";
+import { aliasList, BOOLEAN_SPELLINGS, kebabCase, parseBooleanValue } from "./options.ts";
+
+const booleanMessage = `expects ${BOOLEAN_SPELLINGS.join(", ")}`;
 import type { ResolvedCandidate, ResolvedField, ValueSource } from "./provenance.ts";
+import type { UsageBuiltinFlagSummary } from "./usage.ts";
 import {
   namedOptionForm,
   omitPositionals,
@@ -127,6 +130,27 @@ function optionModel(command: AnyCommandDef): OptionModel {
   return { definitions, parserOptions, aliases: allAliases };
 }
 
+/**
+ * Built-in flags that the parser recognizes for `command`.
+ * Help always appears. Version appears only when `options.version` is true.
+ * A short form is omitted when an option of `command` or of a visible ancestor claims that alias.
+ */
+export function builtinFlags(
+  command: AnyCommandDef,
+  options: { version: boolean; ancestors?: readonly AnyCommandDef[] },
+): readonly UsageBuiltinFlagSummary[] {
+  const { aliases } = modelWithAncestors(command, options.ancestors ?? []);
+  const flags = (short: string, long: string) =>
+    aliases.has(short) ? [`--${long}`] : [`-${short}`, `--${long}`];
+  const builtins: UsageBuiltinFlagSummary[] = [
+    { name: "help", flags: flags("h", "help"), description: "Show help" },
+  ];
+  if (options.version) {
+    builtins.push({ name: "version", flags: flags("v", "version"), description: "Show version" });
+  }
+  return builtins;
+}
+
 function modelWithAncestors(
   command: AnyCommandDef,
   ancestors: readonly AnyCommandDef[],
@@ -231,12 +255,21 @@ function displayName(command: AnyCommandDef, path: readonly PropertyKey[]): stri
   return positionals.rest ? `<${positionals.rest.label}...>` : "arguments";
 }
 
+/**
+ * Split `rawArgs` into tokens for `command`.
+ * `acceptVersion` makes `--version` (and `-v` unless claimed) a built-in flag. Only the root segment of a root with `version` passes true.
+ */
 export function tokenizeCommandArgs(
   command: AnyCommandDef,
   rawArgs: readonly string[],
   ancestors: readonly AnyCommandDef[] = [],
+  acceptVersion = false,
 ): TokenizedCommandArgs {
   const model = modelWithAncestors(command, ancestors);
+  const builtinNames = new Map<string, UsageBuiltinFlagSummary["name"]>();
+  for (const builtin of builtinFlags(command, { version: acceptVersion, ancestors })) {
+    for (const flag of builtin.flags) builtinNames.set(flag, builtin.name);
+  }
   const separator = rawArgs.indexOf("--");
   const beforeSeparator = separator === -1 ? [...rawArgs] : rawArgs.slice(0, separator);
   const passthrough = separator === -1 ? [] : rawArgs.slice(separator + 1);
@@ -277,15 +310,12 @@ export function tokenizeCommandArgs(
       continue;
     }
     if (token.kind !== "option") continue;
-    const isHelp =
-      token.rawName === "--help" || (token.rawName === "-h" && !model.aliases.has("h"));
-    const isVersion =
-      token.rawName === "--version" || (token.rawName === "-v" && !model.aliases.has("v"));
-    if (isHelp) {
+    const builtin = builtinNames.get(token.rawName);
+    if (builtin === "help") {
       help = true;
       helpIndex ??= token.index;
     }
-    if (isVersion) {
+    if (builtin === "version") {
       version = true;
       versionIndex ??= token.index;
     }
@@ -326,14 +356,14 @@ export function tokenizeCommandArgs(
         } else if (negativeIndexes.has(token.index)) {
           value = false;
         } else if (token.inlineValue) {
-          if (token.value === "true") value = true;
-          else if (token.value === "false") value = false;
+          const parsedBoolean = parseBooleanValue(token.value ?? "");
+          if (parsedBoolean !== undefined) value = parsedBoolean;
           else {
             issues.push({
               index: token.index,
               issue: {
                 arg: token.rawName,
-                message: "expects true or false",
+                message: booleanMessage,
                 reason: "invalid-boolean",
                 option: definition.kebabName,
               },
@@ -798,8 +828,9 @@ export function resolveArgLayers(
       const value = readEnvValue(env, envName);
       if (value === undefined) continue;
       const takesValue = readArgInfo(shape[key]!).takesValue;
-      const valid = takesValue || value === "true" || value === "false";
-      const parsed = takesValue ? value : value === "true";
+      const parsedBoolean = takesValue ? undefined : parseBooleanValue(value);
+      const valid = takesValue || parsedBoolean !== undefined;
+      const parsed = takesValue ? value : parsedBoolean;
       const candidates = candidatesByKey.get(key) ?? [];
       candidates.push(candidate({ kind: "env", name: envName }, valid ? parsed : value, true));
       candidatesByKey.set(key, candidates);
@@ -807,7 +838,7 @@ export function resolveArgLayers(
       if (!valid) {
         environmentIssues.push({
           arg: envName,
-          message: "expects true or false",
+          message: booleanMessage,
           reason: "invalid-boolean",
           option: kebabCase(key),
           env: envName,

@@ -90,7 +90,7 @@ await describe("hacksh examples", async () => {
     );
     assert.deepEqual(jsonEvent?.data, {
       status: "succeeded",
-      redactedArgs: ["-e", exec.calls[0]?.args?.[1], "***"],
+      redactedArgs: ["-e", exec.calls[0]?.command.args[1], "***"],
       stdout: "stubbed-output",
       failureReason: undefined,
     });
@@ -108,7 +108,11 @@ await describe("hacksh examples", async () => {
     assert.equal(result.exitCode, 0);
     assert.deepEqual(
       prompt.calls.map((call) => call.kind),
-      ["autocomplete", "select", "text", "confirm", "wait"],
+      ["autocomplete", "select", "text", "confirm"],
+    );
+    assert.deepEqual(
+      result.events.filter((event) => event.type === "wait").map((event) => event.wait.status),
+      ["active", "closed"],
     );
     const jsonEvent = result.events.find(
       (event) => event.type === "output" && event.kind === "json",

@@ -3,7 +3,7 @@ import { API } from "typescript/unstable/sync";
 import { describe, expect, it } from "vite-plus/test";
 import { eventStream, type PrintEvent, type PrintStream } from "./printer-api.ts";
 
-it("exports each public name from at most one of hacksh and hacksh/printer", () => {
+it("exports each public name from at most one of hacksh and hacksh/printer, except shared ones", () => {
   const root = fileURLToPath(new URL("./index.ts", import.meta.url));
   const printer = fileURLToPath(new URL("./printer-api.ts", import.meta.url));
   const config = fileURLToPath(new URL("../tsconfig.json", import.meta.url));
@@ -20,9 +20,12 @@ it("exports each public name from at most one of hacksh and hacksh/printer", () 
       return checker.getExportsOfModule(module).map((symbol) => symbol.name);
     };
     const printerExports = new Set(exportsOf(printer));
+    // `NonInteractiveReason` types both `TerminalMode` (hacksh/printer) and
+    // `HackshPromptError.nonInteractiveReason` (hacksh), so both entry points name it.
+    const shared = new Set(["NonInteractiveReason"]);
     expect(
       exportsOf(root)
-        .filter((name) => printerExports.has(name))
+        .filter((name) => printerExports.has(name) && !shared.has(name))
         .sort(),
     ).toEqual([]);
   } finally {
@@ -42,6 +45,7 @@ describe("eventStream", () => {
           options: [],
           rootOptions: [],
           commands: [],
+          builtins: [],
         },
         text: "USAGE tool",
         stream,
@@ -59,9 +63,13 @@ describe("eventStream", () => {
     ["JSON output", { type: "output", kind: "json", data: { ok: true } }, "stdout"],
     [
       "prompt",
-      { type: "prompt", prompt: { kind: "wait", message: "Working", status: "active" } },
-      "stdout",
+      {
+        type: "prompt",
+        prompt: { kind: "confirm", message: "Continue?", status: "active", value: false },
+      },
+      "stderr",
     ],
+    ["wait", { type: "wait", wait: { message: "Working", status: "active" } }, "stderr"],
     [
       "error",
       { type: "error", error: { kind: "error", name: "Error", message: "failed" } },

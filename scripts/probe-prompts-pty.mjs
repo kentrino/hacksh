@@ -1,12 +1,16 @@
 import { spawn } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import xterm from "@xterm/headless";
 
 const fixture = fileURLToPath(new URL("../src/fixtures/prompt-pty-cli.ts", import.meta.url));
 const driver = fileURLToPath(new URL("prompt-prompts-pty.exp", import.meta.url));
 
-async function runProbe(mode, expectedCode) {
-  const child = spawn("expect", [driver, process.execPath, fixture, mode], {
+async function runProbe(mode, expectedCode, stdoutFile) {
+  const args = [driver, process.execPath, fixture, mode, ...(stdoutFile ? [stdoutFile] : [])];
+  const child = spawn("expect", args, {
     env: { ...process.env, NODE_NO_WARNINGS: "1", NO_COLOR: "1" },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -89,6 +93,25 @@ if (
   throw new Error(`PTY prompt output retained an erased active block\n${flow}`);
 }
 
+// Prompts render on stderr, so a redirected stdout keeps prompts working and receives only data.
+const pipedDirectory = await mkdtemp(join(tmpdir(), "hacksh-prompt-probe-"));
+try {
+  const stdoutFile = join(pipedDirectory, "stdout");
+  const piped = await runProbe("flow", 0, stdoutFile);
+  const pipedStdout = await readFile(stdoutFile, "utf8");
+  if (
+    pipedStdout !==
+    `PROBE_RESULT {"environment":"production","confirmed":true,"name":"${longName}","restored":true}\n`
+  ) {
+    throw new Error(`PTY prompts with redirected stdout wrote non-data output\n${pipedStdout}`);
+  }
+  if (!(await effectiveTerminalLines(piped)).includes("✔  Continue?: Yes")) {
+    throw new Error(`PTY prompts with redirected stdout did not render on stderr\n${piped}`);
+  }
+} finally {
+  await rm(pipedDirectory, { recursive: true, force: true });
+}
+
 const caught = await runProbe("caught-cancel", 0);
 const caughtRendered = await effectiveTerminalLines(caught);
 if (!caught.includes('CAUGHT_RESULT {"restored":true}')) {
@@ -115,5 +138,5 @@ if ((await effectiveTerminalLines(cancellation)).some((line) => line === "?  Can
 }
 
 process.stdout.write(
-  "PTY prompt probe passed: close, narrow redraw, multiline, long input, cancellation, restoration\n",
+  "PTY prompt probe passed: close, narrow redraw, multiline, long input, redirected stdout, cancellation, restoration\n",
 );

@@ -583,4 +583,35 @@ describe("context stdin", () => {
       { stdin: createStubStdin("kept") },
     );
   });
+
+  it("exits 2 for a terminal stdin and keeps 1 for a consumed re-read", async () => {
+    const tty = await runTestCommand(
+      defineCommand({
+        name: "command",
+        async run({ stdin }) {
+          await stdin.readText();
+        },
+      }),
+      [],
+      { stdin: createStubStdin("", { isTTY: true }) },
+    );
+    expect(tty.exitCode).toBe(2);
+    expect(tty.error).toMatchObject({ reason: "tty" });
+    expect(tty.error?.message).toContain("pipe or redirect input");
+    expect(tty.events.some((event) => event.type === "usage")).toBe(false);
+
+    const consumed = await runTestCommand(
+      defineCommand({
+        name: "command",
+        async run({ stdin }) {
+          await stdin.readText();
+          await stdin.readText();
+        },
+      }),
+      [],
+      { stdin: createStubStdin("x") },
+    );
+    expect(consumed.exitCode).toBe(1);
+    expect(consumed.error).toMatchObject({ reason: "consumed" });
+  });
 });

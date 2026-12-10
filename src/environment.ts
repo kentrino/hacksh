@@ -86,7 +86,7 @@ export function readEnvValue(
 ): string | undefined {
   try {
     const value = env[name];
-    return typeof value === "string" ? value : undefined;
+    return typeof value === "string" && value !== "" ? value : undefined;
   } catch {
     return undefined;
   }

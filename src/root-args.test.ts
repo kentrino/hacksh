@@ -290,7 +290,7 @@ describe("root args", () => {
     ]);
 
     const invalid = await reported((onError) =>
-      runCommand(root, ["create"], { env: { MYCLI_VERBOSE: "1" }, onError }),
+      runCommand(root, ["create"], { env: { MYCLI_VERBOSE: "maybe" }, onError }),
     ).then(
       () => undefined,
       (caught: unknown) => caught,
@@ -523,7 +523,7 @@ describe("root args", () => {
     expect(seen.text).toContain("USAGE demo deploy [OPTIONS]");
     expect(seen.text).toContain("ROOT OPTIONS");
     expect(seen.text).toContain("(Env: DEMO_DEPLOY_ENV)");
-    expect(seen.text).toContain("(Env: DEMO_VERBOSE)");
+    expect(seen.text).toContain("(Env: DEMO_VERBOSE=true|false|1|0)");
     expect(childResult.events).toContainEqual({
       type: "usage",
       stream: "stdout",

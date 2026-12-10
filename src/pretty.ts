@@ -12,12 +12,14 @@ import {
   type OutputWriter,
   type Printer,
   type PrintEvent,
+  type PromptPrintEvent,
   type PromptState,
   type SelectPromptState,
   type StreamColors,
   type TerminalOutput,
   type TextPromptState,
-  type WaitPromptState,
+  type WaitPrintEvent,
+  type WaitState,
 } from "./printer.ts";
 import { normalizeJson } from "./serialization.ts";
 
@@ -124,7 +126,8 @@ export interface PrettyPrinterOptions {
   /** Symbols for marks, the rail, choices, and the spinner. Defaults to "unicode". */
   symbols?: SymbolSet;
   stdout?: TerminalOutput;
-  stderr?: OutputWriter;
+  /** Receives prompts, waits, logs, errors, and exec events. */
+  stderr?: TerminalOutput;
 }
 
 function safelyInspect(value: unknown): string {
@@ -199,10 +202,8 @@ function eventMark(event: MarkedEvent): PrettyMark {
   if (event.type === "usage") return "usage";
   if (event.type === "version") return "version";
   if (event.type === "error") return "errorEvent";
-  if (event.type === "prompt") {
-    if (event.prompt.kind === "wait") return "wait";
-    return event.prompt.status === "submitted" ? "success" : "prompt";
-  }
+  if (event.type === "prompt") return event.prompt.status === "submitted" ? "success" : "prompt";
+  if (event.type === "wait") return "wait";
   if (event.type === "exec") return event.phase === "skip" ? "execSkip" : "exec";
   return event.record.kind === "message" ? event.record.level : event.record.kind;
 }
@@ -217,9 +218,10 @@ function eventLines(event: MarkedEvent): string[] {
       return errorLines(event.error);
     case "log":
       return logLines(event.record);
+    case "wait":
+      return event.wait.message.split("\n");
     case "prompt": {
       const { prompt } = event;
-      if (prompt.kind === "wait") return prompt.message.split("\n");
       if (prompt.status === "submitted") {
         const result =
           prompt.kind === "select" || prompt.kind === "autocomplete"
@@ -330,7 +332,7 @@ function renderedRows(rendered: string, columns: number | undefined): number {
 }
 
 interface ActivePrompt {
-  kind: PromptState["kind"];
+  kind: PromptState["kind"] | "wait";
   rendered: string;
   lines: number;
   cursor?: TerminalPosition & { visible: boolean };
@@ -491,8 +493,8 @@ export function createPrettyPrinter(options: PrettyPrinterOptions = {}): Printer
     const mark = eventMark(event);
     const lines = eventLines(event);
     const firstPrefix =
-      event.type === "prompt" && event.prompt.kind === "wait" && event.prompt.frame !== undefined
-        ? colorize(color, "cyan", symbols.spinner[event.prompt.frame % symbols.spinner.length]!)
+      event.type === "wait" && event.wait.frame !== undefined
+        ? colorize(color, "cyan", symbols.spinner[event.wait.frame % symbols.spinner.length]!)
         : colorize(color, markStyles[mark], symbols.marks[mark]);
     const barPrefix = colorize(color, "gray", symbols.bar);
     return lines
@@ -500,12 +502,12 @@ export function createPrettyPrinter(options: PrettyPrinterOptions = {}): Printer
       .join("\n");
   }
 
-  function settledWait(prompt: WaitPromptState): string {
-    const mark = prompt.failed ? "fatal" : "success";
-    const style = prompt.failed ? "red" : markStyles.success;
-    const bar = colorize(colors.stdout, "gray", symbols.bar);
-    const text = prompt.message.split("\n").join(`\n${bar}  `);
-    return `${colorize(colors.stdout, style, symbols.marks[mark])}  ${text}\n`;
+  function settledWait(wait: WaitState): string {
+    const mark = wait.failed ? "fatal" : "success";
+    const style = wait.failed ? "red" : markStyles.success;
+    const bar = colorize(colors.stderr, "gray", symbols.bar);
+    const text = wait.message.split("\n").join(`\n${bar}  `);
+    return `${colorize(colors.stderr, style, symbols.marks[mark])}  ${text}\n`;
   }
 
   function eraseActivePrompt(): string {
@@ -530,96 +532,115 @@ export function createPrettyPrinter(options: PrettyPrinterOptions = {}): Printer
     const restore = activePrompt?.cursor ? "\u001b[?25h" : "";
     const rail =
       activePrompt?.kind === "wait" && railOnFinish
-        ? `${colorize(colors.stdout, "gray", symbols.bar)}\n`
+        ? `${colorize(colors.stderr, "gray", symbols.bar)}\n`
         : "";
     activePrompt = undefined;
     return `${restore}${rail}`;
   }
 
+  /** Write a line-oriented event to its stream around the frame that stays on stderr. */
+  function writeAroundFrame(stream: TerminalOutput, text: string, keepPartialLine: boolean): void {
+    if (!activePrompt) {
+      stream.write(text);
+      return;
+    }
+    const erase = eraseActivePrompt();
+    if (erase) stderr.write(erase);
+    stream.write(text);
+    // Keep a partial output line outside the frame that the next redraw erases.
+    const separator =
+      keepPartialLine &&
+      (activePrompt.cursor || activePrompt.kind === "wait") &&
+      text &&
+      !text.endsWith("\n")
+        ? "\n"
+        : "";
+    stderr.write(`${separator}${drawActivePrompt()}`);
+  }
+
+  function printWait(event: WaitPrintEvent): void {
+    const { wait } = event;
+    if (wait.frame === undefined) {
+      if (wait.status !== "closed") stderr.write(`${render(event)}\n`);
+      return;
+    }
+    const erase = eraseActivePrompt();
+    if (wait.status === "closed") {
+      const wasWait = activePrompt?.kind === "wait";
+      const restore = finishActivePrompt(false);
+      const settled = wasWait && erase && wait.end !== "vanish" ? settledWait(wait) : "";
+      if (erase || restore || settled) stderr.write(`${erase}${restore}${settled}`);
+      return;
+    }
+    const rendered = render(event);
+    const restore = activePrompt?.cursor ? "\u001b[?25h" : "";
+    activePrompt = { kind: "wait", rendered, lines: renderedRows(rendered, stderr.columns) };
+    stderr.write(`${erase}${restore}${drawActivePrompt()}`);
+  }
+
+  function printPrompt(event: PromptPrintEvent): void {
+    const rendered = render(event);
+    const erase = eraseActivePrompt();
+    if (event.prompt.status === "closed") {
+      const restore = finishActivePrompt(false);
+      if (erase || restore) stderr.write(`${erase}${restore}`);
+      return;
+    }
+    if (event.prompt.status === "submitted") {
+      const restore = finishActivePrompt();
+      stderr.write(`${erase}${restore}${rendered}\n`);
+      return;
+    }
+    const hasCursor = event.prompt.kind === "autocomplete" || event.prompt.kind === "text";
+    const restore = activePrompt?.cursor && !hasCursor ? "\u001b[?25h" : "";
+    activePrompt = {
+      kind: event.prompt.kind,
+      rendered,
+      lines: renderedRows(rendered, stderr.columns),
+    };
+    if (event.prompt.kind === "autocomplete" || event.prompt.kind === "text") {
+      const { prompt } = event;
+      const inputText = prompt.kind === "autocomplete" ? prompt.query : prompt.value;
+      const header =
+        prompt.kind === "autocomplete"
+          ? `${symbols.marks.prompt}  ${prompt.message}`
+          : promptHeaderLines(prompt.message, symbols.bar, (text) => text).join("\n");
+      const cursor = terminalPosition(`${header}\n${symbols.bar}  > ${inputText}`, stderr.columns);
+      // The input's trailing space resolves pending wrap at an exact right edge.
+      if (cursor.column === stderr.columns) {
+        cursor.row += 1;
+        cursor.column = 0;
+      }
+      activePrompt.cursor = {
+        ...cursor,
+        visible: prompt.kind === "text" || prompt.phase === "input",
+      };
+    }
+    stderr.write(`${erase}${restore}${drawActivePrompt()}`);
+  }
+
   return {
     print(event) {
       if (event.type === "output") {
-        const erase = eraseActivePrompt();
-        const text = outputText(event);
-        stdout.write(`${erase}${text}`);
-        if (activePrompt) {
-          // Keep a partial output line outside the frame that the next redraw erases.
-          const separator =
-            (activePrompt.cursor || activePrompt.kind === "wait") && text && !text.endsWith("\n")
-              ? "\n"
-              : "";
-          stdout.write(`${separator}${drawActivePrompt()}`);
-        }
+        writeAroundFrame(stdout, outputText(event), true);
         return;
       }
-      if (
-        event.type === "prompt" &&
-        event.prompt.kind === "wait" &&
-        event.prompt.frame === undefined
-      ) {
-        if (event.prompt.status !== "closed") stdout.write(`${render(event)}\n`);
+      if (event.type === "wait") {
+        printWait(event);
+        return;
+      }
+      if (event.type === "prompt") {
+        printPrompt(event);
         return;
       }
       const rendered = render(event);
-      if (event.type === "prompt") {
+      const stream = eventStream(event) === "stdout" ? stdout : stderr;
+      if (activePrompt && event.type === "error") {
         const erase = eraseActivePrompt();
-        if (event.prompt.status === "closed") {
-          const wasWait = activePrompt?.kind === "wait";
-          const restore = finishActivePrompt(false);
-          const settled =
-            wasWait && erase && event.prompt.kind === "wait" && event.prompt.end !== "vanish"
-              ? settledWait(event.prompt)
-              : "";
-          if (erase || restore || settled) stdout.write(`${erase}${restore}${settled}`);
-          return;
-        }
-        if (event.prompt.status === "submitted") {
-          const restore = finishActivePrompt();
-          stdout.write(`${erase}${restore}${rendered}\n`);
-          return;
-        }
-        const hasCursor = event.prompt.kind === "autocomplete" || event.prompt.kind === "text";
-        const restore = activePrompt?.cursor && !hasCursor ? "\u001b[?25h" : "";
-        activePrompt = {
-          kind: event.prompt.kind,
-          rendered,
-          lines: renderedRows(rendered, stdout.columns),
-        };
-        if (event.prompt.kind === "autocomplete" || event.prompt.kind === "text") {
-          const { prompt } = event;
-          const inputText = prompt.kind === "autocomplete" ? prompt.query : prompt.value;
-          const header =
-            prompt.kind === "autocomplete"
-              ? `${symbols.marks.prompt}  ${prompt.message}`
-              : promptHeaderLines(prompt.message, symbols.bar, (text) => text).join("\n");
-          const cursor = terminalPosition(
-            `${header}\n${symbols.bar}  > ${inputText}`,
-            stdout.columns,
-          );
-          // The input's trailing space resolves pending wrap at an exact right edge.
-          if (cursor.column === stdout.columns) {
-            cursor.row += 1;
-            cursor.column = 0;
-          }
-          activePrompt.cursor = {
-            ...cursor,
-            visible: prompt.kind === "text" || prompt.phase === "input",
-          };
-        }
-        stdout.write(`${erase}${restore}${drawActivePrompt()}`);
-        return;
+        const restore = finishActivePrompt();
+        if (erase || restore) stderr.write(`${erase}${restore}`);
       }
-
-      const erase = eraseActivePrompt();
-      if (!activePrompt) {
-        (eventStream(event) === "stdout" ? stdout : stderr).write(`${rendered}\n`);
-        return;
-      }
-
-      const restore = event.type === "error" ? finishActivePrompt() : "";
-      stdout.write(`${erase}${restore}`);
-      (eventStream(event) === "stdout" ? stdout : stderr).write(`${rendered}\n`);
-      if (activePrompt) stdout.write(drawActivePrompt());
+      writeAroundFrame(stream, `${rendered}\n`, false);
     },
   };
 }

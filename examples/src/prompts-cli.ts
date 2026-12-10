@@ -79,7 +79,7 @@ export const promptsCli = defineCommand({
       },
     }),
     wait: defineCommand({
-      description: "Demonstrate prompt.wait with persistent result and end: 'vanish'",
+      description: "Demonstrate ctx.wait with persistent result and end: 'vanish'",
       args: z.object({
         durationMs: z.coerce
           .number()
@@ -88,8 +88,8 @@ export const promptsCli = defineCommand({
           .default(250)
           .meta({ valueName: "MS", description: "Simulated wait duration in milliseconds" }),
       }),
-      async run({ args, prompt, signal, output }) {
-        const prepared = await prompt.wait(
+      async run({ args, wait, signal, output }) {
+        const prepared = await wait(
           async () => {
             await delay(args.durationMs, undefined, { signal });
             return { ready: true };
@@ -97,7 +97,7 @@ export const promptsCli = defineCommand({
           { message: "Preparing step (vanishes on completion)", end: "vanish" },
         );
 
-        const finished = await prompt.wait(
+        const finished = await wait(
           async () => {
             await delay(args.durationMs, undefined, { signal });
             return { completed: true };
@@ -110,7 +110,7 @@ export const promptsCli = defineCommand({
     }),
     all: defineCommand({
       description: "Run all prompt kinds in sequence",
-      async run({ prompt, signal, logger, output }) {
+      async run({ prompt, wait, signal, logger, output }) {
         const framework = await prompt.autocomplete({
           message: "Choose a runtime",
           placeholder: "Type to filter...",
@@ -136,7 +136,7 @@ export const promptsCli = defineCommand({
           logger.warn("Cancelled by user confirmation");
           return 1;
         }
-        await prompt.wait(() => delay(200, undefined, { signal }), {
+        await wait(() => delay(200, undefined, { signal }), {
           message: "Applying configuration",
         });
         output.json({ framework, environment, release, confirmed });

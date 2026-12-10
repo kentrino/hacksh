@@ -15,6 +15,8 @@ import {
   attachUsageCommand,
   HackshError,
   HackshUsageError,
+  summarizeErrors,
+  summarizeUnexpectedError,
   type ValidationIssue,
 } from "./errors.ts";
 import { commandErrorExitCode, reportCommandError } from "./command-error.ts";
@@ -27,7 +29,7 @@ import {
   type LogRunInfo,
 } from "./log-file.ts";
 import { createLogger, filterLogPrinter, resolveLogLevel } from "./logger.ts";
-import { findPackageVersion } from "./package-version.ts";
+import { resolvePackageVersion } from "./package-version.ts";
 import {
   ownedArgv,
   parseCommandArgs,
@@ -39,6 +41,7 @@ import {
   createPrintQueue,
   resolveTerminalMode,
   type Printer,
+  type NonInteractiveReason,
   type PrintQueue,
   type TerminalInput,
 } from "./printer.ts";
@@ -46,6 +49,7 @@ import { PromptController, type Prompter } from "./prompts.ts";
 import { POSITIONALS_KEY, readPositionals, schemaShape } from "./schema.ts";
 import { createStdin } from "./stdin.ts";
 import { TerminalLock } from "./terminal.ts";
+import { createWait } from "./wait.ts";
 import { selectOutputPrinter, type OutputOptions } from "./output.ts";
 import type {
   CommandExplanation,
@@ -106,8 +110,12 @@ function liftedArgv(
   return Array.from({ length: ancestors }, (_, owner) => ownedArgv(rawArgs, tokenized, owner));
 }
 
-function parsedTokens(command: AnyCommandDef, owned: readonly string[]): TokenizedCommandArgs {
-  return tokenizeCommandArgs(command, owned);
+function parsedTokens(
+  command: AnyCommandDef,
+  owned: readonly string[],
+  acceptVersion: boolean,
+): TokenizedCommandArgs {
+  return tokenizeCommandArgs(command, owned, [], acceptVersion);
 }
 
 function walkCommand(
@@ -118,12 +126,14 @@ function walkCommand(
 ): { terminal: RouteTerminal; lifted: string[][] } {
   const { command } = current;
   const tokenized = tokenizeCommandArgs(command, rawArgs, ancestors);
+  // Only the root segment accepts --version, and only when the root declares a version.
+  const acceptVersion = ancestors.length === 0 && command.version !== undefined;
   const positional = command.subCommands
     ? tokenized.tokens.find((token) => token.kind === "positional")
     : undefined;
   const candidates = Object.keys(command.subCommands ?? {});
   const makeTerminal = () => {
-    const parsed = parsedTokens(command, ownedArgv(rawArgs, tokenized, undefined));
+    const parsed = parsedTokens(command, ownedArgv(rawArgs, tokenized, undefined), acceptVersion);
     const segment = {
       ...current,
       rawArgs: [...rawArgs],
@@ -167,7 +177,7 @@ function walkCommand(
   const segment: CommandSegment = {
     ...current,
     rawArgs: [...prefixOwned],
-    tokenized: parsedTokens(command, prefixOwned),
+    tokenized: parsedTokens(command, prefixOwned, acceptVersion),
   };
   state.parents.push(segment);
   state.segments.push(segment);
@@ -182,7 +192,7 @@ function walkCommand(
   const childResult = walkCommand(descended, rawArgs.slice(positional.index + 1), inherited, state);
   const owned = [...segment.rawArgs, ...(childResult.lifted[ancestors.length] ?? [])];
   segment.rawArgs = owned;
-  segment.tokenized = parsedTokens(command, owned);
+  segment.tokenized = parsedTokens(command, owned, acceptVersion);
   state.commandPath.pop();
   const prefixLifted = liftedArgv(rawArgs, prefix, ancestors.length);
   return {
@@ -271,13 +281,13 @@ async function executeCommand<Data>(
   data: Data,
   hooks?: { prompt?: Prompter; exec?: Exec },
   location: ConfigRunOptions = {},
-  fallbackVersion: () => Promise<string | undefined> = async () => undefined,
 ): Promise<number> {
   const { printer } = output;
   const argEnv = env ?? process.env;
   const resolved = resolveCommand(root, argv);
-  if (resolved.segments[0]?.tokenized.version) {
-    const version = root.version ?? (await fallbackVersion()) ?? "";
+  if (root.version !== undefined && resolved.segments[0]?.tokenized.version) {
+    const version =
+      root.version === "auto" ? await resolvePackageVersion(process.argv[1]) : root.version;
     await printer.print({ type: "version", version });
     return 0;
   }
@@ -363,11 +373,20 @@ async function executeCommand<Data>(
       hooks?.prompt ??
       new PromptController({
         interactive: output.interactive,
+        ...(output.nonInteractiveReason === undefined
+          ? {}
+          : { nonInteractiveReason: output.nonInteractiveReason }),
         input: output.input,
         print: (event) => output.printChecked(event),
         terminal: output.terminal,
         signal,
       }),
+    wait: createWait({
+      interactive: output.interactive,
+      print: (event) => output.printChecked(event),
+      terminal: output.terminal,
+      signal,
+    }),
     exec: hooks?.exec ?? createExec(execContext),
     stdin,
     signal,
@@ -536,6 +555,7 @@ async function invocationConfig(
 
 interface PreparedOutput extends PrintQueue {
   interactive: boolean;
+  nonInteractiveReason?: NonInteractiveReason;
   input: TerminalInput;
   terminal: TerminalLock;
   setCategory(category: readonly string[]): void;
@@ -594,6 +614,9 @@ function prepareOutput(
       if (hasCloseError) throw closeError;
     },
     interactive: mode.interactive,
+    ...(mode.nonInteractiveReason === undefined
+      ? {}
+      : { nonInteractiveReason: mode.nonInteractiveReason }),
     input,
     terminal: new TerminalLock(),
     setCategory(category) {
@@ -618,8 +641,9 @@ interface Invocation<Data> {
   data: Data;
   hooks?: { prompt?: Prompter; exec?: Exec };
   location?: ConfigRunOptions;
-  fallbackVersion?: () => Promise<string | undefined>;
   onError?: ErrorHandlerOption["onError"];
+  /** Report errors that are not `HackshError` and exit with 1 instead of rejecting. */
+  reportUnexpected?: boolean;
 }
 
 async function handleCommandError(
@@ -631,6 +655,37 @@ async function handleCommandError(
   if (onError) await onError(error);
   else await reportCommandError(error, printer, root);
   return { exitCode: commandErrorExitCode(error), error };
+}
+
+function stackText(error: unknown): string {
+  try {
+    return error instanceof Error ? (error.stack ?? String(error)) : String(error);
+  } catch {
+    return "[Unserializable thrown value]";
+  }
+}
+
+/** Report an error that is not a `HackshError` and keep its stack in a debug log record. */
+async function reportUnexpectedError(
+  error: unknown,
+  printer: Printer,
+  root: AnyCommandDef,
+): Promise<CommandOutcome> {
+  await printer.print({ type: "error", error: summarizeUnexpectedError(error) });
+  const stack = stackText(error);
+  await printer.print({
+    type: "log",
+    record: {
+      level: "debug",
+      kind: "message",
+      category: root.name === undefined ? [] : [root.name],
+      message: stack,
+      rawMessage: stack,
+      properties: { error: summarizeErrors(error) },
+      timestamp: Date.now(),
+    },
+  });
+  return { exitCode: 1 };
 }
 
 /** Run a command and convert a thrown `HackshError` into a reported exit code. */
@@ -650,12 +705,15 @@ async function invokeCommand<Data>(
       invocation.data,
       invocation.hooks,
       invocation.location,
-      invocation.fallbackVersion,
     );
     return { exitCode };
   } catch (error) {
-    if (!(error instanceof HackshError)) throw error;
-    return handleCommandError(error, output.printer, root, invocation.onError);
+    if (error instanceof HackshError) {
+      return handleCommandError(error, output.printer, root, invocation.onError);
+    }
+    const aborted = invocation.signal.aborted && error === invocation.signal.reason;
+    if (!invocation.reportUnexpected || aborted) throw error;
+    return reportUnexpectedError(error, output.printer, root);
   }
 }
 
@@ -673,13 +731,13 @@ async function invokeWithOutput<Data>(
   try {
     output = prepareOutput(root, options, options.env ?? process.env);
   } catch (error) {
-    if (!(error instanceof HackshError)) throw error;
-    return handleCommandError(
-      error,
-      selectOutputPrinter(options, options.printer),
-      root,
-      invocation.onError,
-    );
+    const fallback = selectOutputPrinter(options, options.printer);
+    if (error instanceof HackshError) {
+      return handleCommandError(error, fallback, root, invocation.onError);
+    }
+    if (!invocation.reportUnexpected) throw error;
+    // The log level may be what failed to resolve, so the fallback uses the default level.
+    return reportUnexpectedError(error, filterLogPrinter(fallback, "info"), root);
   }
   try {
     return await invokeCommand(root, argv, output, invocation);
@@ -771,8 +829,8 @@ export async function runMain<
         signal: signals.signal,
         data: invocationData(options),
         location: options,
-        fallbackVersion: () => findPackageVersion(process.argv[1]),
         onError: options?.onError,
+        reportUnexpected: true,
       },
     ));
   } catch (error) {

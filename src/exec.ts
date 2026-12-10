@@ -281,7 +281,12 @@ function observedError(plan: ExecPlan, error: Error): Error {
   return plan.redact.length === 0 ? error : redactError(error, plan.redact);
 }
 
-function parsePlan(file: unknown, args: unknown, options: unknown, context: ExecContext): ExecPlan {
+export function parsePlan(
+  file: unknown,
+  args: unknown,
+  options: unknown,
+  context: ExecContext,
+): ExecPlan {
   if (typeof file !== "string" || file === "") {
     throw new TypeError("Exec file must be a non-empty string");
   }

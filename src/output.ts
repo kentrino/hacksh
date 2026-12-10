@@ -12,7 +12,7 @@ import {
 export interface OutputOptions {
   /** Printer for all output. When set, it replaces the built-in pretty output. */
   printer?: Printer;
-  /** Minimum log level emitted to the primary output printer. Defaults to "trace". */
+  /** Minimum log level emitted to the primary output printer. Defaults to "info". */
   logLevel?: LogLevel;
   /** Additional file or per-run directory log destination(s). */
   log?: LogDestination | readonly LogDestination[];

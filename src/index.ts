@@ -67,8 +67,9 @@ export type {
   SelectOption,
   SelectOptions,
   TextOptions,
-  WaitOptions,
 } from "./prompts.ts";
+export type { WaitOptions } from "./wait.ts";
+export type { NonInteractiveReason } from "./printer.ts";
 export { parseArgs } from "./parser.ts";
 export type { ParseArgsOptions, ParseArgsResult } from "./parser.ts";
 export { renderExplanation } from "./provenance.ts";
@@ -88,6 +89,7 @@ export type {
   InputValueType,
   ShowUsageOptions,
   UsageArgumentSummary,
+  UsageBuiltinFlagSummary,
   UsageCommandSummary,
   UsageOptions,
   UsageOptionSummary,

@@ -616,13 +616,15 @@ serve
       name: "app",
       args: z.object({ verbose: z.boolean().default(false) }),
     });
-    const explained = await explainCommand(command, ["--verbose"], { env: { APP_VERBOSE: "1" } });
+    const explained = await explainCommand(command, ["--verbose"], {
+      env: { APP_VERBOSE: "maybe" },
+    });
     expect(explained.ok).toBe(true);
     expect(byName(explained.segments[0]!, "verbose")).toMatchObject({
       value: true,
       source: { kind: "option", flag: "--verbose" },
       shadowed: [
-        { source: { kind: "env", name: "APP_VERBOSE" }, value: "1" },
+        { source: { kind: "env", name: "APP_VERBOSE" }, value: "maybe" },
         { source: { kind: "default" }, value: false },
       ],
     });

@@ -81,7 +81,7 @@ describe("environment-backed options", () => {
   it("keeps a command-line boolean when the environment value is not true or false", async () => {
     const capture = vi.fn();
     await runCommand(deployTree(capture), ["deploy", "--dry-run"], {
-      env: { ...base, MY_CLI_DEPLOY_DRY_RUN: "1" },
+      env: { ...base, MY_CLI_DEPLOY_DRY_RUN: "maybe" },
     });
     expect(capture).toHaveBeenLastCalledWith(expect.objectContaining({ dryRun: true }));
     await runCommand(deployTree(capture), ["deploy", "--no-dry-run"], {
@@ -94,7 +94,7 @@ describe("environment-backed options", () => {
       args: z.object({ verbose: z.boolean().default(false) }),
     });
     await expect(
-      parseArgs(command, ["--verbose"], { env: { APP_VERBOSE: "1" } }),
+      parseArgs(command, ["--verbose"], { env: { APP_VERBOSE: "maybe" } }),
     ).resolves.toMatchObject({ args: { verbose: true } });
     await expect(
       parseArgs(command, ["--no-verbose"], { env: { APP_VERBOSE: "yes" } }),
@@ -120,10 +120,10 @@ describe("environment-backed options", () => {
     expect(capture).toHaveBeenCalledWith({ verbose: true });
     const issues = await validationIssues(
       reported((onError) =>
-        runCommand(root, ["deploy"], { env: { ...base, MY_CLI_VERBOSE: "1" }, onError }),
+        runCommand(root, ["deploy"], { env: { ...base, MY_CLI_VERBOSE: "yes" }, onError }),
       ),
     );
-    expect(issues).toEqual([{ arg: "MY_CLI_VERBOSE", message: "expects true or false" }]);
+    expect(issues).toEqual([{ arg: "MY_CLI_VERBOSE", message: "expects true, false, 1, 0" }]);
   });
 
   it("names nested subcommands by their routing keys", async () => {
@@ -165,7 +165,7 @@ describe("environment-backed options", () => {
     ).resolves.toBe(0);
   });
 
-  it("treats an empty value as set and leaves unset values to defaults", async () => {
+  it("treats an empty value as unset", async () => {
     const capture = vi.fn();
     const command = defineCommand({
       name: "tool",
@@ -174,20 +174,44 @@ describe("environment-backed options", () => {
         capture(args);
       },
     });
-    await runCommand(command, [], { env: { TOOL_LABEL: "" } });
-    expect(capture).toHaveBeenLastCalledWith({
-      label: "",
-      quiet: false,
+    await runCommand(command, [], { env: { TOOL_LABEL: "", TOOL_QUIET: "" } });
+    expect(capture).toHaveBeenLastCalledWith({ label: "fallback", quiet: false });
+
+    const required = defineCommand({
+      name: "tool",
+      args: z.object({ label: z.string() }),
+      run: ({ args }) => {
+        capture(args);
+      },
     });
-    await runCommand(command, [], { env: {} });
-    expect(capture).toHaveBeenLastCalledWith({
-      label: "fallback",
-      quiet: false,
+    capture.mockClear();
+    await expect(
+      runCommand(required, [], { env: { TOOL_LABEL: "" }, onError: () => undefined }),
+    ).resolves.toBe(2);
+    expect(capture).not.toHaveBeenCalled();
+  });
+
+  it("accepts true, false, 1, and 0 for boolean environment values", async () => {
+    const command = defineCommand({
+      name: "pick",
+      args: z.object({ all: z.boolean().default(false) }),
     });
-    const issues = await validationIssues(
-      reported((onError) => runCommand(command, [], { env: { TOOL_QUIET: "" }, onError })),
-    );
-    expect(issues).toEqual([{ arg: "TOOL_QUIET", message: "expects true or false" }]);
+    for (const [value, all] of [
+      ["true", true],
+      ["1", true],
+      ["false", false],
+      ["0", false],
+    ] as const) {
+      await expect(parseArgs(command, [], { env: { PICK_ALL: value } })).resolves.toMatchObject({
+        args: { all },
+      });
+    }
+    for (const value of ["yes", "TRUE", " true"]) {
+      const issues = await validationIssues(
+        reported((onError) => runCommand(command, [], { env: { PICK_ALL: value }, onError })),
+      );
+      expect(issues).toEqual([{ arg: "PICK_ALL", message: "expects true, false, 1, 0" }]);
+    }
   });
 
   it("reports schema failures by variable name without the value", async () => {
@@ -345,7 +369,9 @@ describe("environment names in help", () => {
       { name: "token", env: "GITHUB_TOKEN" },
       { name: "debug", env: undefined },
     ]);
-    expect(event.text).toContain("--[no-]dry-run  (Default: false) (Env: MY_CLI_DEPLOY_DRY_RUN)");
+    expect(event.text).toContain(
+      "--[no-]dry-run  (Default: false) (Env: MY_CLI_DEPLOY_DRY_RUN=true|false|1|0)",
+    );
     expect(event.text).toContain("--token=<token>  (Required) (Env: GITHUB_TOKEN)");
   });
 

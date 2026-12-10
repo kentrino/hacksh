@@ -17,3 +17,10 @@ export class TerminalLock {
     this.#owner = undefined;
   }
 }
+
+/** Describe the current terminal owner for a request that could not acquire the terminal. */
+export function terminalInUseMessage(owner: TerminalOwner | undefined): string {
+  if (owner === "exec") return "A command is using the terminal";
+  if (owner === "stdin") return "Standard input is being read";
+  return "Another prompt is already active";
+}

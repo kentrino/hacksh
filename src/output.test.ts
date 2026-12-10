@@ -120,7 +120,19 @@ describe("invocation output selection", () => {
   it("validates command and subcommand names on plain command objects passed to runCommand and runMain", async () => {
     const invalidRoot = { name: "badName", run: () => undefined };
     await expect(runCommand(invalidRoot, [])).rejects.toThrow(TypeError);
-    await expect(runMain(invalidRoot, { argv: [] })).rejects.toThrow(TypeError);
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    const events: PrintEvent[] = [];
+    await runMain(invalidRoot, {
+      argv: [],
+      printer: { print: (event) => void events.push(event) },
+    });
+    expect(events).toEqual([
+      {
+        type: "error",
+        error: { kind: "unexpected", name: "TypeError", message: expect.any(String) },
+      },
+    ]);
+    expect(exit).toHaveBeenCalledExactlyOnceWith(1);
 
     const invalidSubKey = {
       name: "tool",
@@ -321,13 +333,13 @@ describe("invocation output selection", () => {
 
   it("writes prompt erasure without a newline through the default writer", () => {
     const bytes: string[] = [];
-    vi.spyOn(console, "log").mockImplementation((value) => {
+    vi.spyOn(console, "error").mockImplementation((value) => {
       bytes.push(`${String(value)}\n`);
     });
-    vi.spyOn(process.stdout, "write").mockImplementation(((chunk: string | Uint8Array) => {
+    vi.spyOn(process.stderr, "write").mockImplementation(((chunk: string | Uint8Array) => {
       bytes.push(String(chunk));
       return true;
-    }) as typeof process.stdout.write);
+    }) as typeof process.stderr.write);
     const printer = selectOutputPrinter({ env: { NO_COLOR: "1" } });
 
     void printer.print({
@@ -353,10 +365,10 @@ describe("invocation output selection", () => {
     vi.spyOn(console, "error").mockImplementation((value) => {
       bytes.push(`${String(value)}\n`);
     });
-    vi.spyOn(process.stdout, "write").mockImplementation(((chunk: string | Uint8Array) => {
+    vi.spyOn(process.stderr, "write").mockImplementation(((chunk: string | Uint8Array) => {
       bytes.push(String(chunk));
       return true;
-    }) as typeof process.stdout.write);
+    }) as typeof process.stderr.write);
     const printer = selectOutputPrinter({ env: { NO_COLOR: "1" } });
     const active: PrintEvent = {
       type: "prompt",

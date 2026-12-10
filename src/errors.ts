@@ -1,6 +1,7 @@
 import type { $ZodIssue } from "zod/v4/core";
 import type { AnyCommandDef } from "./command.ts";
 import type { ExecFailure, ExecFailureReason } from "./exec.ts";
+import type { NonInteractiveReason } from "./printer.ts";
 import type { ConfigValueOrigin } from "./provenance.ts";
 
 export type UsageErrorReason =
@@ -115,7 +116,7 @@ export function attachUsageCommand(
   Object.assign(error, { route: { commandPath: [...commandPath] } });
 }
 
-export type PromptKind = "select" | "autocomplete" | "confirm" | "text" | "wait";
+export type PromptKind = "select" | "autocomplete" | "confirm" | "text";
 
 export type PromptErrorReason =
   | "non-interactive"
@@ -136,6 +137,8 @@ export interface PromptErrorDetails {
 export interface HackshPromptErrorOptions extends ErrorOptions {
   reason: PromptErrorReason;
   prompt: PromptErrorDetails;
+  /** Why the terminal is not interactive. Set only when `reason` is "non-interactive". */
+  nonInteractiveReason?: NonInteractiveReason;
 }
 
 export type StdinErrorReason =
@@ -217,11 +220,16 @@ export class HackshStdinError extends HackshError {
 export class HackshPromptError extends HackshError {
   readonly reason: PromptErrorReason;
   readonly prompt: PromptErrorDetails;
+  /** Why the terminal is not interactive. Set only when `reason` is "non-interactive". */
+  readonly nonInteractiveReason?: NonInteractiveReason;
 
   constructor(message: string, options: HackshPromptErrorOptions) {
     super(message, options);
     this.reason = options.reason;
     this.prompt = options.prompt;
+    if (options.reason === "non-interactive" && options.nonInteractiveReason !== undefined) {
+      this.nonInteractiveReason = options.nonInteractiveReason;
+    }
   }
 }
 
@@ -265,7 +273,8 @@ export type HackshErrorKind =
   | "stdin"
   | "usage"
   | "validation"
-  | "thrown";
+  | "thrown"
+  | "unexpected";
 
 interface ErrorSummaryBase {
   name: string;
@@ -306,6 +315,8 @@ export type HackshErrorSummary =
       readonly kind: "prompt";
       reason: PromptErrorReason;
       prompt: PromptErrorDetails;
+      /** Present only when `reason` is "non-interactive" and the cause is known. */
+      nonInteractiveReason?: NonInteractiveReason;
     })
   | (ErrorSummaryBase & {
       readonly kind: "stdin";
@@ -316,7 +327,8 @@ export type HackshErrorSummary =
     })
   | (ErrorSummaryBase & { readonly kind: "exec"; reason: ExecFailureReason })
   | (ErrorSummaryBase & { readonly kind: "exit"; exitCode: number })
-  | (ErrorSummaryBase & { readonly kind: "thrown"; value: unknown });
+  | (ErrorSummaryBase & { readonly kind: "thrown"; value: unknown })
+  | (ErrorSummaryBase & { readonly kind: "unexpected" });
 
 function safeString(value: unknown, fallback: string): string {
   try {
@@ -449,8 +461,16 @@ function summarizeErrorKind(
   if (error instanceof HackshPromptError) {
     // `prompt` is summarized after the summary is registered as seen.
     return {
-      summary: { kind: "prompt", ...base, reason: error.reason, prompt: error.prompt },
-      reserved: ["reason", "prompt"],
+      summary: {
+        kind: "prompt",
+        ...base,
+        reason: error.reason,
+        prompt: error.prompt,
+        ...(error.nonInteractiveReason === undefined
+          ? {}
+          : { nonInteractiveReason: error.nonInteractiveReason }),
+      },
+      reserved: ["reason", "prompt", "nonInteractiveReason"],
     };
   }
   if (error instanceof HackshExecError) {
@@ -574,5 +594,21 @@ export function summarizeError(error: unknown): HackshErrorSummary {
     name: "NonErrorThrown",
     message: safeString(error, "[Unserializable thrown value]"),
     value: summarizeErrors(error),
+  };
+}
+
+/** Describe an error that is not a `HackshError` by name and message only, without stack, cause, or properties. */
+export function summarizeUnexpectedError(error: unknown): HackshErrorSummary {
+  if (error instanceof Error) {
+    return {
+      kind: "unexpected",
+      name: safeString(readProperty(error, "name"), "Error"),
+      message: safeString(readProperty(error, "message"), "[Unserializable error message]"),
+    };
+  }
+  return {
+    kind: "unexpected",
+    name: "Error",
+    message: safeString(error, "[Unserializable thrown value]"),
   };
 }

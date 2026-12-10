@@ -6,7 +6,8 @@ import {
 } from "./command.ts";
 import { commandEnvPath, optionEnvNames } from "./environment.ts";
 import { summarizeErrors } from "./errors.ts";
-import { aliasList, kebabCase } from "./options.ts";
+import { aliasList, BOOLEAN_SPELLINGS, kebabCase } from "./options.ts";
+import { builtinFlags } from "./parser.ts";
 import { createPrettyPrinter } from "./pretty.ts";
 import type { Printer, PrintStream } from "./printer.ts";
 import {
@@ -103,6 +104,14 @@ export interface UsageOptionSummary {
   secret: boolean;
 }
 
+/** A flag the parser handles itself instead of passing it to the command. */
+export interface UsageBuiltinFlagSummary {
+  name: "help" | "version";
+  /** Flags the parser accepts, short form first. `-h` / `-v` are omitted when a user option claims that alias. */
+  flags: readonly string[];
+  description: string;
+}
+
 export interface UsageCommandSummary {
   name: string;
   description?: string;
@@ -124,6 +133,8 @@ export interface UsageSummary {
    */
   rootOptions: readonly UsageOptionSummary[];
   commands: readonly UsageCommandSummary[];
+  /** Built-in flags the parser accepts for this command, such as `--help`. */
+  builtins: readonly UsageBuiltinFlagSummary[];
 }
 
 /**
@@ -149,6 +160,8 @@ export interface CommandTreeNode {
   opaque: boolean;
   arguments: readonly UsageArgumentSummary[];
   options: readonly UsageOptionSummary[];
+  /** Built-in flags the parser accepts for this command. `--version` appears only on a root with `version`. */
+  builtins: readonly UsageBuiltinFlagSummary[];
   commands: readonly CommandTreeNode[];
 }
 
@@ -163,11 +176,17 @@ interface DescribedCommand {
   options: readonly UsageOptionSummary[];
 }
 
+/** The version to display, or `undefined` for none and for `"auto"`. */
+function displayVersion(command: AnyCommandDef): string | undefined {
+  return command.version === "auto" ? undefined : command.version;
+}
+
 function heading(command: AnyCommandDef, name: string | undefined): string | undefined {
+  const version = displayVersion(command);
   const identity = name
-    ? `${name}${command.version ? ` v${command.version}` : ""}`
-    : command.version
-      ? `v${command.version}`
+    ? `${name}${version ? ` v${version}` : ""}`
+    : version
+      ? `v${version}`
       : undefined;
   if (command.description && identity) return `${command.description} (${identity})`;
   return command.description ?? identity;
@@ -255,9 +274,10 @@ function describeCommand(
       };
     });
 
+  const version = displayVersion(command);
   return {
     name,
-    ...(command.version === undefined ? {} : { version: command.version }),
+    ...(version === undefined ? {} : { version }),
     ...(command.description === undefined ? {} : { description: command.description }),
     hidden: command.hidden === true,
     runnable: typeof command.run === "function",
@@ -267,19 +287,34 @@ function describeCommand(
   };
 }
 
+/** Only the root accepts `--version`, and only when it declares `version`. */
+function commandBuiltins(
+  root: AnyCommandDef,
+  command: AnyCommandDef,
+  commandPath: readonly string[],
+): readonly UsageBuiltinFlagSummary[] {
+  const isRoot = commandPath.length === 0;
+  // Root options stay visible below the root, so its aliases claim short flags there too.
+  return builtinFlags(command, {
+    version: isRoot && command.version !== undefined,
+    ancestors: isRoot ? [] : [root],
+  });
+}
+
 function describeLevel(
   command: AnyCommandDef,
   commandPath: readonly string[],
-  rootName: string | undefined,
+  root: AnyCommandDef,
   inheritedUnknownArgs = false,
 ): CommandTreeNode {
   const allowUnknownArgs = command.allowUnknownArgs ?? inheritedUnknownArgs;
   const commands = Object.entries(command.subCommands ?? {}).map(([key, child]) =>
-    describeLevel(child, [...commandPath, key], rootName, allowUnknownArgs),
+    describeLevel(child, [...commandPath, key], root, allowUnknownArgs),
   );
   const name = commandPath.length > 0 ? commandPath.at(-1) : command.name;
   return {
-    ...describeCommand(command, commandEnvPath(rootName, commandPath), name),
+    ...describeCommand(command, commandEnvPath(root.name, commandPath), name),
+    builtins: commandBuiltins(root, command, commandPath),
     allowUnknownArgs,
     commandPath,
     commands,
@@ -296,7 +331,7 @@ export function describeCommandTree(
   root: RootCommandDef<ArgsSchema, Record<string, any>, any, any>,
 ): CommandTreeNode {
   assertRootCommandTree(root);
-  return describeLevel(root, [], root.name);
+  return describeLevel(root, [], root);
 }
 
 export interface UsageOptions {
@@ -352,15 +387,22 @@ export function summarizeUsage(root: AnyCommandDef, options?: UsageOptions): Usa
     rootOptions:
       commandPath.length > 0 ? describeCommand(root, commandEnvPath(root.name, [])).options : [],
     commands,
+    builtins: commandBuiltins(root, command, commandPath),
   };
+}
+
+function envDetail(option: UsageOptionSummary): string | undefined {
+  if (option.env === undefined || option.takesValue) return option.env;
+  return `${option.env}=${BOOLEAN_SPELLINGS.join("|")}`;
 }
 
 function appendOptions(
   lines: string[],
   title: string,
   options: readonly UsageOptionSummary[],
+  builtins: readonly UsageBuiltinFlagSummary[] = [],
 ): void {
-  if (options.length === 0) return;
+  if (options.length === 0 && builtins.length === 0) return;
   lines.push("", title, "");
   for (const option of options) {
     const flags = option.flags.map((flag) => {
@@ -373,8 +415,11 @@ function appendOptions(
     });
     const note = optionNote(option.repeatable, option.valueType);
     lines.push(
-      `  ${flags.join(", ")}  ${details(option.description, option.required, option.defaultValue, option.choices, option.env, note)}`.trimEnd(),
+      `  ${flags.join(", ")}  ${details(option.description, option.required, option.defaultValue, option.choices, envDetail(option), note)}`.trimEnd(),
     );
+  }
+  for (const builtin of builtins) {
+    lines.push(`  ${builtin.flags.join(", ")}  ${builtin.description}`);
   }
 }
 
@@ -392,7 +437,7 @@ function formatUsage(summary: UsageSummary): string {
     }
   }
 
-  appendOptions(lines, "OPTIONS", summary.options);
+  appendOptions(lines, "OPTIONS", summary.options, summary.builtins);
   appendOptions(lines, "ROOT OPTIONS", summary.rootOptions);
 
   if (summary.commands.length > 0) {

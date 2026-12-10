@@ -341,6 +341,26 @@ describe("file and directory log destinations", () => {
     expect(text).not.toContain('{"type":');
   });
 
+  it("treats an empty <PREFIX>_LOG_LEVEL as unset", async () => {
+    const levels: string[] = [];
+    const command = defineCommand({
+      name: "svc",
+      run({ logger }) {
+        logger.debug("dbg");
+        logger.info("inf");
+      },
+    });
+    await runCommand(command, [], {
+      env: { SVC_LOG_LEVEL: "" },
+      printer: {
+        print(event) {
+          if (event.type === "log") levels.push(event.record.level);
+        },
+      },
+    });
+    expect(levels).toEqual(["info"]);
+  });
+
   it("supports <PREFIX>_LOG_LEVEL, <PREFIX>_LOG_FILE, and <PREFIX>_LOG_DIR environment variables", async () => {
     const root = await makeTempDir();
     const envFile = join(root, "env.jsonl");
@@ -453,12 +473,13 @@ describe("file and directory log destinations", () => {
     },
     { label: "nested filename", options: { log: { dir: "logs", filename: "sub/file.log" } } },
     { label: "invalid logLevel option", options: { logLevel: "verbose" as never } },
-  ])("rejects invalid configuration before execution: $label", async ({ options }) => {
+  ])("reports invalid configuration before execution: $label", async ({ options }) => {
     const run = vi.fn();
     const onError = vi.fn();
     const exit = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
       throw new Error(`exit:${code}`);
     }) as never);
+    const events: PrintEvent[] = [];
 
     await expect(
       runMain(defineCommand({ name: "svc", run }), {
@@ -466,13 +487,19 @@ describe("file and directory log destinations", () => {
         env: {},
         ...options,
         onError,
-        printer: { print: () => undefined },
+        printer: { print: (event) => void events.push(event) },
       }),
-    ).rejects.toBeInstanceOf(TypeError);
+    ).rejects.toThrow("exit:1");
 
+    expect(events).toEqual([
+      {
+        type: "error",
+        error: { kind: "unexpected", name: "TypeError", message: expect.any(String) },
+      },
+    ]);
     expect(run).not.toHaveBeenCalled();
     expect(onError).not.toHaveBeenCalled();
-    expect(exit).not.toHaveBeenCalled();
+    expect(exit).toHaveBeenCalledExactlyOnceWith(1);
   });
 
   it("rejects dynamic filename returning traversal segments", async () => {

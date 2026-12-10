@@ -242,6 +242,12 @@ describe("argument parsing and validation", () => {
     await expect(parseCommandArgs(flags, ["--mode=false"])).resolves.toMatchObject({
       args: { execute: false, mode: "false" },
     });
+    await expect(parseCommandArgs(flags, ["--execute=1"])).resolves.toMatchObject({
+      args: { execute: true },
+    });
+    await expect(parseCommandArgs(flags, ["--execute=0"])).resolves.toMatchObject({
+      args: { execute: false },
+    });
     await expect(parseCommandArgs(flags, ["--execute=no"])).rejects.toMatchObject({
       issues: [expect.objectContaining({ arg: "--execute" })],
     });
@@ -265,7 +271,7 @@ describe("argument parsing and validation", () => {
       }),
     });
     await expect(parseCommandArgs(flags, ["--caught=no"])).rejects.toMatchObject({
-      issues: [{ arg: "--caught", message: "expects true or false" }],
+      issues: [{ arg: "--caught", message: "expects true, false, 1, 0" }],
     });
     await expect(parseCommandArgs(flags, ["--no-caught=false"])).rejects.toMatchObject({
       issues: [{ arg: "--no-caught", message: "does not accept a value" }],
@@ -274,7 +280,7 @@ describe("argument parsing and validation", () => {
       parseCommandArgs(flags, ["--enabled=no", "--enabled", "--no-caught=", "--caught"]),
     ).rejects.toMatchObject({
       issues: [
-        { arg: "--enabled", message: "expects true or false" },
+        { arg: "--enabled", message: "expects true, false, 1, 0" },
         { arg: "--no-caught", message: "does not accept a value" },
       ],
     });

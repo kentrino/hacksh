@@ -91,8 +91,8 @@ cancellation. See [Arguments](#arguments) for option and positional rules,
 Boolean fields are flags and other fields take a value. Both a schema key and its kebab-case form
 are accepted (`--dryRun` and `--dry-run`). Every boolean flag also accepts a `--no-` prefixed form
 that sets it to `false`, such as `--no-verbose`, which is how a default-on flag is disabled.
-Boolean flags also accept the explicit forms `--verbose=true` and
-`--verbose=false`; other inline values and values on a negated flag (such as
+Boolean flags also accept the explicit forms `--verbose=true`, `--verbose=false`,
+`--verbose=1`, and `--verbose=0` (lowercase, exact match); other inline values and values on a negated flag (such as
 `--no-verbose=false`) are validation errors. Value options accept `--repo ./my-repo` and
 `--repo=./my-repo`; values such as `false` remain strings for non-boolean fields.
 
@@ -100,15 +100,23 @@ Boolean flags are shown in help as `--[no-]name` because they also accept the `-
 `negatable` field of `UsageOptionSummary` carries the same information for machine-readable
 help, where `flags` keeps the literal `--name` spelling.
 
-`--help` and `--version` are built in:
+`--help` is always built in. `--version` is built in only when the root command declares `version`:
 
-- `--version` is a root-only builtin. It prints the root command's `version`. When the root has
-  none, `runMain` resolves the executable (`process.argv[1]`) through symlinks and prints the
-  `version` of the nearest ancestor `package.json` that declares one, so a published CLI reports its
-  package version without repeating it in code. `runCommand` does not search the filesystem.
+- `--version` is a root-only builtin. Without a root `version`, `--version` and `-v` are unknown
+  options: a usage error with exit code 2, or tokens in `rawArgs.unknown` with
+  `allowUnknownArgs: true`.
+- A `version` string prints as is. `version: "auto"` reads `version` from the nearest
+  `package.json` above the executable (`process.argv[1]`, resolved through symlinks), so a
+  published CLI reports its package version without repeating it in code. Only that one file is
+  read. If it is missing, unreadable, not JSON, or has no string `version`, hacksh throws an
+  `Error`, and `runMain` reports it and exits with 1. `runCommand`, `runMain`, and
+  `runTestCommand` resolve `"auto"` the same way. Help omits the `"auto"` value.
+- A subcommand's `version` only appears in its help heading and does not enable `--version`.
 - Without an alias of the same letter, `-h` and `-v` are shorthands for `--help` and `--version`.
   Defining an `h` or `v` alias on an option replaces the shorthand while keeping `--help` and
   `--version` available.
+- Help lists the built-in flags the parser accepts at the end of `OPTIONS`, such as
+  `-h, --help  Show help` and `-v, --version  Show version`.
 - Both `help` and `version` option names are reserved and throw a `TypeError` from `defineCommand`
   on every command.
 - Output selection does not reserve any additional command-line flags, so names such as `--json`,
@@ -242,11 +250,14 @@ MY_CLI_DEPLOY_TARGET=prod MY_CLI_DEPLOY_DRY_RUN=true GITHUB_TOKEN=t my-cli deplo
 
 - A command-line argument wins over the environment, and the environment wins over a config file
   and the schema default. `--no-dry-run` overrides `MY_CLI_DEPLOY_DRY_RUN=true`.
-- Values go through the same schema as command-line values. Boolean options accept only `true`
-  and `false`. An empty value is a value, not an unset variable.
+- Values go through the same schema as command-line values. Boolean options accept only `true`,
+  `false`, `1`, and `0` (lowercase, exact match). An empty value is treated as unset, so the
+  default, config file value, or required-option error applies.
 - `env: "NAME"` replaces the derived name and `env: false` turns it off. Array and object options,
   and positional arguments get no derived name.
 - Help shows the name as `(Env: MY_CLI_DEPLOY_TARGET)`, and `UsageOptionSummary.env` carries it.
+  For a boolean option, help also shows the accepted values, such as
+  `(Env: MY_CLI_DEPLOY_DRY_RUN=true|false|1|0)`.
   Errors name the variable but never include its value.
 - `runCommand` and `runMain` read the `env` option, defaulting to `process.env`.
   `parseArgs(command, argv, { env })` reads the environment only when `env` is given.
@@ -424,7 +435,8 @@ Every `run` handler receives a `CommandContext` with:
 - `exec` — runs external commands under the invocation's environment, printer, and cancellation.
 - `output` — writes the command's results to stdout through the invocation's printer.
 - `logger` — emits structured log records to stderr through the invocation's printer.
-- `prompt` — requests interactive `select`, `confirm`, or `text` input.
+- `prompt` — requests interactive `select`, `autocomplete`, `confirm`, or `text` input.
+- `wait(work, { message })` — shows a spinner on stderr while `work` runs and returns its result.
 - `signal` — an `AbortSignal` for the invocation.
 - `paths` — config, cache, data, and state directories for the root command name.
 - `data` — the value for this call. `defineCommand` types it as `unknown`.
@@ -603,7 +615,8 @@ non-empty `CI` value nor a non-TTY stdout changes that format.
 
 `run` return values are exit codes, never command output. Use `output` for data, or keep reusable
 domain functions separate from the handler. `runMain` and `runCommand` report thrown `HackshError`
-instances on stderr and rethrow other exceptions.
+instances on stderr. `runCommand` rethrows other exceptions; `runMain` reports them as unexpected
+errors and exits with 1.
 Output that was written before a failure stays written. Like logger calls,
 `output` calls do not need to be awaited and are drained before execution finishes. Writing to
 `process.stdout` or `console.log` directly bypasses the printer, the terminal mode, and any `stdout`
@@ -614,8 +627,8 @@ writer given to `runMain` or `runCommand`.
 Every `run` context has a `logger`. Its `trace`, `debug`, `info`, `warn`, `error`, and `fatal`
 methods emit structured records through the invocation's printer. `step` and `success` are
 info-level records with a distinct semantic kind for presentation. Placeholders in braces use the
-record's properties. By default every level is emitted (`"trace"`); pass `logLevel` on `runMain`
-or `runCommand` to set the primary output's minimum log level. A non-empty `<CLI_NAME>_LOG_LEVEL`
+record's properties. By default the primary output shows `info` and higher levels (`"info"`);
+pass `logLevel` on `runMain` or `runCommand` to set the primary output's minimum log level. A non-empty `<CLI_NAME>_LOG_LEVEL`
 overrides that option. For a root named `my-cli`, set `MY_CLI_LOG_LEVEL`. Log levels are case-sensitive
 and accept `warn` as an alias for `warning`. Thrown command errors are not log records and
 the log threshold does not filter them.
@@ -751,9 +764,13 @@ produces `input-error` with the original error as `cause`.
 Explicit option types take the whole item type, for example
 `SelectOptions<{ value: "staging" | "production"; priority: number }>`.
 
-Input prompts require TTY stdin and stdout and an unset or empty `CI`, regardless of the printer.
+Input prompts require TTY stdin and stderr and an unset or empty `CI`, regardless of the printer.
+Stdout does not matter: prompts render on stderr, so `my-cli | jq .` still prompts on the terminal.
 In a non-interactive invocation, an input prompt rejects with `HackshPromptError` and reason
-`non-interactive` without waiting for input, even if a default is available.
+`non-interactive` without waiting for input, even if a default is available. Its
+`nonInteractiveReason` names the first cause that applies: `ci` (`CI` is set), `stdin-not-tty`, or
+`stderr-not-tty`, and the message says the same, for example
+`Cannot request text input because standard input is not a terminal: Name`.
 The error's `reason` and `prompt` fields identify why input failed and the prompt's
 `kind`, `message`, and select/autocomplete `choices`. Reasons distinguish `non-interactive`, `cancelled`,
 `aborted`, `eof`, `overlapping`, `invalid-options`, `input-error`, and `printer-error`. Ctrl-C and
@@ -765,44 +782,50 @@ restored after every outcome.
 Failed prompts emit a non-visible `closed` prompt state through the same printer before rejecting,
 so callers that catch cancellation, EOF, input, or printer errors do not leave stale terminal UI.
 
-Active pretty prompts redraw in place rather than appending a block for every key. A completed
-prompt collapses to one result line. If a logger or output event arrives while a prompt is active, the
-printer removes the prompt, renders the event, and then redraws the current prompt state.
-Physical rows are calculated from explicit newlines, ANSI-free Unicode display width, and
-`stdout.columns`, including terminal wrapping. When a custom output writer does not expose a
+Active pretty prompts draw on stderr and redraw in place rather than appending a block for every
+key. A completed prompt collapses to one result line. If a logger or output event arrives while a
+prompt is active, the printer removes the prompt, renders the event on its own stream, and then
+redraws the current prompt state. Physical rows are calculated from explicit newlines, ANSI-free
+Unicode display width, and `stderr.columns`, including terminal wrapping. When a custom output writer does not expose a
 positive `columns` value, the renderer conservatively counts explicit lines only.
 
 ### Waiting for work
 
-Use `prompt.wait` to display a spinner in the left rail while a callback runs:
+Use the context's `wait` to display a spinner in the left rail while a callback runs:
 
 ```ts
-const data = await prompt.wait(() => fetchData(), { message: "Fetching data" });
+const data = await wait(() => fetchData(), { message: "Fetching data" });
 ```
 
+`wait` is not an input prompt: it does not read input and works in non-interactive invocations.
 Pass a non-empty `message` in the second argument. The callback may return a value or a
 promise; `wait` infers and returns its result, and propagates its thrown error unchanged.
-`wait` sends `active` and `closed` prompt events with `kind: "wait"` to the invocation's printer.
+`wait` sends `active` and `closed` events of `type: "wait"` to the invocation's printer.
 Interactive waits include animation frames. Non-interactive waits still run the callback but omit
-frames, so the built-in renderer writes a static message to stdout.
+frames, so the built-in renderer writes a static message to stderr.
 
 Logger and output events remain visible during the wait. The built-in renderer replaces an animated
 wait with the original message and a success or failure mark. Use `end: "vanish"` to clear the
 animated display without leaving a line.
 With `printer: createPrettyPrinter({ symbols: "ascii" })`, the spinner and rail use ASCII. Only one prompt or wait may be
-active per invocation. Nested waits, input prompts, and terminal-owning external
-commands are rejected with `overlapping`; captured `exec` calls remain available.
+active per invocation. A wait started while a prompt, another wait, a stdin read, or a
+terminal-owning external command holds the terminal rejects with an `Error` that names the owner;
+input prompts and terminal-owning commands started during a wait fail with `overlapping`. Captured
+`exec` calls remain available. An empty `message` or a non-function callback rejects with a
+`TypeError`.
 
 Wait does not read stdin or enable raw mode. An invocation abort stops the animation
 and closes the display, but still awaits the callback and retains the terminal lock
 until it settles. Pass the command context's `signal` to cancellable work. If the
 callback rejects, its error takes precedence; otherwise an aborted wait rejects with
-`HackshPromptError` (`aborted`). Printer failures similarly close the display and
-reject with `printer-error` once the callback settles.
+the signal's `reason`. Printer failures similarly close the display and rethrow the printer's
+error once the callback settles.
 
-Custom printers receive `WaitPromptState` through ordinary prompt events. `frame` is
+Custom printers receive a `WaitState` in each `{ type: "wait", wait }` event. `frame` is
 present for animated waits (including their closing event), and absent for static
-waits.
+waits. The closing state carries `end` when the caller passed it and `failed: true` when the work
+threw or the wait was aborted. `wait` always uses the built-in implementation, including under
+`runTestCommand`, where the invocation is non-interactive and the callback runs directly.
 
 ### Standard input
 
@@ -832,6 +855,10 @@ failure includes the 1-based `line`.
 A terminal rejects every read unless you pass `{ allowTTY: true }`. The first read consumes stdin.
 A later read rejects with `consumed`. A second read that starts while the first is still running
 rejects with `overlapping`, as does a read while a prompt or a terminal command holds the terminal.
+
+Reading from a terminal is an input mistake, so a `tty` error makes `runCommand` and `runMain` exit
+with 2 and print a message that asks for piped or redirected input, without usage. `consumed` stays
+a programming error with exit code 1, as do `empty` and the other reasons.
 
 `prompt` and `exec(..., { stdin: "inherit" })` do not wait. They reject while a read holds the
 terminal. After a read that reaches EOF, an inherited stdin command can run. After a read that
@@ -864,7 +891,8 @@ const exitCode = await runCommand(health, []); // number
 and lets the process finish naturally, whether the handler returns 0 or throws
 `HackshExitError(0)`. For a nonzero code it calls `process.exit(code)`.
 Returning a nonzero code does not report an error or call `onError`.
-Invalid returns reject with `TypeError`, without CLI error reporting or a forced exit.
+Invalid returns cause a `TypeError`. `runCommand` rejects with it; `runMain` reports it as an
+unexpected error and exits with 1 (see below).
 
 Every `run` context has a `signal`, an `AbortSignal` for that invocation. `exec` calls and prompts
 already follow it; pass it to `fetch` and other APIs that accept one. Cancellation is cooperative:
@@ -892,8 +920,9 @@ later aborts the context's `signal`.
 `runMain` listens for `SIGINT` and `SIGTERM` while it runs and removes those listeners before it
 returns or exits. The first signal aborts the invocation with an `AbortError` named after the
 signal. When `run` returns, throws a `HackshError`, or rejects with that exact signal reason,
-output is drained and the process exits with 130 for `SIGINT` or 143 for `SIGTERM`. Unrelated
-exceptions and output failures still reject instead of being converted to a signal exit.
+output is drained and the process exits with 130 for `SIGINT` or 143 for `SIGTERM`. An unrelated
+exception thrown after the signal is reported as an unexpected error and the process still exits
+with the signal's status. Output failures still reject instead of being converted to a signal exit.
 A second signal while the invocation is pending exits immediately with that signal's status.
 
 Alternatively, throw `HackshExitError(exitCode, message?)` to choose an exit status from 0 to 255.
@@ -902,9 +931,18 @@ is omitted. If provided, `onError` receives the error instead of the default rep
 `runCommand` reports it the same way and resolves to its exit code instead of exiting.
 
 `runMain` exits with, and `runCommand` resolves to, 2 for `HackshUsageError` and
-`HackshValidationError`, 130 for a cancelled prompt, and 1 for other `HackshError` instances. For
+`HackshValidationError`, 2 for a `HackshStdinError` with reason `tty`, 130 for a cancelled prompt,
+and 1 for other `HackshError` instances, including the other stdin reasons. For
 example, running a root that has subcommands but no `run` without arguments reports a
 `missing-command` error with usage and gives 2.
+
+`runMain` also handles values that are not `HackshError`: a plain `throw new Error("boom")`, an
+invalid return such as `300`, a `TypeError` from an invalid command tree or option, and thrown
+non-Error values. It prints an error event whose summary has `kind: "unexpected"` and only the
+error's `name` and `message` (`■  boom` in the built-in renderer), then exits with 1. `onError`
+does not receive these errors. The stack follows as a `debug` log record with the error summary in
+its `error` property, so the default `info` level hides it. Set `<CLI_NAME>_LOG_LEVEL=debug`, pass
+`logLevel: "debug"`, or write a log file to see it. `runCommand` still rejects with these values.
 
 ## Output
 
@@ -912,12 +950,14 @@ example, running a root that has subcommands but no `run` without arguments repo
 The terminal mode controls color and interaction. Neither setting `CI` nor piping stdout changes
 the renderer.
 
-The built-in renderer writes command results, help, and version to stdout. It writes logs, errors,
-and `exec` events to stderr, so a pipe such as `my-cli | jq` receives command results while logs
-remain visible on the terminal. Direct writes such as `console.log` bypass the printer.
+The built-in renderer writes command results, help, and version to stdout. It writes prompts,
+waits, logs, errors, and `exec` events to stderr, so a pipe such as `my-cli | jq` receives command
+results while prompts and logs remain visible on the terminal. Direct writes such as `console.log` bypass the printer.
 
 The resolved `TerminalMode` has `interactive` and `color` fields. Interaction is enabled only when
-`CI` is unset or empty and both stdin and stdout are TTYs. `color` has a `stdout` flag and a
+`CI` is unset or empty and both stdin and stderr are TTYs; stdout is not considered. When
+interaction is disabled, `nonInteractiveReason` is `ci`, `stdin-not-tty`, or `stderr-not-tty`,
+checked in that order. `color` has a `stdout` flag and a
 `stderr` flag. Each flag is enabled only when `CI` is unset or empty, `NO_COLOR` is unset or empty,
 and that stream is a TTY. Logs stay colored on the terminal when stdout is redirected and `CI` is
 unset. `RunMainOptions` and `RunCommandOptions` accept `env`, `stdin`, `stdout`, and `stderr` for
@@ -943,7 +983,8 @@ Text output uses a fixed presentation with semantic marks and a continuation bar
 info, warning, error, and fatal records each have a distinct mark. Step and success records have
 their own marks as well, so meaning does not depend on color. Categories appear before log messages,
 and every line of multiline messages, properties, help, and errors remains inside the same visual
-block. All six log levels are displayed by default.
+block. The default log level hides trace and debug records; `logLevel` or
+`<CLI_NAME>_LOG_LEVEL` shows them.
 
 ```text
 ◇  [deploy] Building web
@@ -1005,9 +1046,9 @@ failure instanceof HackshUsageError; // true, reason "unknown-command"
 ```
 
 `runMain(command)` reads `process.argv`, applies the exit code, and handles thrown `HackshError`
-instances with the same report and exit codes as `runCommand`. Other exceptions reject without
-automatic error display, `onError`, or process exit. Pending output is drained and signal listeners are removed
-on both success and rejection. Output failures also reject, including while reporting a CLI
+instances with the same report and exit codes as `runCommand`. Other exceptions are reported as
+unexpected errors with exit code 1 and are not passed to `onError`; the stack is a `debug` log
+record. Pending output is drained and signal listeners are removed on both success and rejection. Output failures also reject, including while reporting a CLI
 error; they are not hidden by a forced exit. See
 [Cancellation and exit status](#cancellation-and-exit-status) for exit codes.
 Use `argv` to inject arguments. Omitting it uses `process.argv.slice(2)`; an empty array is an
@@ -1130,17 +1171,20 @@ const printer: Printer = {
 };
 ```
 
-The current events are `usage`, `version`, `error`, `log`, `prompt`, `output`, `exec`, and
-`exec-output`. Usage events include the resolved command's schema-free name, version, description,
+The current events are `usage`, `version`, `error`, `log`, `prompt`, `wait`, `output`, `exec`, and
+`exec-output`. `eventStream` returns `stdout` for `output`, `version`, and usage that asks for
+stdout, and `stderr` for everything else, including `prompt` and `wait`. Usage events include the resolved command's schema-free name, version, description,
 synopsis, arguments, options, and visible child
 commands, plus rendered text and the intended `stdout` or `stderr` stream. Version events include
 the version string. Error events contain a schema-free summary with an explicit `kind`, standard
 `Error` fields, custom enumerable properties, and recursively canonical causes. A usage error adds
 `reason` and, when the command path is known, `route` with `commandPath`. An unknown command also
-adds `token` and the visible `candidates`. A prompt error adds `reason` and `prompt` on the summary.
+adds `token` and the visible `candidates`. A prompt error adds `reason` and `prompt` on the summary,
+plus `nonInteractiveReason` when `reason` is `non-interactive`.
 `HackshErrorSummary` is a union discriminated by `kind`: `error`, `usage`, `validation`, `config`,
-`prompt`, `stdin`, `exec`, `exit`, or `thrown`. Narrow on `kind` before reading the fields of that
-kind; the same property names on other errors stay in `properties`.
+`prompt`, `stdin`, `exec`, `exit`, `thrown`, or `unexpected`. Narrow on `kind` before reading the
+fields of that kind; the same property names on other errors stay in `properties`. `runMain` uses
+`unexpected` for errors that are not `HackshError`; that summary has only `name` and `message`.
 
 ```ts
 const printer: Printer = {
@@ -1157,7 +1201,9 @@ A validation error uses `reason` `invalid-arguments` and lists issues. Each issu
 `reason` and may name `option`, `positional`, or `env`. Zod's `code`, `path`, and `details` stay on
 the issue and can change with the Zod version. Summaries omit Zod's raw `input`. Log events contain
 the structured record described above. Prompt events contain
-the prompt kind, status, current value or choices, placeholder, and validation message. Output
+the prompt kind (`select`, `autocomplete`, `confirm`, or `text`), status, current value or choices,
+placeholder, and validation message. Wait events contain the `WaitState` described in
+[Waiting for work](#waiting-for-work). Output
 events carry `kind: "text"` with `text` or `kind: "json"` with `data`. Printer calls are serialized, may be asynchronous, and are
 drained before `runCommand` or `runMain` completes or exits. A printer rejection rejects
 `runCommand`.
@@ -1192,6 +1238,10 @@ and awaits the printer. Its optional `stream` defaults to `"stdout"`. `summarize
 returns the same canonical help metadata carried by a usage event. Argument and option summaries
 include `valueType` (`"string"`, `"number"`, or `"boolean"`) when the schema is one of those inputs,
 and `opaque: true` when a check, refinement, or transform is not expressed by the other fields.
+`builtins` lists the built-in flags the parser accepts for that command as
+`UsageBuiltinFlagSummary` values (`name`, `flags`, `description`). `help` is always present.
+`version` is present only for the root when it declares `version`. A short flag is left out of
+`flags` when an option claims that alias.
 
 `explainCommand(root, argv, options)` routes like `runCommand`, loads config with the same rules,
 and explains each segment from the root to the leaf without calling `run`. It returns a
@@ -1234,7 +1284,8 @@ hacksh fills them in with the running command and its routed path.
 
 `describeCommandTree(command)` returns that command and its nested subcommands as `CommandTreeNode`
 values. A node's `name` is its `subCommands` key (the root's own `name` for the root). Each node has the invocation `commandPath`, `hidden`, `runnable`, the resolved
-`allowUnknownArgs` value, and the same argument and option summaries as `summarizeUsage`. Hidden
+`allowUnknownArgs` value, the same argument and option summaries as `summarizeUsage`, and the
+same `builtins`. Hidden
 subcommands stay in the tree and stay out of help text. Tokens after `--` are passthrough on every
 command. `describeCommandTree` accepts only a command that satisfies the root rules, so a typical
 subcommand (no `name`, or with `rootArgs`) throws `TypeError`. Use `summarizeUsage` to inspect a
@@ -1278,7 +1329,8 @@ code first, followed by an optional message and options.
 - `HackshPromptError` — interactive prompt failures. Summaries place `reason` and `prompt` on the
   summary itself.
 - `HackshStdinError` — standard input failures (`tty`, `empty`, `invalid-json`, `invalid-value`,
-  `consumed`, `overlapping`, `aborted`, `input-error`). The error carries `reason`, a 1-based `line`
+  `consumed`, `overlapping`, `aborted`, `input-error`). A `tty` error exits with 2; the other
+  reasons exit with 1. The error carries `reason`, a 1-based `line`
   for JSON Lines failures, and `issues` for schema failures. Each `StdinIssue` has a `message`
   and optional `path` and `code`. In an error summary with `kind: "stdin"`, each `StdinIssueSummary`
   preserves those fields. String keys and numeric indices stay unchanged. Symbol path segments
@@ -1297,7 +1349,8 @@ code first, followed by an optional message and options.
 Import `runTestCommand`, `createStubExec`, `createStubPrompter`, and `createStubStdin` from
 `hacksh/testing`.
 `runTestCommand` calls `runCommand` and resolves with the exit code, any `HackshError`, and the
-`PrintEvent` values from that call, including the reported error. With `onError`, the error is
+`PrintEvent` values from that call, including the reported error. Log records below the
+primary output's level are not recorded, so `trace` and `debug` records need `logLevel`. With `onError`, the error is
 passed to the callback and is not recorded as an event. The default environment is empty, and the default streams are
 not a terminal. The module does not import a test runner.
 
@@ -1308,7 +1361,13 @@ Pass `stdin` as a string or a `TerminalInput` stream. Omit it for immediate EOF.
 `prompt` and `exec` default to stubs that throw when the command asks for an answer or runs a
 command you did not describe. The test still fails when the command catches that error.
 Pass answers and an exec handler for the calls you expect. `calls` lists each prompt and each
-external command in order.
+external command in order. `createStubPrompter` stubs only input prompts; `wait` is not stubbed:
+the command's `wait` runs its callback directly and records `wait` events in `result.events`.
+Each `exec.calls` entry is `{ command, options }`. `command` has the same `{ file, args, cwd }`
+shape as `ExecResult.command` (`args` defaults to `[]`), but holds the values the child process
+would receive: `redact` is not applied, so a handler can match on and assert secret arguments.
+The exec handler receives the same shape. As with the real `exec`, a call with invalid arguments
+returns a rejected promise; it is not recorded.
 
 ```ts
 import { defineCommand } from "hacksh";
@@ -1334,7 +1393,7 @@ const result = await runTestCommand(deploy, [], {
 
 result.exitCode; // 0
 result.events; // includes { type: "output", kind: "text", text: "built\n" }
-exec.calls; // [{ file: "make", args: ["build"], options: undefined }]
+exec.calls; // [{ command: { file: "make", args: ["build"], cwd: undefined }, options: undefined }]
 ```
 
 ## Development
