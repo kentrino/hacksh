@@ -11,15 +11,20 @@ After this is resolved, repeating a non-repeatable option follows one documented
 
 # Expected vs Actual
 
-What a reader of the README and the call site predicts, compared with the current behavior:
+What a reader of the README and the call site predicts, compared with the current behavior. This table is the specification matrix: each row becomes one case of a table-driven test (see Verification Requirements).
 
-| Invocation                                   | Expected                                                         | Actual                      |
-| -------------------------------------------- | ---------------------------------------------------------------- | --------------------------- |
-| `pick --name a --name b`                     | `duplicate-option` usage error, exit 2, as with `--filter` twice | `name = "b"`, no error      |
-| `ls --verbose --verbose`, `ls -vv`           | `duplicate-option` for `--verbose`, exit 2                       | `verbose = true`, no error  |
-| `ls --all --no-all`                          | `duplicate-option` for `--all`, exit 2                           | `all = false`, no error     |
-| `cli --repo first create --repo second`      | `duplicate-option` for `--repo` in the root segment, exit 2      | `repo = "second"`, no error |
-| `mid --force leaf --force` (different owner) | Accepted, unchanged                                              | Accepted                    |
+| Invocation                               | Expected                                                    | Actual                     |
+| ---------------------------------------- | ----------------------------------------------------------- | -------------------------- |
+| `pick --name a --name b`                 | `duplicate-option` for `--name`, exit 2                     | `name = "b"`, no error     |
+| `--filter '{…}' --filter '{…}'`          | `duplicate-option` for `--filter`, exit 2                   | Same (unchanged)           |
+| `--tag a --tag b` (repeatable)           | `tag = ["a", "b"]`                                          | Same (unchanged)           |
+| `ls --verbose --verbose`, `ls -vv`       | `duplicate-option` for `--verbose`, exit 2                  | `verbose = true`, no error |
+| `ls --all --no-all`                      | `duplicate-option` for `--all`, exit 2                      | `all = false`, no error    |
+| `--repo x -r y` (alias)                  | `duplicate-option` for `--repo`, exit 2                     | `repo = "y"`, no error     |
+| `cli --repo a create --repo b`           | `duplicate-option` for `--repo` in the root segment, exit 2 | `repo = "b"`, no error     |
+| `mid --force leaf --force` (other owner) | Accepted                                                    | Same (unchanged)           |
+| `--port abc --port 80`                   | Only `duplicate-option` for `--port`; Zod does not run      | `port = 80`, no error      |
+| `--name a --name`                        | Only `missing-value` for `--name`                           | Same (unchanged)           |
 
 # Rules
 
@@ -49,6 +54,7 @@ What a reader of the README and the call site predicts, compared with the curren
 
 # Verification Requirements
 
+- Encode the Expected vs Actual table as one table-driven test (`it.each` over rows of `argv` → expected issues or args), one row per table row, so the issue table and the test stay in one-to-one correspondence. Add the boolean patterns from decision 2 as further rows of the same table rather than as separate ad hoc tests.
 - Change the expectations that rely on last-wins: the repeated `--note` case in `src/parser.test.ts`, the `--repo first create --repo second` case in `src/root-args.test.ts`, and the `--repo earlier serve -r later` case in `src/provenance.test.ts` (rebuilt as an `ok: false` explanation with `--repo` first and `-r` shadowed).
 - Cover: scalar, enum, number, alias, and kebab/camel spelling duplicates; JSON and scalar duplicates producing the same issue shape; repeatable options still collecting; every boolean pattern in decision 2; lifted root options on both sides of and entirely after a subcommand; different owners accepted; `--name --name b`; `--port abc --port 80`; `--name a --name b --help` still exiting 0; tokens after `--` and unknown options unaffected; secret redaction in issues and provenance.
 - Confirm that the existing `missing-value` / `invalid-boolean` precedence tests and the JSON duplicate tests in `src/parser.test.ts` pass unchanged.
