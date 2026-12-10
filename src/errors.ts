@@ -612,3 +612,8 @@ export function summarizeUnexpectedError(error: unknown): HackshErrorSummary {
     message: safeString(error, "[Unserializable thrown value]"),
   };
 }
+
+/** @internal Format validation issues as the `Invalid arguments:` block shared by errors and renderers. */
+export function formatValidationIssues(issues: readonly ValidationIssue[]): string {
+  return `Invalid arguments:\n${issues.map(({ arg, message }) => `  ${arg}: ${message}`).join("\n")}`;
+}

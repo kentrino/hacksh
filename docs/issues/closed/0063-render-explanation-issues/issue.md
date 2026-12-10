@@ -24,10 +24,12 @@ After this is resolved, `renderExplanation` renders validation issues whenever `
 - Secret values remain redacted in rendered issues.
 - `renderExplanation` remains a pure string-formatting function with no side effects.
 
-# Open Decisions
+# Design Decisions
 
-- Exact formatting of the issues section (reusing the existing validation error format where possible).
-- Whether an option to hide issues is needed, or whether always rendering them when `ok === false` is sufficient.
+- The issues block reuses the `HackshValidationError` message format: `Invalid arguments:` followed by one `  <arg>: <message>` line per issue, in `issues` order. A shared internal formatter produces it for both the error and the renderer; it is not part of the public API.
+- No option hides issues. When `ok === false`, they are always rendered.
+- The block comes after the segments, separated by one blank line. With no segments, only the block is output.
+- Only `arg` and `message` are rendered, so secret values and zod details never appear.
 
 # Related Files
 

@@ -49,7 +49,7 @@ What a reader of the README and the call site predicts, compared with the curren
 - A per-option last-wins opt-in (like clap's `overrides_with_self`) for wrappers that append overrides to argv.
 - Reporting tokenizer issues and `duplicate-option` together across `layerIssues` layers.
 - Adding the entered spelling or argv position of the duplicate occurrence to `ValidationIssue`.
-- Distinguishing non-adopted diagnostic candidates in `explainCommand` output (`docs/issues/open/0063-render-explanation-issues/issue.md`).
+- Distinguishing non-adopted diagnostic candidates in `explainCommand` output (`docs/issues/closed/0063-render-explanation-issues/issue.md`).
 - A README table mapping each `ValidationIssueReason` to option forms and layers.
 
 # Verification Requirements

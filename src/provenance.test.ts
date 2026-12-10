@@ -625,6 +625,29 @@ serve
     }
   });
 
+  it("renders validation issues after the segments when ok is false", async () => {
+    const cmd = defineCommand({
+      name: "app",
+      args: z.object({
+        limit: z.coerce.number().int().default(10),
+        token: z.string().optional().meta({ secret: true }),
+      }),
+    });
+    const explained = await explainCommand(cmd, ["--limit", "abc", "--token", "tok-secret-value"], {
+      env: {},
+    });
+    expect(explained.ok).toBe(false);
+    const rendered = renderExplanation(explained);
+    const issueBlock = rendered.slice(rendered.indexOf("Invalid arguments:"));
+    expect(rendered).toContain("--limit  abc  cli --limit");
+    expect(rendered).toContain(`\n\nInvalid arguments:\n  ${explained.issues[0]?.arg}: `);
+    expect(issueBlock.split("\n")).toHaveLength(1 + explained.issues.length);
+    expect(rendered).not.toContain("tok-secret-value");
+
+    const valid = await explainCommand(cmd, ["--limit", "5"], { env: {} });
+    expect(renderExplanation(valid)).not.toContain("Invalid arguments:");
+  });
+
   it("names the leaf flag when a parent option follows the subcommand", async () => {
     const sub = defineCommand({
       args: z.object({ color: z.boolean().default(false) }),

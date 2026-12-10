@@ -11,6 +11,7 @@ import {
   readEnvValue,
 } from "./environment.ts";
 import {
+  formatValidationIssues,
   HackshValidationError,
   type ValidationIssue,
   type ValidationIssueReason,
@@ -603,8 +604,7 @@ function invalidArguments(
   issues: readonly ValidationIssue[],
   commandPath: readonly string[] | undefined,
 ): HackshValidationError {
-  const message = `Invalid arguments:\n${issues.map(({ arg, message }) => `  ${arg}: ${message}`).join("\n")}`;
-  return new HackshValidationError(message, {
+  return new HackshValidationError(formatValidationIssues(issues), {
     command,
     issues,
     ...(commandPath === undefined ? {} : { commandPath }),

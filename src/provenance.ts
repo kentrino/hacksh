@@ -1,5 +1,5 @@
 import type { ConfigScope } from "./config.ts";
-import type { ValidationIssue } from "./errors.ts";
+import { formatValidationIssues, type ValidationIssue } from "./errors.ts";
 
 /** Config file and key that supplied an option value. */
 export interface ConfigValueOrigin {
@@ -140,9 +140,14 @@ function segmentText(commandPath: readonly string[], values: readonly ValueExpla
   return [header, ...values.flatMap(fieldLines)].join("\n");
 }
 
-/** Format the adopted values, sources, and shadowed candidates without writing output. */
+/**
+ * Format the adopted values, sources, and shadowed candidates without writing output.
+ * When `ok` is false, the validation issues follow in an `Invalid arguments:` block.
+ */
 export function renderExplanation(explanation: CommandExplanation): string {
-  return explanation.segments
-    .map((segment) => segmentText(segment.commandPath, segment.values))
-    .join("\n\n");
+  const blocks = explanation.segments.map((segment) =>
+    segmentText(segment.commandPath, segment.values),
+  );
+  if (!explanation.ok) blocks.push(formatValidationIssues(explanation.issues));
+  return blocks.join("\n\n");
 }

@@ -1270,7 +1270,8 @@ and explains each segment from the root to the leaf without calling `run`. It re
 `CommandExplanation` with `ok: true` and an empty `issues` tuple on success, or `ok: false` and
 at least one issue when validation fails. Pass `env` to override `process.env`.
 `renderExplanation(explanation)` returns a string with each adopted value, its source, and the
-shadowed candidates in priority order.
+shadowed candidates in priority order. When `ok` is `false`, it appends the validation issues after
+the segments in the same `Invalid arguments:` format as `HackshValidationError`, one line per issue.
 
 Each `ValueExplanation` has a `status` of `"unset"`, `"set"`, or `"default"`. If `status !== "unset"`,
 `source` is available, and `value` is available as `unknown` unless `redacted` is true. Narrow on
