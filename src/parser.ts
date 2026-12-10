@@ -729,7 +729,7 @@ export function resolveArgLayers(
   if (positionals) input[POSITIONALS_KEY] = positionalValues;
   const extraArgs: string[] = [];
   const repeated = new Map<string, string[]>();
-  const jsonSeen = new Set<string>();
+  const seen = new Set<string>();
   const duplicated = new Set<string>();
   const attempts = new Map<string, CliAttempt[]>();
   const structuralIssues: ValidationIssue[] = [];
@@ -743,17 +743,13 @@ export function resolveArgLayers(
     if (token.kind === "known-option") {
       const { key, kebabName, form } = token.definition;
       const raw = typeof token.value === "string" ? token.value : "";
-      if (form === "single") {
-        const missing = missingValue(tokenized, token.index);
-        if (!missing) input[key] = token.value;
-        record(key, token, token.value, !missing);
-      } else if (form === "repeatable") {
+      if (form === "repeatable") {
         const values = repeated.get(key) ?? [];
         repeated.set(key, values);
         input[key] = values;
         if (!missingValue(tokenized, token.index)) values.push(raw);
         record(key, token, raw, true);
-      } else if (jsonSeen.has(key)) {
+      } else if (seen.has(key)) {
         if (!duplicated.has(key)) {
           duplicated.add(key);
           structuralIssues.push({
@@ -763,10 +759,19 @@ export function resolveArgLayers(
             option: kebabName,
           });
         }
-        const parsed = jsonObject(raw);
-        record(key, token, parsed ?? raw, parsed !== undefined || raw !== "");
+        if (form === "json") {
+          const parsed = jsonObject(raw);
+          record(key, token, parsed ?? raw, parsed !== undefined || raw !== "");
+        } else {
+          record(key, token, token.value, !missingValue(tokenized, token.index));
+        }
+      } else if (form === "single") {
+        seen.add(key);
+        const missing = missingValue(tokenized, token.index);
+        if (!missing) input[key] = token.value;
+        record(key, token, token.value, !missing);
       } else {
-        jsonSeen.add(key);
+        seen.add(key);
         const parsed = jsonObject(raw);
         if (parsed === undefined) structuralIssues.push(jsonObjectIssue(kebabName));
         else input[key] = parsed;
@@ -806,15 +811,8 @@ export function resolveArgLayers(
           input[key] !== undefined,
         ),
       );
-    } else if (form === "json") {
-      for (const attempt of recorded) {
-        candidates.push(
-          candidate(optionSource(attempt.token.enteredFlag), attempt.value, attempt.hasValue),
-        );
-      }
     } else {
-      for (let index = recorded.length - 1; index >= 0; index -= 1) {
-        const attempt = recorded[index]!;
+      for (const attempt of recorded) {
         candidates.push(
           candidate(optionSource(attempt.token.enteredFlag), attempt.value, attempt.hasValue),
         );

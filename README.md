@@ -96,6 +96,14 @@ Boolean flags also accept the explicit forms `--verbose=true`, `--verbose=false`
 `--no-verbose=false`) are validation errors. Value options accept `--repo ./my-repo` and
 `--repo=./my-repo`; values such as `false` remain strings for non-boolean fields.
 
+An option that is not repeatable may be given at most once per command. Every spelling of the
+option counts: the schema key, the kebab-case form, aliases, and `--no-` forms. A second occurrence
+is a validation error with reason `duplicate-option` and exit code 2, even when the values agree.
+This applies to booleans as well: `--verbose --verbose`, `-vv`, `--all --no-all`, and
+`--verbose=true --verbose=false` are all rejected. To override a value, pass the final value once.
+A root option given both before and after the subcommand counts as given twice. Options with the
+same name on different commands, such as `mid --force leaf --force`, are separate options.
+
 Boolean flags are shown in help as `--[no-]name` because they also accept the `--no-` form. The
 `negatable` field of `UsageOptionSummary` carries the same information for machine-readable
 help, where `flags` keeps the literal `--name` spelling.
@@ -221,7 +229,8 @@ aliases, duplicate aliases, and option-only metadata (`alias`, `env`, `config`, 
 schemas.
 
 For repeatable named options, use a scalar array. For example, `tag: z.array(z.string())` collects
-`--tag a --tag b` as `["a", "b"]`. A `z.object(...)` or `z.record(...)` option accepts one JSON
+`--tag a --tag b` as `["a", "b"]`. Only these array options may be repeated; any other option given
+twice fails with `duplicate-option`. A `z.object(...)` or `z.record(...)` option accepts one JSON
 object, such as `--filter '{"env":"prod"}'`. `defineCommand` rejects named options whose input is an
 array of objects or records, even with wrappers such as `.optional()`, `.default()`, or `.nullable()`.
 
@@ -1255,6 +1264,10 @@ Each `ValueExplanation` has a `status` of `"unset"`, `"set"`, or `"default"`. If
 `source.kind` to read `flag` for `"option"` or the 1-based `position` for `"positional"`. The other
 source kinds are `"env"`, `"config"`, and `"default"`. A CLI option supplied without its required
 value still has a source, but its `value` is `undefined`.
+When a non-repeatable option is given more than once, its candidates are listed in the order they
+were entered: the first occurrence is the source and later ones are `shadowed`. The explanation
+then has `ok: false` with a `duplicate-option` issue, so that first value is diagnostic only and
+not a value the command would run with.
 `.meta({ secret: true })` on an option or positional argument reports `redacted: true` instead of
 exposing a supplied value in provenance. Help omits secret defaults. The environment variable name
 stays visible.
@@ -1326,6 +1339,11 @@ code first, followed by an optional message and options.
   `ValidationIssue` has one of eight reasons: `missing-value`, `unexpected-value`,
   `invalid-boolean`, `unexpected-argument`, `missing-argument`, `invalid-value`, `invalid-json`,
   or `duplicate-option`. Zod failures use `invalid-value` unless a more specific reason applies.
+  `duplicate-option` means a non-repeatable option was given more than once in one command
+  segment. Its `arg` is the canonical `--<name>` with the message
+  `cannot be specified more than once`, whichever spelling was repeated, and it never includes the
+  values. It is reported before schema validation, so `--port abc --port 80` reports only the
+  duplicate.
 - `HackshPromptError` — interactive prompt failures. Summaries place `reason` and `prompt` on the
   summary itself.
 - `HackshStdinError` — standard input failures (`tty`, `empty`, `invalid-json`, `invalid-value`,

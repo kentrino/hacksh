@@ -125,10 +125,12 @@ describe("root args", () => {
     });
     await expect(runCommand(root, ["--repo", "before", "create"])).resolves.toBe(0);
     await expect(runCommand(root, ["create", "--repo", "after"])).resolves.toBe(0);
-    await expect(runCommand(root, ["--repo", "first", "create", "--repo", "second"])).resolves.toBe(
-      0,
-    );
-    expect(seen).toEqual([{ repo: "before" }, { repo: "after" }, { repo: "second" }]);
+    const both = await runTestCommand(root, ["--repo", "first", "create", "--repo", "second"]);
+    expect(both.exitCode).toBe(2);
+    expect(both.error).toMatchObject({
+      issues: [{ arg: "--repo", reason: "duplicate-option", option: "repo" }],
+    });
+    expect(seen).toEqual([{ repo: "before" }, { repo: "after" }]);
     expect(seen[0]).not.toBe(seen[1]);
   });
 

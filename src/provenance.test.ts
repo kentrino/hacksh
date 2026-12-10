@@ -572,14 +572,57 @@ serve
       ["--repo", "earlier", "serve", "-r", "later", "--name", "demo"],
       { env: {} },
     );
+    expect(both.ok).toBe(false);
+    expect(both.issues).toEqual([
+      {
+        arg: "--repo",
+        message: "cannot be specified more than once",
+        reason: "duplicate-option",
+        option: "repo",
+      },
+    ]);
     expect(byName(both.segments[0]!, "repo")).toMatchObject({
-      flag: "-r",
-      value: "later",
-      source: { kind: "option", flag: "-r" },
-      shadowed: [{ source: { kind: "option", flag: "--repo" }, value: "earlier" }],
+      flag: "--repo",
+      value: "earlier",
+      source: { kind: "option", flag: "--repo" },
+      shadowed: [{ source: { kind: "option", flag: "-r" }, value: "later" }],
     });
     expect(ran).not.toHaveBeenCalled();
     expectTypeOf(explained).toEqualTypeOf<CommandExplanation>();
+  });
+
+  it("redacts every occurrence of a duplicated secret option", async () => {
+    const command = defineCommand({
+      name: "app",
+      args: z.object({ token: z.string().optional().meta({ secret: true, alias: "t" }) }),
+    });
+    const explained = await explainCommand(command, ["--token", "secret-a", "-t", "secret-b"], {
+      env: {},
+    });
+    expect(explained.ok).toBe(false);
+    expect(explained.issues).toEqual([
+      {
+        arg: "--token",
+        message: "cannot be specified more than once",
+        reason: "duplicate-option",
+        option: "token",
+      },
+    ]);
+    expect(byName(explained.segments[0]!, "token")).toEqual({
+      name: "token",
+      kind: "option",
+      flag: "--token",
+      status: "set",
+      source: { kind: "option", flag: "--token" },
+      redacted: true,
+      shadowed: [{ source: { kind: "option", flag: "-t" }, redacted: true }],
+    });
+    const rendered = renderExplanation(explained);
+    const serialized = JSON.stringify(explained);
+    for (const secret of ["secret-a", "secret-b"]) {
+      expect(rendered).not.toContain(secret);
+      expect(serialized).not.toContain(secret);
+    }
   });
 
   it("names the leaf flag when a parent option follows the subcommand", async () => {
