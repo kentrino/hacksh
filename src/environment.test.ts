@@ -1,13 +1,16 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
+import * as mini from "zod/mini";
 import {
   defineCommand,
+  explainCommand,
   parseArgs,
   renderUsage,
   runCommand,
   HackshValidationError,
   type HackshError,
 } from "./index.ts";
+import type { LoadedConfig } from "./config.ts";
 import type { PrintEvent, Printer } from "./printer-api.ts";
 
 function deployTree(capture: (args: object) => void = () => undefined) {
@@ -354,6 +357,308 @@ describe("environment-backed options", () => {
   });
 });
 
+describe("JSON-encoded environment values", () => {
+  const ARRAY_MESSAGE = 'expects a JSON array of strings, e.g. ["a","b"]';
+  const OBJECT_MESSAGE = "expects a JSON object";
+
+  function convert() {
+    return defineCommand({
+      name: "convert",
+      args: z.object({
+        dryRun: z.boolean().default(false),
+        tag: z.array(z.string()).default(["default"]),
+        filter: z.record(z.string(), z.string()).default({ from: "default" }),
+      }),
+    });
+  }
+
+  function projectConfig(data: Record<string, unknown>): LoadedConfig {
+    return { layers: [{ scope: "project", file: "/proj/convert.config.json", data }] };
+  }
+
+  async function failure(invocation: Promise<unknown>) {
+    const error = await invocation.then(
+      () => undefined,
+      (reason: unknown) => reason,
+    );
+    expect(error).toBeInstanceOf(HackshValidationError);
+    return (error as HackshValidationError).issues;
+  }
+
+  it("decodes repeatable and record options from JSON", async () => {
+    await expect(
+      parseArgs(convert(), [], {
+        env: {
+          CONVERT_DRY_RUN: "true",
+          CONVERT_TAG: '["v1","v2"]',
+          CONVERT_FILTER: '{"env":"prod"}',
+        },
+      }),
+    ).resolves.toMatchObject({
+      args: { dryRun: true, tag: ["v1", "v2"], filter: { env: "prod" } },
+    });
+  });
+
+  it("matches CLI semantics for repeated values, including coercion", async () => {
+    const command = defineCommand({
+      name: "tool",
+      args: z.object({ count: z.array(z.coerce.number()) }),
+    });
+    const fromCli = await parseArgs(command, ["--count", "1", "--count", "2"]);
+    const fromEnv = await parseArgs(command, [], { env: { TOOL_COUNT: '["1","2"]' } });
+    expect(fromEnv.args).toEqual(fromCli.args);
+    expect(fromEnv.args).toEqual({ count: [1, 2] });
+  });
+
+  it("replaces config and default values with empty collections", async () => {
+    const config = projectConfig({ tag: ["config"], filter: { from: "config" } });
+    await expect(
+      parseArgs(convert(), [], { env: { CONVERT_TAG: "[]", CONVERT_FILTER: "{}" }, config }),
+    ).resolves.toMatchObject({ args: { tag: [], filter: {} } });
+    await expect(
+      parseArgs(convert(), [], { env: { CONVERT_TAG: '["env"]' }, config }),
+    ).resolves.toMatchObject({ args: { tag: ["env"], filter: { from: "config" } } });
+  });
+
+  it("treats an empty value as unset", async () => {
+    await expect(
+      parseArgs(convert(), [], { env: { CONVERT_TAG: "", CONVERT_FILTER: "" } }),
+    ).resolves.toMatchObject({ args: { tag: ["default"], filter: { from: "default" } } });
+  });
+
+  it.each([
+    ["bare scalar", "v1"],
+    ["whitespace only", " "],
+    ["invalid JSON", "[v1"],
+    ["object", '{"a":"b"}'],
+    ["null", "null"],
+    ["number element", '["a",1]'],
+    ["null element", "[null]"],
+    ["number", "1"],
+  ])("rejects a repeatable value that is not a JSON string array: %s", async (_name, value) => {
+    const issues = await failure(parseArgs(convert(), [], { env: { CONVERT_TAG: value } }));
+    expect(issues).toEqual([
+      {
+        arg: "CONVERT_TAG",
+        message: ARRAY_MESSAGE,
+        reason: "invalid-json",
+        option: "tag",
+        env: "CONVERT_TAG",
+      },
+    ]);
+  });
+
+  it.each([
+    ["whitespace only", " "],
+    ["invalid JSON", "{env:prod}"],
+    ["array", '["a"]'],
+    ["string", '"prod"'],
+    ["null", "null"],
+  ])("rejects an object value that is not a JSON object: %s", async (_name, value) => {
+    const issues = await failure(parseArgs(convert(), [], { env: { CONVERT_FILTER: value } }));
+    expect(issues).toEqual([
+      {
+        arg: "CONVERT_FILTER",
+        message: OBJECT_MESSAGE,
+        reason: "invalid-json",
+        option: "filter",
+        env: "CONVERT_FILTER",
+      },
+    ]);
+  });
+
+  it("rejects null even when the object schema is nullable", async () => {
+    const command = defineCommand({
+      name: "tool",
+      args: z.object({ filter: z.object({ env: z.string() }).nullable().optional() }),
+    });
+    const issues = await failure(parseArgs(command, [], { env: { TOOL_FILTER: "null" } }));
+    expect(issues).toMatchObject([{ reason: "invalid-json", message: OBJECT_MESSAGE }]);
+  });
+
+  it("never includes the raw value or parser message in issues", async () => {
+    const issues = await failure(
+      parseArgs(convert(), [], { env: { CONVERT_TAG: "[secret-value", CONVERT_FILTER: "{oops" } }),
+    );
+    expect(issues.map(({ reason }) => reason)).toEqual(["invalid-json", "invalid-json"]);
+    const text = JSON.stringify(issues);
+    expect(text).not.toContain("secret-value");
+    expect(text).not.toContain("oops");
+    expect(text).not.toMatch(/Unexpected|position|JSON\.parse/);
+    expect(issues.every((issue) => issue.index === undefined)).toBe(true);
+  });
+
+  it("fails on a winning malformed value instead of falling back to config or default", async () => {
+    const config = projectConfig({ tag: ["config"] });
+    await expect(
+      parseArgs(convert(), [], { env: { CONVERT_TAG: "v1" }, config }),
+    ).rejects.toBeInstanceOf(HackshValidationError);
+    await expect(
+      parseArgs(convert(), [], { env: { CONVERT_FILTER: "[]" } }),
+    ).rejects.toBeInstanceOf(HackshValidationError);
+  });
+
+  it("lets a CLI value shadow a malformed environment value", async () => {
+    await expect(
+      parseArgs(convert(), ["--tag", "cli", "--filter", '{"a":"cli"}'], {
+        env: { CONVERT_TAG: "v1", CONVERT_FILTER: "null" },
+      }),
+    ).resolves.toMatchObject({ args: { tag: ["cli"], filter: { a: "cli" } } });
+  });
+
+  it("reports Zod failures on decoded values with a 1-based index", async () => {
+    const command = defineCommand({
+      name: "tool",
+      args: z.object({ count: z.array(z.coerce.number().int()) }),
+    });
+    const issues = await failure(parseArgs(command, [], { env: { TOOL_COUNT: '["1","x"]' } }));
+    expect(issues).toMatchObject([{ arg: "TOOL_COUNT", env: "TOOL_COUNT", index: 2 }]);
+  });
+
+  it("decodes through wrappers, pipes, and zod/mini schemas", async () => {
+    const command = defineCommand({
+      name: "tool",
+      args: z.object({
+        tag: z.array(z.string()).optional(),
+        label: z.array(z.string()).nullable().default(null),
+        joined: z.array(z.string()).transform((values) => values.join("+")),
+        filter: z.object({ env: z.string() }).transform((value) => value.env),
+      }),
+    });
+    await expect(
+      parseArgs(command, [], {
+        env: {
+          TOOL_TAG: '["a"]',
+          TOOL_LABEL: '["b"]',
+          TOOL_JOINED: '["c","d"]',
+          TOOL_FILTER: '{"env":"prod"}',
+        },
+      }),
+    ).resolves.toMatchObject({
+      args: { tag: ["a"], label: ["b"], joined: "c+d", filter: "prod" },
+    });
+
+    const miniCommand = defineCommand({
+      name: "tool",
+      args: mini.object({
+        tag: mini.array(mini.string()),
+        bag: mini.optional(mini.record(mini.string(), mini.string())),
+      }),
+    });
+    await expect(
+      parseArgs(miniCommand, [], { env: { TOOL_TAG: '["a","b"]', TOOL_BAG: '{"k":"v"}' } }),
+    ).resolves.toMatchObject({ args: { tag: ["a", "b"], bag: { k: "v" } } });
+    const issues = await failure(parseArgs(miniCommand, [], { env: { TOOL_TAG: "a" } }));
+    expect(issues).toMatchObject([{ reason: "invalid-json", message: ARRAY_MESSAGE }]);
+  });
+
+  it("reads explicit names on unnamed commands", async () => {
+    const command = defineCommand({
+      args: z.object({
+        tag: z.array(z.string()).optional().meta({ env: "TAGS" }),
+        bag: z.record(z.string(), z.string()).optional().meta({ env: "BAG" }),
+        other: z.array(z.string()).optional(),
+      }),
+    });
+    await expect(
+      parseArgs(command, [], {
+        env: { TAGS: '["a"]', BAG: '{"k":"v"}', OTHER: '["ignored"]' },
+      }),
+    ).resolves.toMatchObject({ args: { tag: ["a"], bag: { k: "v" } } });
+  });
+
+  it("ignores disabled names", async () => {
+    const command = defineCommand({
+      name: "tool",
+      args: z.object({ tag: z.array(z.string()).optional().meta({ env: false }) }),
+    });
+    await expect(parseArgs(command, [], { env: { TOOL_TAG: "v1" } })).resolves.toMatchObject({
+      args: {},
+    });
+  });
+
+  it("rejects sibling and cross-segment collisions on array and object options", async () => {
+    const sibling = defineCommand({
+      name: "tool",
+      args: z.object({
+        tag: z.array(z.string()).optional(),
+        labels: z.record(z.string(), z.string()).optional().meta({ env: "TOOL_TAG" }),
+      }),
+      run: () => undefined,
+    });
+    await expect(runCommand(sibling, [], { env: {} })).rejects.toThrow(
+      "Environment variable `TOOL_TAG` is used by both `--tag` and `--labels`",
+    );
+
+    const root = defineCommand({
+      name: "my-cli",
+      args: z.object({ deployTags: z.array(z.string()).optional() }),
+      subCommands: {
+        deploy: defineCommand({
+          args: z.object({ tags: z.object({ a: z.string() }).optional() }),
+          run: () => undefined,
+        }),
+      },
+    });
+    await expect(runCommand(root, ["deploy", "--help"], { env: {} })).rejects.toThrow(
+      "Environment variable `MY_CLI_DEPLOY_TAGS` is used by both `--deploy-tags` and `deploy --tags`",
+    );
+  });
+
+  it("reserves runtime variables in runCommand but not in parseArgs", async () => {
+    const root = defineCommand({
+      name: "my-cli",
+      args: z.object({ logLevel: z.array(z.string()).optional() }),
+      run: () => undefined,
+    });
+    await expect(runCommand(root, [], { env: {} })).rejects.toThrow(
+      "Environment variable `MY_CLI_LOG_LEVEL` for `--log-level` conflicts with built-in runtime variable `MY_CLI_LOG_LEVEL`",
+    );
+    await expect(
+      parseArgs(root, [], { env: { MY_CLI_LOG_LEVEL: '["debug"]' } }),
+    ).resolves.toMatchObject({ args: { logLevel: ["debug"] } });
+  });
+
+  it("records decoded values in provenance and redacts secrets", async () => {
+    const command = defineCommand({
+      name: "tool",
+      args: z.object({
+        tag: z.array(z.string()).optional(),
+        keys: z.array(z.string()).optional().meta({ secret: true }),
+        vault: z.record(z.string(), z.string()).optional().meta({ secret: true }),
+      }),
+      run: () => undefined,
+    });
+    const explained = await explainCommand(command, ["--keys", "cli-secret"], {
+      env: {
+        TOOL_TAG: '["a","b"]',
+        TOOL_KEYS: '["env-secret"]',
+        TOOL_VAULT: '{"token":"vault-secret"}',
+      },
+    });
+    expect(explained.ok).toBe(true);
+    const fields = explained.segments[0]!.values;
+    expect(fields.find((field) => field.name === "tag")).toMatchObject({
+      status: "set",
+      source: { kind: "env", name: "TOOL_TAG" },
+      value: ["a", "b"],
+    });
+    expect(fields.find((field) => field.name === "keys")).toMatchObject({
+      source: { kind: "option", flag: "--keys" },
+      redacted: true,
+      shadowed: [{ source: { kind: "env", name: "TOOL_KEYS" }, redacted: true }],
+    });
+    expect(fields.find((field) => field.name === "vault")).toMatchObject({
+      source: { kind: "env", name: "TOOL_VAULT" },
+      redacted: true,
+    });
+    const text = JSON.stringify(explained);
+    expect(text).not.toContain("env-secret");
+    expect(text).not.toContain("vault-secret");
+    expect(text).not.toContain("cli-secret");
+  });
+});
+
 describe("environment names in help", () => {
   it("shows the path-derived names for the routed subcommand", async () => {
     const events: PrintEvent[] = [];
@@ -373,6 +678,23 @@ describe("environment names in help", () => {
       "--[no-]dry-run  (Default: false) (Env: MY_CLI_DEPLOY_DRY_RUN=true|false|1|0)",
     );
     expect(event.text).toContain("--token=<token>  (Required) (Env: GITHUB_TOKEN)");
+  });
+
+  it("shows the JSON encoding for array and object options regardless of valueName", () => {
+    const command = defineCommand({
+      name: "tool",
+      args: z.object({
+        tag: z.array(z.string()).meta({ valueName: "TAG" }),
+        filter: z.object({ env: z.string() }).meta({ valueName: "FILTER" }),
+      }),
+    });
+    const usage = renderUsage(command);
+    expect(usage).toContain(
+      "--tag=<TAG>...  (Repeatable) (Required) (Env: TOOL_TAG=<JSON array of strings>)",
+    );
+    expect(usage).toContain(
+      "--filter=<FILTER>  (JSON object) (Required) (Env: TOOL_FILTER=<JSON object>)",
+    );
   });
 
   it("treats a standalone command as the root", () => {

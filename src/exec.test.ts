@@ -293,6 +293,20 @@ describe("exec programming errors", () => {
       expect(existsSync(marker)).toBe(false);
     },
   );
+
+  it.each([
+    ["an empty string", ""],
+    ["a non-string", 1],
+  ])("explains how to leave out unset secrets when redact contains %s", async (_name, secret) => {
+    const call = createTestExec() as (...input: unknown[]) => Promise<ExecResult>;
+    const error = await call(node, [], { redact: [secret], reject: false }).catch(
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(TypeError);
+    expect((error as TypeError).message).toBe(
+      "Exec option `redact` must contain only non-empty strings; leave out unset secrets, e.g. redact: token ? [token] : []",
+    );
+  });
 });
 
 describe("exec termination", () => {

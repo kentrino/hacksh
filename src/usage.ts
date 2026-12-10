@@ -4,7 +4,7 @@ import {
   type AnyCommandDef,
   type RootCommandDef,
 } from "./command.ts";
-import { commandEnvPath, optionEnvNames } from "./environment.ts";
+import { commandEnvPath, envEncoding, optionEnvNames } from "./environment.ts";
 import { summarizeErrors } from "./errors.ts";
 import { aliasList, BOOLEAN_SPELLINGS, kebabCase } from "./options.ts";
 import { builtinFlags } from "./parser.ts";
@@ -392,7 +392,11 @@ export function summarizeUsage(root: AnyCommandDef, options?: UsageOptions): Usa
 }
 
 function envDetail(option: UsageOptionSummary): string | undefined {
-  if (option.env === undefined || option.takesValue) return option.env;
+  if (option.env === undefined) return undefined;
+  const form = option.repeatable ? "repeatable" : option.valueType === "json" ? "json" : "single";
+  const encoding = envEncoding(form);
+  if (encoding) return `${option.env}=<${encoding.label}>`;
+  if (option.takesValue) return option.env;
   return `${option.env}=${BOOLEAN_SPELLINGS.join("|")}`;
 }
 

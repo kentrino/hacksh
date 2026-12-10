@@ -26,6 +26,11 @@ export interface ExecOptions {
   stderr?: "pipe" | "inherit" | "print";
   interactive?: boolean;
   display?: boolean;
+  /**
+   * Secrets replaced with `***` in reported commands and errors. An empty string throws `TypeError`
+   * (even with `reject: false`) so an unset secret is not mistaken for a hidden one; leave unset
+   * values out, e.g. `redact: token ? [token] : []`.
+   */
   redact?: readonly string[];
   dryRun?: boolean;
 }
@@ -208,7 +213,9 @@ function readRedact(value: unknown): readonly string[] {
   if (!Array.isArray(value)) throw new TypeError("Exec option `redact` must be an array");
   for (const item of value) {
     if (typeof item !== "string" || item === "") {
-      throw new TypeError("Exec option `redact` must contain only non-empty strings");
+      throw new TypeError(
+        "Exec option `redact` must contain only non-empty strings; leave out unset secrets, e.g. redact: token ? [token] : []",
+      );
     }
     assertNoNul(item, "Exec option `redact`");
   }

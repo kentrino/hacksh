@@ -7,8 +7,10 @@ import {
   HackshValidationError,
   renderUsage,
   summarizeUsage,
+  type ValidationIssue,
 } from "./index.ts";
 import { parseCommandArgs } from "./parser.ts";
+import { runTestCommand } from "./testing.ts";
 
 describe("argument parsing and validation", () => {
   const command = defineCommand({
@@ -372,8 +374,6 @@ describe("argument parsing and validation", () => {
       "2",
       "--note",
       "a,b",
-      "--note",
-      '{"a":1}',
       "--fallback",
       "set",
     ]);
@@ -381,7 +381,7 @@ describe("argument parsing and validation", () => {
       tag: ["a", "b", "c"],
       mode: ["fast", "safe"],
       count: [1, 2],
-      note: '{"a":1}',
+      note: "a,b",
       fallback: ["set"],
     });
 
@@ -531,7 +531,16 @@ describe("argument parsing and validation", () => {
     });
     await expect(
       parseCommandArgs(command, ["--note", "a", "--note", "b", "--payload", "{}"]),
-    ).resolves.toMatchObject({ args: { note: "b", payload: {} } });
+    ).rejects.toMatchObject({
+      issues: [
+        {
+          arg: "--note",
+          message: "cannot be specified more than once",
+          reason: "duplicate-option",
+          option: "note",
+        },
+      ],
+    });
     const failed = await parseCommandArgs(command, ["--note", "a", "--payload", "a,b"]).catch(
       (caught: unknown) => caught,
     );
@@ -557,13 +566,21 @@ describe("argument parsing and validation", () => {
       }),
     });
     const usage = renderUsage(command);
-    expect(usage).toContain("-t, --tag=<tag>...  Labels (Repeatable) (Required)");
-    expect(usage).toContain("--count=<count>...  (Repeatable) (Required)");
-    expect(usage).toContain("--filter=<JSON>  (JSON object) (Required)");
-    expect(usage).toContain("--bag=<JSON>  (JSON object)");
-    expect(usage).toContain("--scaled=<COUNT>  (JSON object) (Required)");
-    expect(usage).toContain("--payload=<payload>  (Required)");
-    expect(usage).toContain("--note=<note>");
+    expect(usage).toContain(
+      "-t, --tag=<tag>...  Labels (Repeatable) (Required) (Env: TOOL_TAG=<JSON array of strings>)",
+    );
+    expect(usage).toContain(
+      "--count=<count>...  (Repeatable) (Required) (Env: TOOL_COUNT=<JSON array of strings>)",
+    );
+    expect(usage).toContain(
+      "--filter=<JSON>  (JSON object) (Required) (Env: TOOL_FILTER=<JSON object>)",
+    );
+    expect(usage).toContain("--bag=<JSON>  (JSON object) (Env: TOOL_BAG=<JSON object>)");
+    expect(usage).toContain(
+      "--scaled=<COUNT>  (JSON object) (Required) (Env: TOOL_SCALED=<JSON object>)",
+    );
+    expect(usage).toContain("--payload=<payload>  (Required) (Env: TOOL_PAYLOAD)");
+    expect(usage).toContain("--note=<note>  (Env: TOOL_NOTE)");
     expect(usage).not.toContain("--payload=<JSON>");
     expect(usage).not.toContain("--note=<note>...");
     const summary = summarizeUsage(command);
@@ -613,8 +630,15 @@ describe("argument parsing and validation", () => {
         expect.objectContaining({ name: "note", repeatable: false, valueType: "string" }),
       ]),
     );
-    expect(summary.options.find((option) => option.name === "filter")).not.toHaveProperty("env");
-    expect(summary.options.find((option) => option.name === "tag")).not.toHaveProperty("env");
+    expect(summary.options.map(({ name, env }) => ({ name, env }))).toEqual([
+      { name: "tag", env: "TOOL_TAG" },
+      { name: "count", env: "TOOL_COUNT" },
+      { name: "filter", env: "TOOL_FILTER" },
+      { name: "bag", env: "TOOL_BAG" },
+      { name: "payload", env: "TOOL_PAYLOAD" },
+      { name: "scaled", env: "TOOL_SCALED" },
+      { name: "note", env: "TOOL_NOTE" },
+    ]);
   });
 
   it("parses repeatable scalars and single JSON objects from zod/mini", async () => {
@@ -666,5 +690,193 @@ describe("argument parsing and validation", () => {
     await expect(parseCommandArgs(shortName, ["--n", "21"])).resolves.toMatchObject({
       args: { n: 21 },
     });
+  });
+});
+
+describe("non-repeatable options given more than once", () => {
+  const seen: unknown[] = [];
+  const leaf = defineCommand({
+    args: z.object({ force: z.boolean().default(false) }),
+    run({ args }) {
+      seen.push(args);
+    },
+  });
+  const mid = defineCommand({
+    args: z.object({ force: z.boolean().default(false) }),
+    subCommands: { leaf },
+  });
+  const create = defineCommand({
+    run({ rootArgs }) {
+      seen.push(rootArgs);
+    },
+  });
+  const cli = defineCommand({
+    name: "cli",
+    args: z.object({
+      name: z.string().optional(),
+      filter: z.object({ env: z.string() }).optional(),
+      tag: z.array(z.string()).optional(),
+      verbose: z.boolean().default(false).meta({ alias: "v" }),
+      all: z.boolean().default(false),
+      repo: z.string().optional().meta({ alias: "r" }),
+      port: z.coerce.number().optional(),
+      mode: z.enum(["fast", "safe"]).optional(),
+      dryRun: z.boolean().default(false),
+      token: z.string().optional().meta({ secret: true }),
+    }),
+    subCommands: { create, mid },
+    run({ args }) {
+      seen.push(args);
+    },
+  });
+
+  function duplicate(option: string): ValidationIssue {
+    return {
+      arg: `--${option}`,
+      message: "cannot be specified more than once",
+      reason: "duplicate-option",
+      option,
+    };
+  }
+
+  type Expected =
+    | { readonly issues: readonly ValidationIssue[] }
+    | { readonly args: Record<string, unknown> };
+
+  async function expectOutcome(argv: readonly string[], expected: Expected): Promise<void> {
+    seen.length = 0;
+    const result = await runTestCommand(cli, argv);
+    if ("issues" in expected) {
+      expect(result.exitCode).toBe(2);
+      expect(result.error).toBeInstanceOf(HackshValidationError);
+      expect((result.error as HackshValidationError).issues).toEqual(expected.issues);
+      expect(seen).toEqual([]);
+    } else {
+      expect(result.error).toBeUndefined();
+      expect(result.exitCode).toBe(0);
+      expect(seen).toHaveLength(1);
+      expect(seen[0]).toMatchObject(expected.args);
+    }
+  }
+
+  // One row per row of the Expected vs Actual table in issue 0060, then the boolean patterns.
+  it.each<[string, readonly string[], Expected]>([
+    ["pick --name a --name b", ["--name", "a", "--name", "b"], { issues: [duplicate("name")] }],
+    [
+      "--filter '{…}' --filter '{…}'",
+      ["--filter", '{"env":"a"}', "--filter", '{"env":"b"}'],
+      { issues: [duplicate("filter")] },
+    ],
+    ["--tag a --tag b (repeatable)", ["--tag", "a", "--tag", "b"], { args: { tag: ["a", "b"] } }],
+    ["ls --verbose --verbose", ["--verbose", "--verbose"], { issues: [duplicate("verbose")] }],
+    ["ls --all --no-all", ["--all", "--no-all"], { issues: [duplicate("all")] }],
+    ["--repo x -r y (alias)", ["--repo", "x", "-r", "y"], { issues: [duplicate("repo")] }],
+    [
+      "cli --repo a create --repo b",
+      ["--repo", "a", "create", "--repo", "b"],
+      { issues: [duplicate("repo")] },
+    ],
+    [
+      "mid --force leaf --force (other owner)",
+      ["mid", "--force", "leaf", "--force"],
+      { args: { force: true } },
+    ],
+    ["--port abc --port 80", ["--port", "abc", "--port", "80"], { issues: [duplicate("port")] }],
+    [
+      "--name a --name",
+      ["--name", "a", "--name"],
+      {
+        issues: [
+          { arg: "--name", message: "requires a value", reason: "missing-value", option: "name" },
+        ],
+      },
+    ],
+    ["-vv", ["-vv"], { issues: [duplicate("verbose")] }],
+    ["--no-all --no-all", ["--no-all", "--no-all"], { issues: [duplicate("all")] }],
+    ["--no-all --all", ["--no-all", "--all"], { issues: [duplicate("all")] }],
+    [
+      "--verbose=true --verbose=false",
+      ["--verbose=true", "--verbose=false"],
+      { issues: [duplicate("verbose")] },
+    ],
+    [
+      "--verbose=true --verbose=true",
+      ["--verbose=true", "--verbose=true"],
+      { issues: [duplicate("verbose")] },
+    ],
+    [
+      "--verbose --no-verbose --verbose",
+      ["--verbose", "--no-verbose", "--verbose"],
+      { issues: [duplicate("verbose")] },
+    ],
+  ])("%s", async (_invocation, argv, expected) => {
+    await expectOutcome(argv, expected);
+  });
+
+  it.each<[string, readonly string[], Expected]>([
+    ["same value twice", ["--name", "a", "--name", "a"], { issues: [duplicate("name")] }],
+    ["enum", ["--mode", "fast", "--mode", "safe"], { issues: [duplicate("mode")] }],
+    ["number", ["--port", "1", "--port", "2"], { issues: [duplicate("port")] }],
+    ["camel and kebab spelling", ["--dryRun", "--dry-run"], { issues: [duplicate("dry-run")] }],
+    ["negated alias", ["-v", "--no-v"], { issues: [duplicate("verbose")] }],
+    [
+      "JSON and scalar duplicates in occurrence order",
+      ["--filter", '{"env":"a"}', "--name", "a", "--name", "b", "--filter", '{"env":"b"}'],
+      { issues: [duplicate("name"), duplicate("filter")] },
+    ],
+    [
+      "root option twice after the subcommand",
+      ["create", "--repo", "a", "--repo", "b"],
+      { issues: [duplicate("repo")] },
+    ],
+    [
+      "root option before and twice after the subcommand",
+      ["--repo", "a", "create", "-r", "b", "--repo", "c"],
+      { issues: [duplicate("repo")] },
+    ],
+    [
+      "unknown options keep their own issue",
+      ["--zzz", "--zzz"],
+      {
+        issues: [
+          { arg: "--zzz", message: "unexpected argument", reason: "unexpected-argument" },
+          { arg: "--zzz", message: "unexpected argument", reason: "unexpected-argument" },
+        ],
+      },
+    ],
+    ["single occurrences", ["--name", "a", "--all"], { args: { name: "a", all: true } }],
+  ])("%s", async (_invocation, argv, expected) => {
+    await expectOutcome(argv, expected);
+  });
+
+  it("reports only missing-value for --name --name b", async () => {
+    const command = defineCommand({
+      args: z.object({ name: z.string(), positionals: z.tuple([z.string()]) }),
+    });
+    await expect(parseCommandArgs(command, ["--name", "--name", "b"])).rejects.toMatchObject({
+      issues: [
+        { arg: "--name", message: "requires a value", reason: "missing-value", option: "name" },
+      ],
+    });
+  });
+
+  it("leaves tokens after -- alone and lets --help win", async () => {
+    seen.length = 0;
+    const passthrough = await runTestCommand(cli, ["--name", "a", "--", "--name", "b"]);
+    expect(passthrough.exitCode).toBe(0);
+    expect(seen).toEqual([expect.objectContaining({ name: "a" })]);
+
+    const help = await runTestCommand(cli, ["--name", "a", "--name", "b", "--help"]);
+    expect(help.exitCode).toBe(0);
+    expect(help.error).toBeUndefined();
+  });
+
+  it("keeps secret values out of duplicate issues", async () => {
+    const result = await runTestCommand(cli, ["--token", "secret-a", "--token", "secret-b"]);
+    expect(result.exitCode).toBe(2);
+    expect((result.error as HackshValidationError).issues).toEqual([duplicate("token")]);
+    const serialized = JSON.stringify([result.error?.message, result.events]);
+    expect(serialized).not.toContain("secret-a");
+    expect(serialized).not.toContain("secret-b");
   });
 });

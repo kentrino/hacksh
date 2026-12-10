@@ -63,6 +63,10 @@ export interface StubExecResult {
   exitCode?: number;
 }
 
+/**
+ * Answers one stub exec call. Return `undefined` for an unexpected command, which fails the test
+ * setup, and `{}` for an empty successful result.
+ */
 export type StubExecHandler = (
   call: StubExecCall,
 ) => StubExecResult | undefined | Promise<StubExecResult | undefined>;
@@ -92,6 +96,10 @@ function execResult(reported: ExecCommand, produced: StubExecResult): ExecResult
   };
 }
 
+/**
+ * Create an `exec` that answers through `handler` instead of starting a child. It validates
+ * options, sends the same `exec` events, and strips one final newline from output like the real `exec`.
+ */
 export function createStubExec(handler?: StubExecHandler): StubExec {
   const calls: StubExecCall[] = [];
   const exec = ((file: string, args?: readonly string[], options?: ExecOptions) => {
@@ -225,6 +233,10 @@ export function createStubPrompter(answers: readonly StubPromptAnswer[] = []): S
 
 export interface TestCommandResult {
   exitCode: number;
+  /**
+   * The `HackshError` the command reported. A stub exec or prompt call with no valid answer
+   * rejects `runTestCommand` instead of setting this.
+   */
   error?: HackshError;
   events: readonly PrintEvent[];
 }
@@ -296,6 +308,10 @@ function outputStream(): TerminalOutput {
   };
 }
 
+/**
+ * Run a command through `runCommand` with stubbed I/O and record its print events. Rejects when a
+ * stub exec or prompt call has no valid answer, even if the command caught that error.
+ */
 export async function runTestCommand<
   S extends ArgsSchema = EmptyArgs,
   Children extends Record<string, AnyCommandDef> = Record<string, AnyCommandDef>,

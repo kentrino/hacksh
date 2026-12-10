@@ -28,6 +28,10 @@ interface ChoiceOptions<TItem extends SelectOption<string>> {
 }
 
 export interface SelectOptions<TItem extends SelectOption<string>> extends ChoiceOptions<TItem> {
+  /**
+   * The choice selected when the prompt opens. It is not a fallback: in a non-interactive
+   * invocation the prompt still rejects with `HackshPromptError` reason `"non-interactive"`.
+   */
   initialValue?: NoInfer<TItem["value"]>;
 }
 
@@ -39,6 +43,10 @@ export interface AutocompleteOptions<
 
 export interface ConfirmOptions {
   message: string;
+  /**
+   * The answer Enter accepts, `false` when omitted. It is not a fallback: in a non-interactive
+   * invocation the prompt still rejects with `HackshPromptError` reason `"non-interactive"`.
+   */
   initialValue?: boolean;
 }
 

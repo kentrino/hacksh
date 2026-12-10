@@ -96,6 +96,14 @@ Boolean flags also accept the explicit forms `--verbose=true`, `--verbose=false`
 `--no-verbose=false`) are validation errors. Value options accept `--repo ./my-repo` and
 `--repo=./my-repo`; values such as `false` remain strings for non-boolean fields.
 
+An option that is not repeatable may be given at most once per command. Every spelling of the
+option counts: the schema key, the kebab-case form, aliases, and `--no-` forms. A second occurrence
+is a validation error with reason `duplicate-option` and exit code 2, even when the values agree.
+This applies to booleans as well: `--verbose --verbose`, `-vv`, `--all --no-all`, and
+`--verbose=true --verbose=false` are all rejected. To override a value, pass the final value once.
+A root option given both before and after the subcommand counts as given twice. Options with the
+same name on different commands, such as `mid --force leaf --force`, are separate options.
+
 Boolean flags are shown in help as `--[no-]name` because they also accept the `--no-` form. The
 `negatable` field of `UsageOptionSummary` carries the same information for machine-readable
 help, where `flags` keeps the literal `--name` spelling.
@@ -221,15 +229,15 @@ aliases, duplicate aliases, and option-only metadata (`alias`, `env`, `config`, 
 schemas.
 
 For repeatable named options, use a scalar array. For example, `tag: z.array(z.string())` collects
-`--tag a --tag b` as `["a", "b"]`. A `z.object(...)` or `z.record(...)` option accepts one JSON
+`--tag a --tag b` as `["a", "b"]`. Only these array options may be repeated; any other option given
+twice fails with `duplicate-option`. A `z.object(...)` or `z.record(...)` option accepts one JSON
 object, such as `--filter '{"env":"prod"}'`. `defineCommand` rejects named options whose input is an
 array of objects or records, even with wrappers such as `.optional()`, `.default()`, or `.nullable()`.
 
 ### Environment variables
 
-Named options other than arrays, objects, and records can also be set from environment variables.
-The default variable name joins the root name, the subcommand keys on the route, and the option key
-in upper snake case.
+Named options can also be set from environment variables. The default variable name joins the root
+name, the subcommand keys on the route, and the option key in upper snake case.
 
 ```ts
 const deploy = defineCommand({
@@ -253,12 +261,26 @@ MY_CLI_DEPLOY_TARGET=prod MY_CLI_DEPLOY_DRY_RUN=true GITHUB_TOKEN=t my-cli deplo
 - Values go through the same schema as command-line values. Boolean options accept only `true`,
   `false`, `1`, and `0` (lowercase, exact match). An empty value is treated as unset, so the
   default, config file value, or required-option error applies.
-- `env: "NAME"` replaces the derived name and `env: false` turns it off. Array and object options,
-  and positional arguments get no derived name.
+- A repeatable (array) option reads a JSON array of strings. `MY_CLI_DEPLOY_TAG='["a","b"]'` is
+  the same as `--tag a --tag b`, so `z.coerce.number()` elements still coerce `["1","2"]`. Any
+  other value, such as `v1`, `[1]`, or `{}`, fails with `invalid-json`.
+- An object or record option reads a JSON object, such as `MY_CLI_DEPLOY_FILTER='{"env":"prod"}'`.
+  A value that is not a JSON object, including `null`, fails with `invalid-json`.
+- `[]` and `{}` are valid and replace the config file value and the default as a whole; values are
+  never merged. A whitespace-only value is not valid JSON and fails with `invalid-json`. A malformed
+  environment value fails even when a config file or default exists, unless a command-line value
+  overrides it.
+- `env: "NAME"` replaces the derived name and `env: false` turns it off. Positional arguments get no
+  derived name.
 - Help shows the name as `(Env: MY_CLI_DEPLOY_TARGET)`, and `UsageOptionSummary.env` carries it.
   For a boolean option, help also shows the accepted values, such as
-  `(Env: MY_CLI_DEPLOY_DRY_RUN=true|false|1|0)`.
+  `(Env: MY_CLI_DEPLOY_DRY_RUN=true|false|1|0)`. Array options show
+  `(Env: MY_CLI_DEPLOY_TAG=<JSON array of strings>)`, and object options show
+  `(Env: MY_CLI_DEPLOY_FILTER=<JSON object>)`, whatever their `valueName`.
   Errors name the variable but never include its value.
+- To find the encoding from a `UsageOptionSummary`, check `repeatable` first (JSON array of strings),
+  then `valueType === "json"` (JSON object). Otherwise `takesValue` means the value is used as is,
+  and an option without a value is a boolean (`true`, `false`, `1`, or `0`).
 - `runCommand` and `runMain` read the `env` option, defaulting to `process.env`.
   `parseArgs(command, argv, { env })` reads the environment only when `env` is given.
 - Two options that resolve to the same name on one route, such as a root `deployTarget` and a
@@ -537,6 +559,14 @@ prefix and shows `cwd` when set. Pass `display: false` to suppress the `exec` ev
 `redact` with secret values to replace every occurrence in the file, arguments, and cwd with `***`
 in the event, the result's `command`, the `HackshExecError` message, and a `spawn` failure's
 `error`. The child still receives the real values, and its captured output is returned unchanged.
+Every `redact` entry must be a non-empty string. An empty string rejects with `TypeError`, even
+with `reject: false`, so that a secret you meant to hide but never set fails early instead of
+silently going unredacted. Leave unset values out before calling `exec`:
+
+```ts
+const token = process.env.API_TOKEN;
+await exec("deploy", ["--token", token ?? ""], { redact: token ? [token] : [] });
+```
 
 `dryRun: true` does not start the child and does not write `input`. The result is
 `{ status: "skipped", command }` with the redacted command and no `stdout`, `stderr`, or `exitCode`.
@@ -767,7 +797,8 @@ Explicit option types take the whole item type, for example
 Input prompts require TTY stdin and stderr and an unset or empty `CI`, regardless of the printer.
 Stdout does not matter: prompts render on stderr, so `my-cli | jq .` still prompts on the terminal.
 In a non-interactive invocation, an input prompt rejects with `HackshPromptError` and reason
-`non-interactive` without waiting for input, even if a default is available. Its
+`non-interactive` without waiting for input, even if a default is available. `initialValue` only
+sets the initial selection or the answer Enter accepts; it is not a fallback for non-interactive mode. Its
 `nonInteractiveReason` names the first cause that applies: `ci` (`CI` is set), `stdin-not-tty`, or
 `stderr-not-tty`, and the message says the same, for example
 `Cannot request text input because standard input is not a terminal: Name`.
@@ -852,8 +883,9 @@ empty or whitespace-only input. `readJsonLines()` skips blank lines. JSON is par
 event envelope removed. A schema failure rejects with `invalid-value` and `issues`. A JSON Lines
 failure includes the 1-based `line`.
 
-A terminal rejects every read unless you pass `{ allowTTY: true }`. The first read consumes stdin.
-A later read rejects with `consumed`. A second read that starts while the first is still running
+A terminal rejects every read unless you pass `{ allowTTY: true }`. As with `Response.text()`,
+the first read consumes stdin, whichever method it uses. A later read rejects with `consumed`, even
+when the first read reached EOF or returned `""`. A second read that starts while the first is still running
 rejects with `overlapping`, as does a read while a prompt or a terminal command holds the terminal.
 
 Reading from a terminal is an input mistake, so a `tty` error makes `runCommand` and `runMain` exit
@@ -870,7 +902,8 @@ It is not destroyed.
 
 Handlers return `number | void | Promise<number | void>`. A returned integer from 0 through 255
 is the exit code; `undefined` (including a handler with no return) means 0. Other values, including
-fractions, `NaN`, infinities, out-of-range numbers, and non-numbers, cause a `TypeError`.
+fractions, `NaN`, infinities, out-of-range numbers, and non-numbers, cause a `TypeError`: a
+programmer error that `runCommand` rejects with and never passes to `onError`.
 `runCommand` always returns `Promise<number>`: it resolves to the selected handler's exit code,
 0 for help or version, or the exit code of a reported `HackshError` (see below). It rejects with
 other thrown values unchanged. It does not print return values or exit the process.
@@ -1029,7 +1062,7 @@ stdin, and exec failures, is reported through the invocation's printer (with usa
 and resolves to its exit code, as `runMain` would exit. A missing subcommand on a root without `run`
 reports `missing-command` and resolves to 2. Pass `onError` to receive the original error, typed as
 `HackshError`, instead of that report; the exit code stays the same. Invalid return values reject
-with `TypeError`, and other exceptions and output failures reject the promise. `runCommand` never
+with `TypeError` without calling `onError`, and other exceptions and output failures reject the promise. `runCommand` never
 exits or prints a return value.
 
 ```ts
@@ -1248,13 +1281,18 @@ and explains each segment from the root to the leaf without calling `run`. It re
 `CommandExplanation` with `ok: true` and an empty `issues` tuple on success, or `ok: false` and
 at least one issue when validation fails. Pass `env` to override `process.env`.
 `renderExplanation(explanation)` returns a string with each adopted value, its source, and the
-shadowed candidates in priority order.
+shadowed candidates in priority order. When `ok` is `false`, it appends the validation issues after
+the segments in the same `Invalid arguments:` format as `HackshValidationError`, one line per issue.
 
 Each `ValueExplanation` has a `status` of `"unset"`, `"set"`, or `"default"`. If `status !== "unset"`,
 `source` is available, and `value` is available as `unknown` unless `redacted` is true. Narrow on
 `source.kind` to read `flag` for `"option"` or the 1-based `position` for `"positional"`. The other
 source kinds are `"env"`, `"config"`, and `"default"`. A CLI option supplied without its required
 value still has a source, but its `value` is `undefined`.
+When a non-repeatable option is given more than once, its candidates are listed in the order they
+were entered: the first occurrence is the source and later ones are `shadowed`. The explanation
+then has `ok: false` with a `duplicate-option` issue, so that first value is diagnostic only and
+not a value the command would run with.
 `.meta({ secret: true })` on an option or positional argument reports `redacted: true` instead of
 exposing a supplied value in provenance. Help omits secret defaults. The environment variable name
 stays visible.
@@ -1326,6 +1364,11 @@ code first, followed by an optional message and options.
   `ValidationIssue` has one of eight reasons: `missing-value`, `unexpected-value`,
   `invalid-boolean`, `unexpected-argument`, `missing-argument`, `invalid-value`, `invalid-json`,
   or `duplicate-option`. Zod failures use `invalid-value` unless a more specific reason applies.
+  `duplicate-option` means a non-repeatable option was given more than once in one command
+  segment. Its `arg` is the canonical `--<name>` with the message
+  `cannot be specified more than once`, whichever spelling was repeated, and it never includes the
+  values. It is reported before schema validation, so `--port abc --port 80` reports only the
+  duplicate.
 - `HackshPromptError` — interactive prompt failures. Summaries place `reason` and `prompt` on the
   summary itself.
 - `HackshStdinError` — standard input failures (`tty`, `empty`, `invalid-json`, `invalid-value`,
@@ -1366,8 +1409,12 @@ the command's `wait` runs its callback directly and records `wait` events in `re
 Each `exec.calls` entry is `{ command, options }`. `command` has the same `{ file, args, cwd }`
 shape as `ExecResult.command` (`args` defaults to `[]`), but holds the values the child process
 would receive: `redact` is not applied, so a handler can match on and assert secret arguments.
-The exec handler receives the same shape. As with the real `exec`, a call with invalid arguments
-returns a rejected promise; it is not recorded.
+The exec handler receives the same shape. Return `{}` for an empty successful result, or
+`undefined` for a command the test does not expect, which fails the setup like an unanswered prompt.
+The stub sends the same `exec` events and strips one final newline from `stdout` and `stderr`, as
+the real `exec` does. As with the real `exec`, a call with invalid arguments returns a rejected
+promise; it is not recorded. A stub exec or prompt call with no valid answer rejects the
+`runTestCommand` promise; `result.error` holds only a `HackshError` the command reported.
 
 ```ts
 import { defineCommand } from "hacksh";

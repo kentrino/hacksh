@@ -5,10 +5,13 @@ import { assertUniqueConfigKeys, lookupConfigValue, type LoadedConfig } from "./
 import {
   assertUniqueEnvNames,
   commandEnvPath,
+  envEncoding,
+  jsonObject,
   optionEnvNames,
   readEnvValue,
 } from "./environment.ts";
 import {
+  formatValidationIssues,
   HackshValidationError,
   type ValidationIssue,
   type ValidationIssueReason,
@@ -213,16 +216,6 @@ function ordinal(index: number): string {
 function optionArg(kebabName: string, index?: number): string {
   const name = `--${kebabName}`;
   return index === undefined ? name : `${name} (${ordinal(index)} value)`;
-}
-
-function jsonObject(raw: string): object | undefined {
-  try {
-    const value: unknown = JSON.parse(raw);
-    if (typeof value === "object" && value !== null && !Array.isArray(value)) return value;
-  } catch {
-    return undefined;
-  }
-  return undefined;
 }
 
 function jsonObjectIssue(kebabName: string): ValidationIssue {
@@ -611,8 +604,7 @@ function invalidArguments(
   issues: readonly ValidationIssue[],
   commandPath: readonly string[] | undefined,
 ): HackshValidationError {
-  const message = `Invalid arguments:\n${issues.map(({ arg, message }) => `  ${arg}: ${message}`).join("\n")}`;
-  return new HackshValidationError(message, {
+  return new HackshValidationError(formatValidationIssues(issues), {
     command,
     issues,
     ...(commandPath === undefined ? {} : { commandPath }),
@@ -729,7 +721,7 @@ export function resolveArgLayers(
   if (positionals) input[POSITIONALS_KEY] = positionalValues;
   const extraArgs: string[] = [];
   const repeated = new Map<string, string[]>();
-  const jsonSeen = new Set<string>();
+  const seen = new Set<string>();
   const duplicated = new Set<string>();
   const attempts = new Map<string, CliAttempt[]>();
   const structuralIssues: ValidationIssue[] = [];
@@ -743,17 +735,13 @@ export function resolveArgLayers(
     if (token.kind === "known-option") {
       const { key, kebabName, form } = token.definition;
       const raw = typeof token.value === "string" ? token.value : "";
-      if (form === "single") {
-        const missing = missingValue(tokenized, token.index);
-        if (!missing) input[key] = token.value;
-        record(key, token, token.value, !missing);
-      } else if (form === "repeatable") {
+      if (form === "repeatable") {
         const values = repeated.get(key) ?? [];
         repeated.set(key, values);
         input[key] = values;
         if (!missingValue(tokenized, token.index)) values.push(raw);
         record(key, token, raw, true);
-      } else if (jsonSeen.has(key)) {
+      } else if (seen.has(key)) {
         if (!duplicated.has(key)) {
           duplicated.add(key);
           structuralIssues.push({
@@ -763,10 +751,19 @@ export function resolveArgLayers(
             option: kebabName,
           });
         }
-        const parsed = jsonObject(raw);
-        record(key, token, parsed ?? raw, parsed !== undefined || raw !== "");
+        if (form === "json") {
+          const parsed = jsonObject(raw);
+          record(key, token, parsed ?? raw, parsed !== undefined || raw !== "");
+        } else {
+          record(key, token, token.value, !missingValue(tokenized, token.index));
+        }
+      } else if (form === "single") {
+        seen.add(key);
+        const missing = missingValue(tokenized, token.index);
+        if (!missing) input[key] = token.value;
+        record(key, token, token.value, !missing);
       } else {
-        jsonSeen.add(key);
+        seen.add(key);
         const parsed = jsonObject(raw);
         if (parsed === undefined) structuralIssues.push(jsonObjectIssue(kebabName));
         else input[key] = parsed;
@@ -806,15 +803,8 @@ export function resolveArgLayers(
           input[key] !== undefined,
         ),
       );
-    } else if (form === "json") {
-      for (const attempt of recorded) {
-        candidates.push(
-          candidate(optionSource(attempt.token.enteredFlag), attempt.value, attempt.hasValue),
-        );
-      }
     } else {
-      for (let index = recorded.length - 1; index >= 0; index -= 1) {
-        const attempt = recorded[index]!;
+      for (const attempt of recorded) {
         candidates.push(
           candidate(optionSource(attempt.token.enteredFlag), attempt.value, attempt.hasValue),
         );
@@ -827,13 +817,31 @@ export function resolveArgLayers(
     for (const [key, envName] of optionEnvNames(command, envPath)) {
       const value = readEnvValue(env, envName);
       if (value === undefined) continue;
+      const candidates = candidatesByKey.get(key) ?? [];
+      candidatesByKey.set(key, candidates);
+      const encoding = envEncoding(namedOptionForm(shape[key]!) ?? "single");
+      if (encoding) {
+        const decoded = encoding.decode(value);
+        candidates.push(candidate({ kind: "env", name: envName }, decoded ?? value, true));
+        if (input[key] !== undefined) continue;
+        if (decoded === undefined) {
+          environmentIssues.push({
+            arg: envName,
+            message: encoding.message,
+            reason: "invalid-json",
+            option: kebabCase(key),
+            env: envName,
+          });
+          continue;
+        }
+        input[key] = decoded;
+        continue;
+      }
       const takesValue = readArgInfo(shape[key]!).takesValue;
       const parsedBoolean = takesValue ? undefined : parseBooleanValue(value);
       const valid = takesValue || parsedBoolean !== undefined;
       const parsed = takesValue ? value : parsedBoolean;
-      const candidates = candidatesByKey.get(key) ?? [];
       candidates.push(candidate({ kind: "env", name: envName }, valid ? parsed : value, true));
-      candidatesByKey.set(key, candidates);
       if (input[key] !== undefined) continue;
       if (!valid) {
         environmentIssues.push({

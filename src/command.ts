@@ -99,6 +99,10 @@ export interface CommandDef<
   /** Root schema this command reads. Omit it to type `ctx.rootArgs` as `unknown`. */
   rootArgs?: ArgsSchema;
   subCommands?: Children;
+  /**
+   * Return nothing for exit code 0, or an integer exit code from 0 to 255. Any other value is a
+   * programmer error: `runCommand` rejects with `TypeError` without calling `onError`.
+   */
   run?(context: CommandContext<S, Data, Root>): number | void | Promise<number | void>;
 }
 
@@ -329,24 +333,11 @@ function validateArgsSchema(
       }
       continue;
     }
-    const form = namedOptionForm(field);
-    if (form === undefined) {
+    if (namedOptionForm(field) === undefined) {
       throw new TypeError(`Option \`${key}\` cannot use ${unsupportedNamedOptionPhrase(field)}`);
     }
-    if (options.env !== undefined) {
-      if (options.env === "") {
-        throw new TypeError(`Environment variable name for \`${key}\` cannot be empty`);
-      }
-      if (form === "repeatable") {
-        throw new TypeError(
-          `Option \`${key}\` cannot use an environment variable because it accepts an array`,
-        );
-      }
-      if (form === "json") {
-        throw new TypeError(
-          `Option \`${key}\` cannot use an environment variable because it accepts an object`,
-        );
-      }
+    if (options.env === "") {
+      throw new TypeError(`Environment variable name for \`${key}\` cannot be empty`);
     }
     if (options.alias === undefined) continue;
     for (const alias of aliasList(options.alias)) {
