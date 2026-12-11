@@ -3,23 +3,25 @@ import { z } from "zod";
 import {
   defineCommand,
   defineCommandWith,
-  definePipeCommand,
-  definePipeCommandWith,
   describeCommandTree,
   HackshPipeError,
   HackshStdinError,
-  pipe,
   runCommand,
   type CommandDef,
   type ExecResult,
   type NamedCommandDef,
-  type PipeCommandContext,
-  type PipeJson,
-  type PipeJsonLines,
   type RootCommandDef,
 } from "./index.ts";
 import type { BaseCommandContext } from "./command.ts";
-import { readPipeContract } from "./pipe.ts";
+import {
+  definePipeCommand,
+  definePipeCommandWith,
+  pipe,
+  readPipeContract,
+  type PipeCommandContext,
+  type PipeJson,
+  type PipeJsonLines,
+} from "./pipe.ts";
 import type { TerminalInput, TerminalOutput } from "./printer.ts";
 import type { EmptyArgs } from "./schema.ts";
 import { createStubExec, runTestCommand } from "./testing.ts";
