@@ -1,5 +1,6 @@
 import type { $ZodType } from "zod/v4/core";
 import {
+  hasDefault,
   viewOf,
   type BaseView,
   type JsonPrimitive,
@@ -255,11 +256,17 @@ export function judgeAbsent(schema: $ZodType, path: Path): Judgement {
   let result: Judgement;
   switch (view.kind) {
     case "optional":
-      result = ACCEPT;
+      result = hasDefault(view.inner) ? ACCEPT_CHANGED : ACCEPT;
       break;
     case "default":
-    case "prefault":
       result = ACCEPT_CHANGED;
+      break;
+    case "prefault":
+      result = unknown(
+        "unproven",
+        path,
+        "a missing key is parsed against the `prefault` value, which is not read",
+      );
       break;
     case "nullable":
     case "readonly":

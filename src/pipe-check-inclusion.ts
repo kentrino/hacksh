@@ -1,6 +1,7 @@
 import type { $ZodType } from "zod/v4/core";
 import { judge, judgeAbsent, preview, type UnknownReason } from "./pipe-check-counter.ts";
 import {
+  hasDefault,
   Opaque,
   viewOf,
   type ArrayView,
@@ -30,18 +31,10 @@ function opaqueFailure(path: Path, message: string): InclusionFailure {
   return { reason: "opaque-schema", path, message };
 }
 
-function hasDefault(schema: $ZodType): boolean {
-  const view = viewOf(schema);
-  if (view.kind === "default" || view.kind === "prefault") return true;
-  if (view.kind === "optional" || view.kind === "nullable" || view.kind === "readonly") {
-    return hasDefault(view.inner);
-  }
-  return false;
-}
-
 /**
  * Collect the values `schema` outputs as base views, and report whether it may output `undefined`.
- * Upstream `prefault` is read as its inner type, and custom checks are ignored: both only narrow the output.
+ * Upstream `prefault` outputs what its inner type outputs, which may be `undefined`.
+ * Custom checks are ignored because they only narrow the output.
  * Upstream `default` outputs its default value without the inner checks, and that value is not read,
  * so it and every opaque view may output anything, including `undefined`.
  */
@@ -56,8 +49,6 @@ function flattenOutput(schema: $ZodType, out: (BaseView | Opaque)[]): boolean {
       out.push(new Opaque("upstream `default` value is not inspected"));
       return true;
     case "prefault":
-      flattenOutput(view.inner, out);
-      return false;
     case "readonly":
       return flattenOutput(view.inner, out);
     case "nullable":

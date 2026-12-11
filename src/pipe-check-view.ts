@@ -644,3 +644,13 @@ export function viewOf(schema: $ZodType): View {
       return opaque(`\`${def.type}\` schemas are not supported`);
   }
 }
+
+/** Whether `schema` fills a missing value through `default` or `prefault` under its wrappers. */
+export function hasDefault(schema: $ZodType): boolean {
+  const view = viewOf(schema);
+  if (view.kind === "default" || view.kind === "prefault") return true;
+  if (view.kind === "optional" || view.kind === "nullable" || view.kind === "readonly") {
+    return hasDefault(view.inner);
+  }
+  return false;
+}

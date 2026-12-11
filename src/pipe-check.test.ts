@@ -211,15 +211,73 @@ describe("checkPipe schema comparison", () => {
     expect(status(z.object({ a: z.string().prefault("x") }), z.object({ a: z.string() }))).toBe(
       "compatible",
     );
+    // The output of `prefault` is the output of its inner type, which may be `undefined`.
+    expect(
+      status(z.object({ a: z.string().optional().prefault("x") }), z.object({ a: z.string() })),
+    ).toBe("indeterminate/unproven");
+    expect(
+      status(
+        z.object({ a: z.string().optional().prefault(undefined) }),
+        z.object({ a: z.string() }),
+      ),
+    ).toBe("indeterminate/unproven");
+    expect(
+      status(
+        z.object({
+          a: z
+            .string()
+            .transform(() => undefined)
+            .prefault("x"),
+        }),
+        z.object({ a: z.unknown() }),
+      ),
+    ).toBe("indeterminate/opaque-schema");
     // `{ a: undefined }` passes upstream and is written as `{}`, but no JSON candidate shows it.
     expect(status(z.object({ a: z.unknown() }), z.object({ a: z.unknown() }))).toBe(
       "indeterminate/unproven",
     );
   });
 
+  it("treats an upstream optional key with a default as one that is filled in", () => {
+    // Zod applies the default when the key is missing, so upstream never emits `{}`.
+    expect(
+      status(z.object({ a: z.string().default("x").optional() }), z.object({ a: z.string() })),
+    ).toBe("indeterminate/opaque-schema");
+    expect(
+      status(
+        z.object({ a: z.string().default("x").nullish() }),
+        z.object({ a: z.string().nullable() }),
+      ),
+    ).toBe("indeterminate/opaque-schema");
+    expect(
+      status(
+        z.object({ a: z.number().multipleOf(10).prefault(10).optional() }),
+        z.object({ a: z.number().multipleOf(5) }),
+      ),
+    ).toBe("indeterminate/unproven");
+  });
+
   it("lets a downstream default or optional key be omitted", () => {
     expect(status(z.object({}), z.object({ a: z.string().default("x") }))).toBe("compatible");
-    expect(status(z.object({}), z.object({ a: z.string().prefault("x") }))).toBe("compatible");
+    // A missing key is parsed against the `prefault` value, which is not read.
+    expect(status(z.object({}), z.object({ a: z.string().prefault("x") }))).toBe(
+      "indeterminate/unproven",
+    );
+    expect(status(z.object({}), z.object({ a: z.string().min(5).prefault("x") }))).toBe(
+      "indeterminate/unproven",
+    );
+    expect(
+      status(
+        z.object({ b: z.string() }),
+        z.object({ b: z.string(), n: z.number().positive().prefault(0) }),
+      ),
+    ).toBe("indeterminate/unproven");
+    expect(
+      status(
+        z.object({ a: z.string().min(5).optional() }),
+        z.object({ a: z.string().min(5).prefault("x") }),
+      ),
+    ).toBe("indeterminate/unproven");
     expect(
       status(z.object({ a: z.string().optional() }), z.object({ a: z.string().optional() })),
     ).toBe("compatible");
@@ -307,26 +365,26 @@ describe("checkPipe schema comparison", () => {
     );
     // A union with an optional option makes its slot omittable in Zod.
     const omittable = z.tuple([z.string(), z.union([z.number(), z.string().optional()])]);
-    expect(status(z.tuple([z.string()]), omittable)).not.toBe("incompatible/schema");
-    expect(status(omittable, z.tuple([z.string(), z.union([z.number(), z.string()])]))).not.toBe(
-      "compatible",
+    expect(status(z.tuple([z.string()]), omittable)).toBe("indeterminate/opaque-schema");
+    expect(status(omittable, z.tuple([z.string(), z.union([z.number(), z.string()])]))).toBe(
+      "indeterminate/opaque-schema",
     );
   });
 
   it("does not count string lengths of non-BMP values in one unit", () => {
-    expect(status(z.literal("😀"), z.string().min(2))).not.toBe("compatible");
-    expect(status(z.enum(["😀"]), z.string().length(2))).not.toBe("compatible");
-    expect(status(z.literal("😀"), z.string().max(1))).not.toBe("incompatible/schema");
+    expect(status(z.literal("😀"), z.string().min(2))).toBe("indeterminate/unproven");
+    expect(status(z.enum(["😀"]), z.string().length(2))).toBe("indeterminate/unproven");
+    expect(status(z.literal("😀"), z.string().max(1))).toBe("indeterminate/unproven");
     expect(status(z.literal("😀"), z.string().max(2))).toBe("compatible");
   });
 
   it("treats an opaque upstream field as one that may be omitted", () => {
     const down = z.object({ a: z.unknown() });
-    expect(status(z.object({ a: z.string().transform(() => undefined) }), down)).not.toBe(
-      "compatible",
+    expect(status(z.object({ a: z.string().transform(() => undefined) }), down)).toBe(
+      "indeterminate/opaque-schema",
     );
-    expect(status(z.object({ a: z.lazy(() => z.string().optional()) }), down)).not.toBe(
-      "compatible",
+    expect(status(z.object({ a: z.lazy(() => z.string().optional()) }), down)).toBe(
+      "indeterminate/opaque-schema",
     );
   });
 
@@ -417,7 +475,8 @@ describe("checkPipe purity", () => {
   it("does not read default values", () => {
     const value = vi.fn(() => "x");
     const down = z.object({ a: z.string().default(value), b: z.string().prefault(value) });
-    expect(status(z.object({}), down)).toBe("compatible");
+    expect(status(z.object({}), down)).toBe("indeterminate/unproven");
+    expect(status(z.object({}), z.object({ a: z.string().default(value) }))).toBe("compatible");
     expect(status(z.object({ a: z.string().default(value) }), z.object({ a: z.string() }))).toBe(
       "indeterminate/opaque-schema",
     );
@@ -488,6 +547,16 @@ describe("checkPipe soundness against Zod", () => {
     }),
     z.object({ a: z.string().transform(() => undefined) }),
     z.object({ a: z.unknown() }),
+    z.object({ a: z.string().default("x").optional() }),
+    z.object({ a: z.string().min(5).prefault("x") }),
+    z.object({ n: z.number().positive().prefault(0) }),
+    z.object({ a: z.string().optional().prefault("x") }),
+    z.object({
+      a: z
+        .string()
+        .transform(() => undefined)
+        .prefault("x"),
+    }),
     z.tuple([z.string()]),
     z.tuple([z.string(), z.union([z.number(), z.string().optional()])]),
     z.tuple([z.string(), z.union([z.number(), z.string()])]),
