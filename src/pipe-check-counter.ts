@@ -257,12 +257,11 @@ export function judgeAbsent(schema: $ZodType, path: Path): Judgement {
   switch (view.kind) {
     case "optional": {
       const missing = missingUnderOptional(view.inner);
-      result =
-        missing === "filled"
-          ? ACCEPT_CHANGED
-          : missing === "absent"
-            ? ACCEPT
-            : unknown("unproven", path, "a missing optional key may or may not be filled in");
+      if (missing.kind === "filled") result = ACCEPT_CHANGED;
+      else if (missing.kind === "absent") result = ACCEPT;
+      else if (missing.cause !== undefined)
+        result = unknown("opaque-schema", path, missing.cause.message);
+      else result = unknown("unproven", path, "a missing optional key may or may not be filled in");
       break;
     }
     case "default":

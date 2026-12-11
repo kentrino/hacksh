@@ -646,26 +646,64 @@ export function viewOf(schema: $ZodType): View {
 }
 
 /**
- * What Zod outputs for a missing value under `optional`, which passes it to `schema`.
+ * What Zod outputs for a missing value under `optional`.
  * `filled`: a `default` under `nullable` and `readonly` always outputs a value.
- * `absent`: no `default` or `prefault` is reachable, so the value stays missing.
- * `unknown`: a `prefault` value is parsed by its inner type and is not read; if that parse
- * fails, `optional` outputs `undefined`. A union or opaque schema may hide a `default`.
+ * `absent`: no `default`, `prefault`, or `catch` is reachable, so the value stays missing.
+ * `unknown`: a `prefault` value is parsed by its inner type and is not read, and a failed parse
+ * makes `optional` output `undefined`; or a union option or uninspected schema may fill it in.
+ * `cause` is set when an uninspected schema is the reason.
  */
-export function missingUnderOptional(schema: $ZodType): "filled" | "absent" | "unknown" {
+export type MissingValue =
+  | { readonly kind: "filled" }
+  | { readonly kind: "absent" }
+  | { readonly kind: "unknown"; readonly cause: Opaque | undefined };
+
+const FILLED: MissingValue = { kind: "filled" };
+const ABSENT: MissingValue = { kind: "absent" };
+const UNPROVEN: MissingValue = { kind: "unknown", cause: undefined };
+
+/**
+ * Schema types that substitute a missing value (`default`, `prefault`, `catch`) or pass it to
+ * a schema that may. Zod runs a schema on a missing value under `optional` only through these.
+ */
+const MAY_FILL_MISSING = new Set([
+  "default",
+  "prefault",
+  "catch",
+  "optional",
+  "nullable",
+  "readonly",
+  "union",
+  "pipe",
+  "lazy",
+]);
+
+export function missingUnderOptional(schema: $ZodType): MissingValue {
   const view = viewOf(schema);
   switch (view.kind) {
     case "default":
-      return "filled";
+      return FILLED;
     case "prefault":
-    case "union":
+      return UNPROVEN;
     case "opaque":
-      return "unknown";
+      return MAY_FILL_MISSING.has(definition(schema).type)
+        ? { kind: "unknown", cause: view }
+        : ABSENT;
+    case "union": {
+      let undecided: MissingValue | undefined;
+      for (const option of view.options) {
+        const missing = missingUnderOptional(option);
+        if (missing.kind === "absent") continue;
+        if (missing.kind === "unknown" && missing.cause !== undefined) return missing;
+        undecided ??= missing.kind === "unknown" ? missing : UNPROVEN;
+      }
+      return undecided ?? ABSENT;
+    }
     case "optional":
     case "nullable":
     case "readonly":
       return missingUnderOptional(view.inner);
     default:
-      return "absent";
+      return ABSENT;
   }
 }

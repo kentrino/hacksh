@@ -261,20 +261,22 @@ describe("checkPipe schema comparison", () => {
         z.object({ a: z.string().min(5).prefault("x").optional() }),
         z.object({ a: z.string() }),
       ),
-    ).not.toBe("compatible");
+    ).toBe("indeterminate/unproven");
     expect(
       status(
         z.object({ a: z.string().min(5).prefault("x").nullable().optional() }),
         z.object({ a: z.string().nullable() }),
       ),
-    ).not.toBe("compatible");
+    ).toBe("indeterminate/unproven");
     // A default under a union, `lazy`, or `pipe` may still fill the key in.
     for (const a of [
       z.union([z.string().default("x"), z.string().min(3)]).optional(),
       z.lazy(() => z.string().default("x")).optional(),
       z.string().default("x").pipe(z.string()).optional(),
     ]) {
-      expect(status(z.object({ a }), z.object({ a: z.string() }))).toMatch(/^indeterminate\//);
+      expect(status(z.object({ a }), z.object({ a: z.string() }))).toBe(
+        "indeterminate/opaque-schema",
+      );
     }
   });
 
@@ -303,6 +305,42 @@ describe("checkPipe schema comparison", () => {
       status(z.object({ a: z.string().optional() }), z.object({ a: z.string().optional() })),
     ).toBe("compatible");
     expect(status(z.object({}), z.object({ a: z.string() }))).toBe("incompatible/schema");
+  });
+
+  it("lets an optional key be omitted when nothing under it can fill it in", () => {
+    const pair = z.union([z.string(), z.number()]);
+    const event = z.discriminatedUnion("t", [
+      z.object({ t: z.literal("a") }),
+      z.object({ t: z.literal("b"), n: z.number() }),
+    ]);
+    const same = (schema: $ZodType) => status(schema, schema);
+    expect(status(z.object({}), z.object({ a: pair.optional() }))).toBe("compatible");
+    expect(same(z.object({ a: pair.optional() }))).toBe("compatible");
+    expect(same(z.object({ a: event.optional() }))).toBe("compatible");
+    expect(same(z.object({ a: pair.nullish() }))).toBe("compatible");
+    expect(status(z.object({}), z.object({ a: z.date().optional() }))).toBe("compatible");
+    expect(status(z.object({}), z.object({ a: z.record(z.string(), z.string()).optional() }))).toBe(
+      "compatible",
+    );
+    expect(status(z.object({}), z.object({ a: z.string().trim().optional() }))).toBe("compatible");
+  });
+
+  it("does not let an optional key be omitted when a schema under it may fill it in", () => {
+    // The `lazy` getter is not run, so a `default` or `prefault` behind it cannot be ruled out.
+    expect(check(z.object({}), z.object({ a: z.lazy(() => z.string()).optional() }))).toMatchObject(
+      { status: "indeterminate", reason: "opaque-schema", path: ["a"] },
+    );
+    expect(check(z.object({}), z.object({ a: z.string().catch("x").optional() }))).toMatchObject({
+      status: "indeterminate",
+      reason: "opaque-schema",
+      path: ["a"],
+    });
+    expect(
+      status(
+        z.object({}),
+        z.object({ a: z.union([z.string().prefault("x"), z.number()]).optional() }),
+      ),
+    ).toBe("indeterminate/unproven");
   });
 
   it("applies strip, strict, loose, and catchall object semantics", () => {
@@ -571,6 +609,10 @@ describe("checkPipe soundness against Zod", () => {
     z.object({ a: z.string().default("x").optional() }),
     z.object({ a: z.string().min(5).prefault("x").optional() }),
     z.object({ a: z.union([z.string().default("x"), z.number()]).optional() }),
+    z.object({ a: z.union([z.string(), z.number()]).optional() }),
+    z.object({ a: z.date().optional() }),
+    z.object({ a: z.record(z.string(), z.string()).optional() }),
+    z.object({ a: z.string().trim().optional() }),
     z.object({ a: z.string().min(5).prefault("x") }),
     z.object({ n: z.number().positive().prefault(0) }),
     z.object({ a: z.string().optional().prefault("x") }),
