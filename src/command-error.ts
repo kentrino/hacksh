@@ -1,6 +1,7 @@
 import { resolveCommandPath, type AnyCommandDef } from "./command.ts";
 import {
   HackshExitError,
+  HackshPipeError,
   HackshPromptError,
   HackshStdinError,
   HackshUsageError,
@@ -9,14 +10,24 @@ import {
   type HackshError,
 } from "./errors.ts";
 import type { Printer } from "./printer.ts";
+import type { ExitCodeOverrides } from "./run.ts";
 import { showUsage } from "./usage.ts";
 
-export function commandErrorExitCode(error: HackshError): number {
+/** Map a `HackshError` to its exit code. `HackshExitError` and a cancelled prompt ignore `overrides`. */
+export function commandErrorExitCode(
+  error: HackshError,
+  overrides: ExitCodeOverrides = {},
+): number {
   if (error instanceof HackshExitError) return error.exitCode;
   if (error instanceof HackshPromptError && error.reason === "cancelled") return 130;
-  if (error instanceof HackshStdinError && error.reason === "tty") return 2;
-  if (error instanceof HackshUsageError || error instanceof HackshValidationError) return 2;
-  return 1;
+  if (error instanceof HackshUsageError || error instanceof HackshValidationError) {
+    return overrides.usage ?? 2;
+  }
+  if (error instanceof HackshStdinError) {
+    return overrides.stdin ?? (error.reason === "tty" ? 2 : 1);
+  }
+  if (error instanceof HackshPipeError) return overrides.pipe ?? 1;
+  return overrides.error ?? 1;
 }
 
 export async function reportCommandError(

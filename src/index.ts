@@ -13,6 +13,7 @@ export {
   HackshError,
   HackshExecError,
   HackshExitError,
+  HackshPipeError,
   HackshPromptError,
   HackshStdinError,
   HackshUsageError,
@@ -20,6 +21,8 @@ export {
   type ConfigErrorReason,
   type HackshConfigErrorOptions,
   type HackshExecErrorOptions,
+  type HackshPipeErrorOptions,
+  type PipeErrorReason,
   type HackshPromptErrorOptions,
   type PromptErrorReason,
   type HackshStdinErrorOptions,
@@ -82,7 +85,13 @@ export type {
   ValueSource,
 } from "./provenance.ts";
 export { explainCommand, runCommand, runMain } from "./run.ts";
-export type { ExplainCommandOptions, RunCommandOptions, RunMainOptions } from "./run.ts";
+export type {
+  ExitCodeCategory,
+  ExitCodeOverrides,
+  ExplainCommandOptions,
+  RunCommandOptions,
+  RunMainOptions,
+} from "./run.ts";
 export { describeCommandTree, renderUsage, showUsage, summarizeUsage } from "./usage.ts";
 export type {
   CommandTreeNode,

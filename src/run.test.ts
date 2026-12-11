@@ -12,9 +12,14 @@ import {
   runMain,
   HackshError,
   HackshExitError,
+  HackshPipeError,
+  HackshPromptError,
+  HackshStdinError,
   HackshUsageError,
   HackshValidationError,
   explainCommand,
+  type ExitCodeCategory,
+  type ExitCodeOverrides,
   type CommandDef,
   type NamedCommandDef,
 } from "./index.ts";
@@ -1971,5 +1976,159 @@ describe("runMain signals", () => {
     await expect(main).rejects.toThrow("exit:130");
     expect(reasons).toHaveLength(1);
     expect(signalListeners()).toEqual(baseline);
+  });
+});
+
+describe("exitCodes", () => {
+  const silent = { print: () => undefined };
+  const overrides = {
+    usage: 11,
+    stdin: 12,
+    pipe: 13,
+    error: 14,
+    unexpected: 15,
+  } satisfies Required<ExitCodeOverrides>;
+  const failing = (error: unknown) =>
+    defineCommand({
+      name: "tool",
+      run() {
+        throw error;
+      },
+    });
+
+  it("lists every category in the overrides type", () => {
+    expectTypeOf<keyof Required<ExitCodeOverrides>>().toEqualTypeOf<ExitCodeCategory>();
+  });
+
+  it.each<[string, HackshError, number, number]>([
+    ["usage", new HackshUsageError("bad"), 2, 11],
+    ["validation", new HackshValidationError("bad", { issues: [] }), 2, 11],
+    ["stdin", new HackshStdinError("bad", { reason: "empty" }), 1, 12],
+    ["stdin tty", new HackshStdinError("bad", { reason: "tty" }), 2, 12],
+    ["pipe", new HackshPipeError("bad", { reason: "write-error" }), 1, 13],
+    ["other HackshError", new HackshError("bad"), 1, 14],
+  ])("maps a %s error", async (_, error, fallback, mapped) => {
+    const command = failing(error);
+    await expect(runCommand(command, [], { printer: silent })).resolves.toBe(fallback);
+    await expect(runCommand(command, [], { printer: silent, exitCodes: overrides })).resolves.toBe(
+      mapped,
+    );
+  });
+
+  it("keeps the default for a category it does not override", async () => {
+    await expect(
+      runCommand(failing(new HackshError("bad")), [], {
+        printer: silent,
+        exitCodes: { usage: 9 },
+      }),
+    ).resolves.toBe(1);
+  });
+
+  it("does not remap HackshExitError or a cancelled prompt", async () => {
+    const cancelled = new HackshPromptError("cancelled", {
+      reason: "cancelled",
+      prompt: { kind: "text", message: "Name" },
+    });
+    await expect(
+      runCommand(failing(new HackshExitError(7)), [], { printer: silent, exitCodes: overrides }),
+    ).resolves.toBe(7);
+    await expect(
+      runCommand(failing(cancelled), [], { printer: silent, exitCodes: overrides }),
+    ).resolves.toBe(130);
+  });
+
+  it("maps an unknown command and still calls onError", async () => {
+    const root = defineCommand({
+      name: "tool",
+      subCommands: { child: defineCommand({ run: () => undefined }) },
+    });
+    const onError = vi.fn();
+    await expect(runCommand(root, ["nope"], { onError, exitCodes: { usage: 1 } })).resolves.toBe(1);
+    expect(onError).toHaveBeenCalledExactlyOnceWith(expect.any(HackshUsageError));
+  });
+
+  it("maps a HackshError from output preparation", async () => {
+    const run = vi.fn();
+    await expect(
+      runCommand(defineCommand({ name: "tool", run }), [], {
+        env: { TOOL_LOG_LEVEL: "verbose" },
+        printer: silent,
+        exitCodes: { usage: 3 },
+      }),
+    ).resolves.toBe(3);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("still rejects an unexpected error from runCommand", async () => {
+    const failure = new Error("boom");
+    await expect(
+      runCommand(failing(failure), [], { printer: silent, exitCodes: overrides }),
+    ).rejects.toBe(failure);
+  });
+
+  it("maps an unexpected error reported by runMain", async () => {
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    await runMain(failing(new Error("boom")), {
+      argv: [],
+      printer: silent,
+      exitCodes: overrides,
+    });
+    expect(exit).toHaveBeenCalledExactlyOnceWith(15);
+  });
+
+  it("maps an unexpected error from output preparation in runMain", async () => {
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    await runMain(defineCommand({ name: "tool", run: vi.fn() }), {
+      argv: [],
+      printer: silent,
+      logLevel: "verbose" as never,
+      exitCodes: { unexpected: 4 },
+    });
+    expect(exit).toHaveBeenCalledExactlyOnceWith(4);
+  });
+
+  it("maps a HackshError in runMain", async () => {
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    await runMain(failing(new HackshPipeError("gone", { reason: "write-error" })), {
+      argv: [],
+      printer: silent,
+      exitCodes: { pipe: 2 },
+    });
+    expect(exit).toHaveBeenCalledExactlyOnceWith(2);
+  });
+
+  it.each<[string, unknown]>([
+    ["a non-object", 1],
+    ["null", null],
+    ["an array", []],
+    ["an unknown key", { usgae: 1 }],
+    ["an out-of-range value", { usage: 256 }],
+    ["a negative value", { usage: -1 }],
+    ["a non-integer value", { pipe: 1.5 }],
+    ["a non-number value", { error: "1" }],
+  ])("rejects %s with TypeError before running", async (_, exitCodes) => {
+    const run = vi.fn();
+    const onError = vi.fn();
+    const print = vi.fn();
+    const command = defineCommand({ name: "tool", run });
+    const options = { printer: { print }, onError, exitCodes: exitCodes as ExitCodeOverrides };
+    await expect(runCommand(command, [], options)).rejects.toBeInstanceOf(TypeError);
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    await expect(runMain(command, { argv: [], ...options })).rejects.toBeInstanceOf(TypeError);
+    expect(exit).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+    expect(print).not.toHaveBeenCalled();
+  });
+
+  it("accepts exitCodes in runTestCommand", async () => {
+    const result = await runTestCommand(
+      failing(new HackshPipeError("x", { reason: "closed" })),
+      [],
+      {
+        exitCodes: { pipe: 6 },
+      },
+    );
+    expect(result.exitCode).toBe(6);
   });
 });

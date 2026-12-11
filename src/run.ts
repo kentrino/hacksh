@@ -24,7 +24,7 @@ import {
 } from "./errors.ts";
 import { commandErrorExitCode, reportCommandError } from "./command-error.ts";
 import { createOutput } from "./command-output.ts";
-import { assertExitCode } from "./exit-code.ts";
+import { assertExitCode, isExitCode } from "./exit-code.ts";
 import { createExec, runWithExecContext, type Exec, type ExecContext } from "./exec.ts";
 import {
   combinePrinters,
@@ -499,10 +499,52 @@ interface ErrorHandlerOption {
   onError?: (error: HackshError) => void | Promise<void>;
 }
 
+export type ExitCodeCategory = "usage" | "stdin" | "pipe" | "error" | "unexpected";
+
+/**
+ * Exit codes by error category for one invocation. Each value must be an integer from 0 to 255.
+ * `HackshExitError`, a cancelled prompt (130), and signal interruption are never remapped.
+ */
+export type ExitCodeOverrides = Partial<Record<ExitCodeCategory, number>>;
+
+interface ExitCodesOption {
+  /**
+   * Replace the default exit code of an error category: `usage` (2), `stdin` (1, or 2 for "tty"),
+   * `pipe` (1), `error` (other `HackshError`, 1), and `unexpected` (non-`HackshError` reported by
+   * `runMain`, 1). An invalid value rejects with `TypeError` before output is prepared.
+   */
+  exitCodes?: ExitCodeOverrides;
+}
+
+const EXIT_CODE_CATEGORIES: ReadonlySet<string> = new Set<ExitCodeCategory>([
+  "usage",
+  "stdin",
+  "pipe",
+  "error",
+  "unexpected",
+]);
+
+function validateExitCodes(value: unknown): ExitCodeOverrides {
+  if (value === undefined) return {};
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new TypeError("Option `exitCodes` must be an object");
+  }
+  for (const [key, code] of Object.entries(value)) {
+    if (!EXIT_CODE_CATEGORIES.has(key)) {
+      throw new TypeError(`Unknown exitCodes category \`${key}\``);
+    }
+    if (code !== undefined && !isExitCode(code)) {
+      throw new TypeError(`exitCodes.${key} must be an integer from 0 to 255`);
+    }
+  }
+  return value as ExitCodeOverrides;
+}
+
 export type RunCommandOptions<Data = unknown> = OutputOptions &
   RunCommandFields &
   ConfigRunOptions &
   ErrorHandlerOption &
+  ExitCodesOption &
   DataOption<Data>;
 
 export interface ExplainCommandOptions extends ConfigRunOptions {
@@ -692,7 +734,8 @@ interface Invocation<Data> {
   hooks?: { prompt?: Prompter; exec?: Exec };
   location?: ConfigRunOptions;
   onError?: ErrorHandlerOption["onError"];
-  /** Report errors that are not `HackshError` and exit with 1 instead of rejecting. */
+  exitCodes: ExitCodeOverrides;
+  /** Report errors that are not `HackshError` and exit with the `unexpected` code instead of rejecting. */
   reportUnexpected?: boolean;
 }
 
@@ -700,11 +743,11 @@ async function handleCommandError(
   error: HackshError,
   printer: Printer,
   root: AnyCommandDef,
-  onError: ErrorHandlerOption["onError"],
+  invocation: Pick<Invocation<unknown>, "onError" | "exitCodes">,
 ): Promise<CommandOutcome> {
-  if (onError) await onError(error);
+  if (invocation.onError) await invocation.onError(error);
   else await reportCommandError(error, printer, root);
-  return { exitCode: commandErrorExitCode(error), error };
+  return { exitCode: commandErrorExitCode(error, invocation.exitCodes), error };
 }
 
 function stackText(error: unknown): string {
@@ -720,6 +763,7 @@ async function reportUnexpectedError(
   error: unknown,
   printer: Printer,
   root: AnyCommandDef,
+  exitCodes: ExitCodeOverrides,
 ): Promise<CommandOutcome> {
   await printer.print({ type: "error", error: summarizeUnexpectedError(error) });
   const stack = stackText(error);
@@ -735,7 +779,7 @@ async function reportUnexpectedError(
       timestamp: Date.now(),
     },
   });
-  return { exitCode: 1 };
+  return { exitCode: exitCodes.unexpected ?? 1 };
 }
 
 /** Run a command and convert a thrown `HackshError` into a reported exit code. */
@@ -759,11 +803,11 @@ async function invokeCommand<Data>(
     return { exitCode };
   } catch (error) {
     if (error instanceof HackshError) {
-      return handleCommandError(error, output.printer, root, invocation.onError);
+      return handleCommandError(error, output.printer, root, invocation);
     }
     const aborted = invocation.signal.aborted && error === invocation.signal.reason;
     if (!invocation.reportUnexpected || aborted) throw error;
-    return reportUnexpectedError(error, output.printer, root);
+    return reportUnexpectedError(error, output.printer, root, invocation.exitCodes);
   }
 }
 
@@ -783,11 +827,16 @@ async function invokeWithOutput<Data>(
   } catch (error) {
     const fallback = selectOutputPrinter(options, options.printer);
     if (error instanceof HackshError) {
-      return handleCommandError(error, fallback, root, invocation.onError);
+      return handleCommandError(error, fallback, root, invocation);
     }
     if (!invocation.reportUnexpected) throw error;
     // The log level may be what failed to resolve, so the fallback uses the default level.
-    return reportUnexpectedError(error, filterLogPrinter(fallback, "info"), root);
+    return reportUnexpectedError(
+      error,
+      filterLogPrinter(fallback, "info"),
+      root,
+      invocation.exitCodes,
+    );
   }
   try {
     return await invokeCommand(root, argv, output, invocation);
@@ -806,6 +855,7 @@ export async function runCommandOutcome<
   argv: readonly string[],
   options: RunCommandOptions<NoInfer<Data>> | undefined,
 ): Promise<CommandOutcome> {
+  const exitCodes = validateExitCodes(options?.exitCodes);
   return invokeWithOutput(root, argv, options ?? {}, {
     env: options?.env,
     signal: options?.signal ?? new AbortController().signal,
@@ -813,14 +863,15 @@ export async function runCommandOutcome<
     hooks: { prompt: options?.prompt, exec: options?.exec },
     location: options,
     onError: options?.onError,
+    exitCodes,
   });
 }
 
 // NoInfer reads `Data` from the command. Inferring it from options would accept a payload for `unknown`.
 /**
  * Run a command and resolve to its exit code from 0 to 255, reporting a thrown `HackshError`.
- * Rejects with `TypeError` when `run` returns an invalid exit code, and with any other thrown value
- * unchanged; neither calls `onError`.
+ * Rejects with `TypeError` when `run` returns an invalid exit code or `exitCodes` is invalid, and
+ * with any other thrown value unchanged; none of these calls `onError`.
  */
 export async function runCommand<
   S extends ArgsSchema = EmptyArgs,
@@ -836,7 +887,8 @@ export async function runCommand<
 
 export type RunMainOptions<Data = unknown> = OutputOptions &
   ConfigRunOptions &
-  ErrorHandlerOption & {
+  ErrorHandlerOption &
+  ExitCodesOption & {
     argv?: readonly string[];
   } & DataOption<Data>;
 
@@ -872,6 +924,7 @@ export async function runMain<
   command: RootCommandDef<S, Children, Data, ResolvedRootNamedArgs<S>>,
   ...[options]: OptionsArg<RunMainOptions<NoInfer<Data>>>
 ): Promise<void> {
+  const exitCodes = validateExitCodes(options?.exitCodes);
   const signals = listenForExitSignals();
   let exitCode: number;
   try {
@@ -885,6 +938,7 @@ export async function runMain<
         data: invocationData(options),
         location: options,
         onError: options?.onError,
+        exitCodes,
         reportUnexpected: true,
       },
     ));

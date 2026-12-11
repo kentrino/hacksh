@@ -226,6 +226,33 @@ export class HackshStdinError extends HackshError {
   }
 }
 
+export type PipeErrorReason =
+  | "invalid-value"
+  | "not-serializable"
+  | "duplicate"
+  | "missing"
+  | "closed"
+  | "disconnected"
+  | "write-error";
+
+export interface HackshPipeErrorOptions extends ErrorOptions {
+  reason: PipeErrorReason;
+  /** Schema failures for an emitted value. Set when `reason` is "invalid-value". */
+  issues?: readonly StdinIssue[];
+}
+
+/** A typed pipe value could not be delivered to standard output. Reporting this error does not print usage. */
+export class HackshPipeError extends HackshError {
+  readonly reason: PipeErrorReason;
+  readonly issues?: readonly StdinIssue[];
+
+  constructor(message: string, options: HackshPipeErrorOptions) {
+    super(message, options);
+    this.reason = options.reason;
+    if (options.issues !== undefined) this.issues = options.issues;
+  }
+}
+
 /** An input request that could not be completed safely. */
 export class HackshPromptError extends HackshError {
   readonly reason: PromptErrorReason;
