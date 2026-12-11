@@ -50,6 +50,12 @@ export type {
   ExecSuccess,
 } from "./exec.ts";
 export { definePipeCommand, definePipeCommandWith, pipe } from "./pipe.ts";
+export { checkPipe } from "./pipe-check.ts";
+export type {
+  PipeCheckResult,
+  PipeIncompatibleReason,
+  PipeIndeterminateReason,
+} from "./pipe-check.ts";
 export type {
   DefinePipeCommand,
   PipeCommandContext,

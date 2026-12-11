@@ -3,7 +3,10 @@ import { z } from "zod";
 import { z as zod4 } from "zod/v4";
 import * as mini from "zod/mini";
 import {
+  checkPipe,
   defineCommand,
+  definePipeCommand,
+  pipe,
   runCommand,
   runMain,
   HackshError,
@@ -43,6 +46,9 @@ import {
   type LoadedConfig,
   type ShowUsageOptions,
   type UsageOptionSummary,
+  type PipeCheckResult,
+  type PipeIncompatibleReason,
+  type PipeIndeterminateReason,
 } from "./index.ts";
 import type {
   AutocompleteOptions,
@@ -1294,4 +1300,37 @@ describe("public usage API", () => {
       expect(written).toEqual([rendered]);
     },
   );
+});
+
+describe("public pipe check API", () => {
+  it("checks adjacent pipe commands and narrows on status", () => {
+    const listPackages = definePipeCommand({
+      name: "list-packages",
+      output: pipe.jsonLines(z.object({ name: z.string().min(1), private: z.boolean() })),
+      run() {},
+    });
+    const onlyPublic = definePipeCommand({
+      name: "only-public",
+      input: pipe.jsonLines(z.object({ name: z.string(), private: z.boolean() })),
+      output: pipe.jsonLines(z.object({ name: z.string() })),
+      run() {},
+    });
+    const result: PipeCheckResult = checkPipe(listPackages, onlyPublic);
+    expect(result).toEqual({ status: "compatible" });
+    expect(checkPipe(onlyPublic, listPackages)).toMatchObject({
+      status: "incompatible",
+      reason: "missing-input",
+    });
+    expect(checkPipe(defineCommand({ name: "x", run() {} }), onlyPublic)).toMatchObject({
+      status: "indeterminate",
+      reason: "not-pipe-command",
+    });
+    if (result.status === "incompatible") {
+      expectTypeOf(result.reason).toEqualTypeOf<PipeIncompatibleReason>();
+    }
+    if (result.status === "indeterminate") {
+      expectTypeOf(result.reason).toEqualTypeOf<PipeIndeterminateReason>();
+      expectTypeOf(result.path).toEqualTypeOf<readonly (string | number)[]>();
+    }
+  });
 });
