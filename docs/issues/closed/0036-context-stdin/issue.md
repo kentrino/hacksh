@@ -42,4 +42,4 @@ TTY で `allowTTY` がない読み取りは `HackshStdinError`（`reason: "tty"`
 - `src/run.ts` — `runCommand` / `runMain` と `stdin` オプション
 - `src/prompts.ts` — `stdin` の TTY 判定と排他ロック
 - `docs/issues/closed/0029-command-testing/issue.md`
-- `docs/issues/open/0037-typed-pipe-check/issue.md`
+- `docs/issues/closed/0037-typed-pipe-check/issue.md`
