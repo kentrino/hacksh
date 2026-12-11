@@ -52,6 +52,45 @@ hook では終了コードにも意味がある。hacksh 自身は usage・valid
 - `checkPipe` は `run`、副作用のある処理、Zod の検証関数や getter を呼ばない。
 - `defineCommand` で書いたコマンドの挙動・出力および既存の公開エラー・イベントユニオンは変わらない。
 
+# Reuse and Boundaries
+
+## 既存実装をそのまま使う
+
+- **入力**: `createStdin` / `StdinController`（`src/stdin.ts`）の `readJson(schema)` / `readJsonLines(schema)` を `ctx.input` の実体にする。TTY 拒否、`empty`、行番号付き `invalid-json` / `invalid-value`、単回読み取り、中断は既存規則のまま得られる。
+- **中断の伝播**: `StdinController`・`ExecContext`・`PromptController`・`createWait` はいずれも `signal` を受け取るので、派生 `AbortSignal` を `executeCommand` で差し替えるだけでよい。
+- **`exec` の拒否**: `blocksInheritedStdout` は `execute()`（`src/exec.ts`）の `blocksInheritedStdin` 判定の隣に置く。`createStubExec` も `activeExecContext()` と `createExecWithRunner` で同じ `execute()` を通るため、スタブ側の実装は不要。
+- **終了コード写像**: エラーから終了コードへの変換は `handleCommandError` → `commandErrorExitCode` の 1 か所に集まっており、`prepareOutput` 失敗の経路も同じ関数を通る。`exitCodes` はここに渡す。`unexpected` は `reportUnexpectedError` の固定値 1 を置き換える。
+- **テスト観測**: `runTestCommand` は `runCommandOutcome` を使っているので、`records` は `CommandOutcome` にフィールドを足して運ぶ。
+- **実プロセス検証**: 背圧・EPIPE・終了コードは `src/integration.test.ts` と `src/fixtures/*-cli.ts` の既存方式に fixture を足す。`runTestCommand` 既定の stdout は `write() {}` だけの最小 writer なので、イベント対応 stream の経路は単体テストでは通らない。
+
+## 共通基盤として切り出す
+
+- **終了コードの範囲検査**: 「0〜255 の整数」の検査が `HackshExitError`（`src/errors.ts`）と `executeCommand`（`src/run.ts`）に重複している。`exitCodes` の検査で 3 か所目になるので 1 つの関数にまとめる。
+- **Zod issue の変換**: `stdinIssues()`（`src/stdin.ts`）の `$ZodIssue` → `{ message, path, code }` 変換を共有し、`HackshPipeError.issues` を `StdinIssue` と同じ形にする。
+- **コンテキスト組み立て**: `executeCommand` の `context` リテラルを、共通部（`args`・`rootArgs`・`data`・`logger`・`wait`・`exec`・`signal`・`paths`）と通常コマンド専用部（`output`・`stdin`・`prompt`・`showUsage`）に分ける。pipe 側は共通部に `input` / `emit` を足す。
+- **`PreparedOutput.stdout`**: 現状 `options.stdout ?? process.stdout` は `prepareOutput` と `selectOutputPrinter` で別々に解決され、保持されていない。`prepareOutput` で 1 回解決して保持し、sink と TTY 判定で共用する。
+- **Zod 内省の基礎部品**: `definition()`・`innerSchema()`・`checkKind()`・`METADATA_CHECKS`（`src/schema.ts`）は getter を踏まないので `checkPipe` と共有できる。`z.int()`（def 上）と `.int()`（`def.checks`）の二重表現は `hasValidatingChecks` が既に扱っており、正規化の出発点になる。
+- **契約メタデータの読み取り口**: 契約を読む内部関数を 1 つにし、`executeCommand` と `checkPipe` が同じものを使う。0008 系の `describeCommandTree` での契約公開や 0043 のドキュメント生成も、将来この関数を読む。
+
+## 共通化しない
+
+- **直列化**: `normalizeJson`（`src/serialization.ts`）は「例外を出さず損失ありで丸める」表示用で、厳格直列化は「非 JSON 値を拒否する」契約用。方針が逆なのでオプションで統合せず、別関数にする。
+- **出力経路**: pipe のレコードを `PrintEvent` / `Printer` / `PrintQueue` に載せない。載せると `OutputPrintEvent` が変わり、fire-and-forget のキューでは背圧も効かない。sink は `Printer` と並ぶ別経路にし、共有するのは終了時の失敗回収のタイミングだけにする。
+- **shape の読み取り**: `schemaShape`・`readInputShape`・`omitPositionals`・`describeCommand` は `def.shape` を直接読み、未評価の getter を実行する。`checkPipe` はこれらを呼ばず、プロパティ記述子ベースの専用読み取りを持つ。逆に、引数解析側を記述子ベースに寄せることもしない。
+- **`validateCommand`**: `args` 用の検査（`validateArgsSchema`、positionals の規則）を `input` / `output` のスキーマに適用しない。
+- **stream アダプタ**: `readChunks`（`src/stdin.ts`）の listener 着脱は同じ書き方にとどめ、読み取りと書き込みを 1 つの抽象にしない。
+- **`TerminalLock`**: sink は端末を占有しないのでロックを取らない。`exec` の拒否が `TerminalLock` 取得前にあるのもそのため。
+- **終了コードの既定値**: `commandErrorExitCode` の既定分岐（`stdin` の `tty` だけ 2 など）は変えない。`exitCodes` は指定されたキーだけを上書きする。
+
+## 他 issue との接点
+
+- **0033（公開互換）**: `HackshPipeError` の要約を `kind: "error"` に、`exec` 拒否を `"overlapping"` にとどめる判断は 0033 待ち。専用リテラルの追加は 0033 側で扱う。
+- **0047（exec ポリシー）**: `blocksInheritedStdout` は `ExecContext` 上の 2 つ目の起動前拒否になる。0047 を進めるときは、両方をポリシー判定の一種として 1 か所にまとめる。
+- **0006（共通フック）**: pipe の入力準備と sink 終了待ちは `executeCommand` 内の `run` 前後処理になる。0006 を再開するときは、フックがこの内側か外側かを決める必要がある。
+- **0046（フライトレコーダ）**: `records` の内部収集フックは、記録対象に `emit` を含めるときの取り出し口になる。
+- **0065（`stdout: "print"` の命名）**: `exec` の保護設計（[Design](./designs.md) 4.4）は `"print"` を代替として案内するので、改名時はエラーメッセージと文書が追従対象になる。
+- **0004（遅延定義）**: `checkPipe` は定義が同期で手元にある前提。遅延読み込みの子は、解決済みの定義を渡す形に限る。
+
 # Related Files
 
 - `src/command.ts` — `defineCommand`、`defineCommandWith`、`CommandDef`、`RootCommandDef`、`CommandContext`、`validateCommand`
