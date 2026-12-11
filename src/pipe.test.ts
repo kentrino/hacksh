@@ -1,27 +1,27 @@
-import { describe, expect, expectTypeOf, it } from "vite-plus/test";
+import { PassThrough, Writable } from "node:stream";
+import { describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
 import { z } from "zod";
 import {
   defineCommand,
   defineCommandWith,
+  definePipeCommand,
+  definePipeCommandWith,
   describeCommandTree,
+  HackshError,
   HackshPipeError,
   HackshStdinError,
+  pipe,
   runCommand,
   type CommandDef,
   type ExecResult,
   type NamedCommandDef,
-  type RootCommandDef,
-} from "./index.ts";
-import type { BaseCommandContext } from "./command.ts";
-import {
-  definePipeCommand,
-  definePipeCommandWith,
-  pipe,
-  readPipeContract,
   type PipeCommandContext,
   type PipeJson,
   type PipeJsonLines,
-} from "./pipe.ts";
+  type RootCommandDef,
+} from "./index.ts";
+import type { BaseCommandContext } from "./command.ts";
+import { readPipeContract } from "./pipe.ts";
 import type { TerminalInput, TerminalOutput } from "./printer.ts";
 import type { EmptyArgs } from "./schema.ts";
 import { createStubExec, runTestCommand } from "./testing.ts";
@@ -625,5 +625,230 @@ describe("pipe command execution", () => {
     const cli = defineCommand({ name: "agent-tools", subCommands: { guard } });
     const result = await runTestCommand(cli, ["guard"], { stdin: '{"tool":"rm"}' });
     expect(result).toMatchObject({ exitCode: 0, records: [{ decision: "block" }] });
+  });
+});
+
+function brokenPipeError(): Error {
+  return Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
+}
+
+/** A stream whose every write fails with `error`. */
+function failingStdout(error: () => Error): Writable {
+  return new Writable({
+    write(_chunk, _encoding, callback) {
+      callback(error());
+    },
+  });
+}
+
+/** Emit until an emit rejects, then emit `extra` more times; returns every rejection. */
+async function emitUntilRejected(
+  emit: (value: z.input<typeof Package>) => Promise<void>,
+  extra = 2,
+): Promise<{ delivered: number; rejections: unknown[] }> {
+  const rejections: unknown[] = [];
+  let delivered = 0;
+  for (let index = 0; rejections.length <= extra && index < 100; index += 1) {
+    try {
+      await emit({ name: `p${index}`, version: "1" });
+      if (rejections.length === 0) delivered += 1;
+    } catch (error) {
+      rejections.push(error);
+    }
+  }
+  return { delivered, rejections };
+}
+
+describe("pipe output streams", () => {
+  it("waits for drain before the next write and keeps at most one write pending", async () => {
+    const stream = new PassThrough({ highWaterMark: 1 });
+    const write = stream.write.bind(stream) as (chunk: unknown, callback?: () => void) => boolean;
+    let needDrain = false;
+    let blockedWrites = 0;
+    let writesWhileBlocked = 0;
+    stream.write = ((chunk: unknown, callback?: () => void) => {
+      if (needDrain) writesWhileBlocked += 1;
+      const accepted = write(chunk, callback);
+      if (!accepted) {
+        needDrain = true;
+        blockedWrites += 1;
+      }
+      return accepted;
+    }) as typeof stream.write;
+    stream.on("drain", () => {
+      needDrain = false;
+    });
+    let text = "";
+    stream.on("data", (chunk: Buffer) => {
+      text += chunk.toString();
+      stream.pause();
+      setImmediate(() => stream.resume());
+    });
+    const packages = Array.from({ length: 20 }, (_, index) => ({
+      name: `p${index}`,
+      version: "1",
+    }));
+    const command = definePipeCommand({
+      name: "list",
+      output: pipe.jsonLines(Package),
+      async run({ emit }) {
+        await Promise.all(packages.map((item) => emit(item)));
+      },
+    });
+    const result = await runTestCommand(command, [], { stdout: stream });
+    expect(result.exitCode).toBe(0);
+    expect(blockedWrites).toBeGreaterThan(0);
+    expect(writesWhileBlocked).toBe(0);
+    expect(result.records).toEqual(packages);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(
+      text
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line)),
+    ).toEqual(packages);
+    expect(stream.listenerCount("error")).toBe(0);
+  });
+
+  it("ends jsonLines output with 0 and no report when the downstream reader goes away", async () => {
+    const stdout = failingStdout(brokenPipeError);
+    let observed: { aborted: boolean; reason: unknown } | undefined;
+    let outcome: Awaited<ReturnType<typeof emitUntilRejected>> | undefined;
+    const command = definePipeCommand({
+      name: "list",
+      output: pipe.jsonLines(Package),
+      async run({ emit, signal }) {
+        outcome = await emitUntilRejected(emit);
+        observed = { aborted: signal.aborted, reason: signal.reason };
+        throw outcome.rejections[0];
+      },
+    });
+    const result = await runTestCommand(command, [], { stdout });
+    expect(result.exitCode).toBe(0);
+    expect(result.error).toBeUndefined();
+    expect(result.events.filter((event) => event.type === "error")).toEqual([]);
+    expect(outcome!.rejections).toHaveLength(3);
+    for (const rejection of outcome!.rejections) {
+      expect(pipeError(rejection).reason).toBe("disconnected");
+    }
+    expect(observed!.aborted).toBe(true);
+    expect(pipeError(observed!.reason).reason).toBe("disconnected");
+    expect(result.records).toHaveLength(outcome!.delivered);
+  });
+
+  it("fails undelivered json output even when run catches the disconnection", async () => {
+    const onError = vi.fn();
+    for (const exitCodes of [undefined, { pipe: 3 }]) {
+      const command = definePipeCommand({
+        name: "guard",
+        output: pipe.json(HookResponse),
+        async run({ emit }) {
+          try {
+            await emit({ decision: "allow" });
+          } catch {}
+          return 0;
+        },
+      });
+      const result = await runTestCommand(command, [], {
+        stdout: failingStdout(brokenPipeError),
+        onError,
+        ...(exitCodes === undefined ? {} : { exitCodes }),
+      });
+      expect(result.exitCode).toBe(exitCodes?.pipe ?? 1);
+      expect(pipeError(result.error).reason).toBe("disconnected");
+      expect(result.events.filter((event) => event.type === "error")).toEqual([]);
+    }
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("keeps an explicit nonzero exit code after a disconnection", async () => {
+    for (const output of [pipe.jsonLines(Package), pipe.json(Package)]) {
+      const command = definePipeCommand({
+        name: "list",
+        output,
+        async run({ emit }) {
+          await emitUntilRejected(emit as (value: z.input<typeof Package>) => Promise<void>, 0);
+          return 4;
+        },
+      });
+      const result = await runTestCommand(command, [], { stdout: failingStdout(brokenPipeError) });
+      expect(result.exitCode).toBe(4);
+      expect(result.error).toBeUndefined();
+    }
+  });
+
+  it("does not replace an error unrelated to the disconnection", async () => {
+    const command = definePipeCommand({
+      name: "list",
+      output: pipe.jsonLines(Package),
+      async run({ emit }) {
+        await emitUntilRejected(emit, 0);
+        throw new HackshError("downstream gone");
+      },
+    });
+    const result = await runTestCommand(command, [], { stdout: failingStdout(brokenPipeError) });
+    expect(result.exitCode).toBe(1);
+    expect(result.error?.message).toBe("downstream gone");
+    expect(result.events.some((event) => event.type === "error")).toBe(true);
+  });
+
+  it("reports other stream errors as write-error", async () => {
+    const cause = new Error("disk full");
+    const command = definePipeCommand({
+      name: "list",
+      output: pipe.jsonLines(Package),
+      async run({ emit }) {
+        throw (await emitUntilRejected(emit, 0)).rejections[0];
+      },
+    });
+    const result = await runTestCommand(command, [], { stdout: failingStdout(() => cause) });
+    expect(result.exitCode).toBe(1);
+    const error = pipeError(result.error);
+    expect(error.reason).toBe("write-error");
+    expect(error.cause).toBe(cause);
+    expect(result.events.some((event) => event.type === "error")).toBe(true);
+  });
+
+  it.each([true, false])(
+    "keeps the abort path when the invocation signal aborts (before emitting: %s)",
+    async (abortFirst) => {
+      const controller = new AbortController();
+      const reason = new Error("stop");
+      const command = definePipeCommand({
+        name: "list",
+        output: pipe.jsonLines(Package),
+        async run({ emit }) {
+          if (abortFirst) controller.abort(reason);
+          const { rejections } = await emitUntilRejected(emit, 0);
+          controller.abort(reason);
+          throw rejections[0];
+        },
+      });
+      await expect(
+        runTestCommand(command, [], {
+          stdout: failingStdout(brokenPipeError),
+          signal: controller.signal,
+        }),
+      ).rejects.toBe(reason);
+    },
+  );
+
+  it("stops waiting for drain when the invocation signal aborts", async () => {
+    const controller = new AbortController();
+    const reason = new Error("stop");
+    const stream = new PassThrough({ highWaterMark: 1 });
+    const command = definePipeCommand({
+      name: "list",
+      output: pipe.jsonLines(Package),
+      async run({ emit }) {
+        setImmediate(() => controller.abort(reason));
+        await emit({ name: "a", version: "1" });
+      },
+    });
+    await expect(
+      runTestCommand(command, [], { stdout: stream, signal: controller.signal }),
+    ).rejects.toBe(reason);
+    expect(stream.listenerCount("drain")).toBe(0);
+    expect(stream.listenerCount("close")).toBe(0);
   });
 });

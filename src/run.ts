@@ -17,6 +17,7 @@ import { assertUniqueEnvNames, commandEnvPath, commandEnvPrefix } from "./enviro
 import {
   attachUsageCommand,
   HackshError,
+  HackshPipeError,
   HackshUsageError,
   summarizeErrors,
   summarizeUnexpectedError,
@@ -349,10 +350,14 @@ async function executeCommand<Data>(
   const category = [...(root.name === undefined ? [] : [root.name]), ...commandPath];
   output.setCategory(category);
   const contract = readPipeContract(resolved.command);
+  // Aborted by the pipe sink when the downstream reader goes away.
+  const brokenPipe = new AbortController();
+  const commandSignal =
+    contract?.output === undefined ? signal : AbortSignal.any([signal, brokenPipe.signal]);
   // A pipe command without declared input never touches stdin.
   const stdin =
     contract === undefined || contract.input !== undefined
-      ? createStdin(output.input, output.terminal, signal)
+      ? createStdin(output.input, output.terminal, commandSignal)
       : undefined;
   const execContext: ExecContext = {
     env,
@@ -361,7 +366,7 @@ async function executeCommand<Data>(
     terminal: output.terminal,
     ...(stdin === undefined ? {} : { blocksInheritedStdin: () => stdin.blocksInheritedStdin }),
     ...(contract?.output === undefined ? {} : { blocksInheritedStdout: () => true }),
-    signal,
+    signal: commandSignal,
   };
   const base = createBaseContext({
     root,
@@ -378,7 +383,7 @@ async function executeCommand<Data>(
     output,
     execContext,
     ...(hooks?.exec === undefined ? {} : { exec: hooks.exec }),
-    signal,
+    signal: commandSignal,
     data,
     env: argEnv,
     location,
@@ -419,6 +424,8 @@ async function executeCommand<Data>(
         stdin,
         stdout: output.stdout,
         ...(records === undefined ? {} : { records }),
+        signal,
+        brokenPipe,
       });
   }
   let result: unknown;
@@ -801,8 +808,12 @@ async function handleCommandError(
   root: AnyCommandDef,
   invocation: Pick<Invocation<unknown>, "onError" | "exitCodes">,
 ): Promise<CommandOutcome> {
-  if (invocation.onError) await invocation.onError(error);
-  else await reportCommandError(error, printer, root);
+  // A downstream reader that went away is not reported.
+  const disconnected = error instanceof HackshPipeError && error.reason === "disconnected";
+  if (!disconnected) {
+    if (invocation.onError) await invocation.onError(error);
+    else await reportCommandError(error, printer, root);
+  }
   return { exitCode: commandErrorExitCode(error, invocation.exitCodes), error };
 }
 
