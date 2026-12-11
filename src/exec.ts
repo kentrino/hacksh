@@ -120,6 +120,8 @@ export interface ExecContext {
   terminal: TerminalLock;
   /** True while this invocation's stdin read is in progress or stopped before EOF. */
   blocksInheritedStdin?: () => boolean;
+  /** True when stdout carries machine-readable records that a child must not write to. */
+  blocksInheritedStdout?: () => boolean;
   signal: AbortSignal;
 }
 
@@ -707,6 +709,9 @@ async function execute(
   if (blocked) return complete(plan, emptyFailure(plan, blocked));
 
   if (stdio.stdin === "inherit" && context.blocksInheritedStdin?.()) {
+    return complete(plan, emptyFailure(plan, "overlapping"));
+  }
+  if (stdio.stdout === "inherit" && context.blocksInheritedStdout?.()) {
     return complete(plan, emptyFailure(plan, "overlapping"));
   }
 

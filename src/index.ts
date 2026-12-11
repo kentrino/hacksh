@@ -49,6 +49,14 @@ export type {
   ExecSkipped,
   ExecSuccess,
 } from "./exec.ts";
+export { definePipeCommand, definePipeCommandWith, pipe } from "./pipe.ts";
+export type {
+  DefinePipeCommand,
+  PipeCommandContext,
+  PipeEnd,
+  PipeJson,
+  PipeJsonLines,
+} from "./pipe.ts";
 export type { Stdin, StdinReadOptions } from "./stdin.ts";
 export { loadConfig } from "./config.ts";
 export type { ConfigLayer, ConfigScope, LoadConfigOptions, LoadedConfig } from "./config.ts";

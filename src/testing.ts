@@ -239,6 +239,11 @@ export interface TestCommandResult {
    */
   error?: HackshError;
   events: readonly PrintEvent[];
+  /**
+   * Values a pipe command with declared output wrote to stdout, parsed from each written line in
+   * order. Writes that failed are left out. Unset for other commands.
+   */
+  records?: readonly unknown[];
 }
 
 type OptionsArg<O> = {} extends O ? [options?: O] : [options: O];
@@ -360,13 +365,16 @@ export async function runTestCommand<
   } as RunCommandOptions<NoInfer<Data>>;
   let outcome: Awaited<ReturnType<typeof runCommandOutcome>>;
   try {
-    outcome = await runCommandOutcome(root, argv, invocation);
+    outcome = await runCommandOutcome(root, argv, invocation, { collectRecords: true });
   } catch (caught) {
     throwRecordedViolation(exec, prompt);
     throw caught;
   }
   throwRecordedViolation(exec, prompt);
-  return outcome.error === undefined
-    ? { exitCode: outcome.exitCode, events }
-    : { exitCode: outcome.exitCode, error: outcome.error, events };
+  return {
+    exitCode: outcome.exitCode,
+    ...(outcome.error === undefined ? {} : { error: outcome.error }),
+    events,
+    ...(outcome.records === undefined ? {} : { records: outcome.records }),
+  };
 }

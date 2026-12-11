@@ -52,6 +52,8 @@ import {
 } from "./printer.ts";
 import { PromptController, type Prompter } from "./prompts.ts";
 import { POSITIONALS_KEY, readPositionals, schemaShape } from "./schema.ts";
+import { readPipeContract, readPipeRun } from "./pipe.ts";
+import { runPipeCommand } from "./pipe-run.ts";
 import { createStdin } from "./stdin.ts";
 import { TerminalLock } from "./terminal.ts";
 import { createWait } from "./wait.ts";
@@ -286,6 +288,7 @@ async function executeCommand<Data>(
   data: Data,
   hooks?: { prompt?: Prompter; exec?: Exec },
   location: ConfigRunOptions = {},
+  recording?: RecordCollector,
 ): Promise<number> {
   const { printer } = output;
   const argEnv = env ?? process.env;
@@ -345,13 +348,19 @@ async function executeCommand<Data>(
   const commandPath = [...resolved.commandPath];
   const category = [...(root.name === undefined ? [] : [root.name]), ...commandPath];
   output.setCategory(category);
-  const stdin = createStdin(output.input, output.terminal, signal);
+  const contract = readPipeContract(resolved.command);
+  // A pipe command without declared input never touches stdin.
+  const stdin =
+    contract === undefined || contract.input !== undefined
+      ? createStdin(output.input, output.terminal, signal)
+      : undefined;
   const execContext: ExecContext = {
     env,
     mode: { interactive: output.interactive },
     print: (event) => printer.print(event),
     terminal: output.terminal,
-    blocksInheritedStdin: () => stdin.blocksInheritedStdin,
+    ...(stdin === undefined ? {} : { blocksInheritedStdin: () => stdin.blocksInheritedStdin }),
+    ...(contract?.output === undefined ? {} : { blocksInheritedStdout: () => true }),
     signal,
   };
   const base = createBaseContext({
@@ -374,32 +383,47 @@ async function executeCommand<Data>(
     env: argEnv,
     location,
   });
-  // Assign onto `base` rather than spreading it, so the lazy `paths` getter survives.
-  const context: CommandContext<ArgsSchema, Data> = Object.assign(base, {
-    showUsage: (options?: { printer?: Printer; stream?: "stdout" | "stderr" }) =>
-      showUsage(root, {
-        commandPath,
-        printer: options?.printer ?? printer,
-        ...(options?.stream === undefined ? {} : { stream: options.stream }),
-      }),
-    output: createOutput(printer),
-    prompt:
-      hooks?.prompt ??
-      new PromptController({
-        interactive: output.interactive,
-        ...(output.nonInteractiveReason === undefined
-          ? {}
-          : { nonInteractiveReason: output.nonInteractiveReason }),
-        input: output.input,
-        print: (event) => output.printChecked(event),
-        terminal: output.terminal,
-        signal,
-      }),
-    stdin,
-  });
-  let result: number | void;
+  let invoke: () => unknown;
+  if (contract === undefined) {
+    // Assign onto `base` rather than spreading it, so the lazy `paths` getter survives.
+    const context: CommandContext<ArgsSchema, Data> = Object.assign(base, {
+      showUsage: (options?: { printer?: Printer; stream?: "stdout" | "stderr" }) =>
+        showUsage(root, {
+          commandPath,
+          printer: options?.printer ?? printer,
+          ...(options?.stream === undefined ? {} : { stream: options.stream }),
+        }),
+      output: createOutput(printer),
+      prompt:
+        hooks?.prompt ??
+        new PromptController({
+          interactive: output.interactive,
+          ...(output.nonInteractiveReason === undefined
+            ? {}
+            : { nonInteractiveReason: output.nonInteractiveReason }),
+          input: output.input,
+          print: (event) => output.printChecked(event),
+          terminal: output.terminal,
+          signal,
+        }),
+      stdin: stdin!,
+    });
+    invoke = () => resolved.command.run?.(context);
+  } else {
+    const records = contract.output === undefined ? undefined : recording?.start();
+    invoke = () =>
+      runPipeCommand({
+        contract,
+        run: readPipeRun(resolved.command)!,
+        base,
+        stdin,
+        stdout: output.stdout,
+        ...(records === undefined ? {} : { records }),
+      });
+  }
+  let result: unknown;
   try {
-    result = await runWithExecContext(execContext, () => resolved.command.run?.(context));
+    result = await runWithExecContext(execContext, invoke);
   } catch (error) {
     if (error instanceof HackshUsageError) {
       attachUsageCommand(error, resolved.command, resolved.commandPath);
@@ -725,6 +749,36 @@ function invocationData<Data>(options: { data?: Data } | undefined): Data {
 interface CommandOutcome {
   exitCode: number;
   error?: HackshError;
+  /** Wire values a pipe command with declared output wrote, when records are collected. */
+  records?: unknown[];
+}
+
+/** Collects pipe records for one invocation. */
+interface RecordCollector {
+  /** Start collecting and return the array records are pushed to. */
+  start(): unknown[];
+  readonly records: unknown[] | undefined;
+}
+
+function createRecordCollector(): RecordCollector {
+  let records: unknown[] | undefined;
+  return {
+    start() {
+      records = [];
+      return records;
+    },
+    get records() {
+      return records;
+    },
+  };
+}
+
+function withRecords(
+  outcome: CommandOutcome,
+  recording: RecordCollector | undefined,
+): CommandOutcome {
+  const records = recording?.records;
+  return records === undefined ? outcome : { ...outcome, records };
 }
 
 interface Invocation<Data> {
@@ -735,6 +789,8 @@ interface Invocation<Data> {
   location?: ConfigRunOptions;
   onError?: ErrorHandlerOption["onError"];
   exitCodes: ExitCodeOverrides;
+  /** Collect the records a pipe command writes into `CommandOutcome.records`. */
+  collectRecords?: boolean;
   /** Report errors that are not `HackshError` and exit with the `unexpected` code instead of rejecting. */
   reportUnexpected?: boolean;
 }
@@ -789,6 +845,7 @@ async function invokeCommand<Data>(
   output: PreparedOutput,
   invocation: Invocation<Data>,
 ): Promise<CommandOutcome> {
+  const recording = invocation.collectRecords ? createRecordCollector() : undefined;
   try {
     const exitCode = await executeCommand(
       root,
@@ -799,15 +856,22 @@ async function invokeCommand<Data>(
       invocation.data,
       invocation.hooks,
       invocation.location,
+      recording,
     );
-    return { exitCode };
+    return withRecords({ exitCode }, recording);
   } catch (error) {
     if (error instanceof HackshError) {
-      return handleCommandError(error, output.printer, root, invocation);
+      return withRecords(
+        await handleCommandError(error, output.printer, root, invocation),
+        recording,
+      );
     }
     const aborted = invocation.signal.aborted && error === invocation.signal.reason;
     if (!invocation.reportUnexpected || aborted) throw error;
-    return reportUnexpectedError(error, output.printer, root, invocation.exitCodes);
+    return withRecords(
+      await reportUnexpectedError(error, output.printer, root, invocation.exitCodes),
+      recording,
+    );
   }
 }
 
@@ -854,6 +918,7 @@ export async function runCommandOutcome<
   root: RootCommandDef<S, Children, Data, ResolvedRootNamedArgs<S>>,
   argv: readonly string[],
   options: RunCommandOptions<NoInfer<Data>> | undefined,
+  internal?: { collectRecords?: boolean },
 ): Promise<CommandOutcome> {
   const exitCodes = validateExitCodes(options?.exitCodes);
   return invokeWithOutput(root, argv, options ?? {}, {
@@ -864,6 +929,7 @@ export async function runCommandOutcome<
     location: options,
     onError: options?.onError,
     exitCodes,
+    ...(internal?.collectRecords ? { collectRecords: true } : {}),
   });
 }
 

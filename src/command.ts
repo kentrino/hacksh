@@ -147,7 +147,7 @@ export type RootCommandDef<
 
 export type AnyCommandDef = CommandDef<ArgsSchema, Record<string, any>, any, any>;
 
-type ChildCommand<Data> = CommandDef<ArgsSchema, Record<string, AnyCommandDef>, Data, any>;
+export type ChildCommand<Data> = CommandDef<ArgsSchema, Record<string, AnyCommandDef>, Data, any>;
 
 type CommandRootOf<T> = [T] extends [never]
   ? unknown
@@ -177,9 +177,12 @@ type CombineRoots<Own, ChildrenRoot> = [unknown] extends [Own]
     ? Own
     : Own & ChildrenRoot;
 
-type BubbledRoot<RootSchema, Children> = CombineRoots<SchemaRoot<RootSchema>, ChildRoots<Children>>;
+export type BubbledRoot<RootSchema, Children> = CombineRoots<
+  SchemaRoot<RootSchema>,
+  ChildRoots<Children>
+>;
 
-type CommandBody<
+export type CommandBody<
   S extends ArgsSchema,
   Children extends Record<string, AnyCommandDef>,
   Data,
@@ -205,7 +208,7 @@ type WithoutRootArgs<
 > = CommandBody<S, Children, Data, unknown, Name> & { rootArgs?: undefined };
 
 /** `NamedCommandDef` when the definition sets a string `name`, otherwise `CommandDef`. */
-type DefinedCommand<
+export type DefinedCommand<
   S extends ArgsSchema,
   Children extends Record<string, AnyCommandDef>,
   Data,
@@ -382,7 +385,7 @@ function assertHybridArgsConstraint(command: AnyCommandDef, hasPositionals: bool
   }
 }
 
-function validateCommand(def: AnyCommandDef): AnyCommandDef {
+export function validateCommand(def: AnyCommandDef): AnyCommandDef {
   if (def.name !== undefined) {
     assertValidCommandName(def.name, "Command name");
   }
