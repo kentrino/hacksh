@@ -32,7 +32,7 @@ function opaqueFailure(path: Path, message: string): InclusionFailure {
 
 function hasDefault(schema: $ZodType): boolean {
   const view = viewOf(schema);
-  if (view.kind === "default") return true;
+  if (view.kind === "default" || view.kind === "prefault") return true;
   if (view.kind === "optional" || view.kind === "nullable" || view.kind === "readonly") {
     return hasDefault(view.inner);
   }
@@ -41,7 +41,9 @@ function hasDefault(schema: $ZodType): boolean {
 
 /**
  * Collect the values `schema` outputs as base views, and report whether it may output `undefined`.
- * Upstream `default` is read as its inner type, and custom checks are ignored: both only narrow the output.
+ * Upstream `prefault` is read as its inner type, and custom checks are ignored: both only narrow the output.
+ * Upstream `default` outputs its default value without the inner checks, and that value is not read,
+ * so it and every opaque view may output anything, including `undefined`.
  */
 function flattenOutput(schema: $ZodType, out: (BaseView | Opaque)[]): boolean {
   const view = viewOf(schema);
@@ -51,6 +53,9 @@ function flattenOutput(schema: $ZodType, out: (BaseView | Opaque)[]): boolean {
       return hasDefault(view.inner) ? innerUndefined : true;
     }
     case "default":
+      out.push(new Opaque("upstream `default` value is not inspected"));
+      return true;
+    case "prefault":
       flattenOutput(view.inner, out);
       return false;
     case "readonly":
@@ -66,6 +71,7 @@ function flattenOutput(schema: $ZodType, out: (BaseView | Opaque)[]): boolean {
       return mayBeUndefined;
     }
     case "unknown":
+    case "opaque":
       out.push(view);
       return true;
     default:
@@ -88,6 +94,7 @@ function flattenInput(schema: $ZodType, out: (BaseView | Opaque)[]): void {
   switch (view.kind) {
     case "optional":
     case "default":
+    case "prefault":
     case "readonly":
       flattenInput(view.inner, out);
       return;
@@ -253,11 +260,14 @@ class Inclusion {
 
   /** A field the upstream may leave out must be optional downstream. */
   private presence(field: $ZodType | undefined, down: $ZodType, path: Path): Proof {
-    const mayBeAbsent = field === undefined || flattenOutput(field, []);
+    const alternatives: (BaseView | Opaque)[] = [];
+    const mayBeAbsent = field === undefined || flattenOutput(field, alternatives);
     if (!mayBeAbsent) return undefined;
     const absent = judgeAbsent(down, path);
     if (absent.kind === "accept") return undefined;
     if (absent.kind === "unknown") return absent;
+    const opaque = alternatives.find((alternative) => alternative.kind === "opaque");
+    if (opaque !== undefined) return opaqueFailure(path, opaque.message);
     return unproven(path, "upstream may omit this key, but downstream requires it");
   }
 

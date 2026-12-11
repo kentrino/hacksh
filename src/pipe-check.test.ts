@@ -204,7 +204,11 @@ describe("checkPipe schema comparison", () => {
   it("treats an optional upstream key as a key that may be missing", () => {
     const result = check(z.object({ a: z.string().optional() }), z.object({ a: z.string() }));
     expect(result).toMatchObject({ status: "incompatible", reason: "schema", path: ["a"] });
+    // The default value skips the inner checks and is not read, so it may be anything.
     expect(status(z.object({ a: z.string().default("x") }), z.object({ a: z.string() }))).toBe(
+      "indeterminate/opaque-schema",
+    );
+    expect(status(z.object({ a: z.string().prefault("x") }), z.object({ a: z.string() }))).toBe(
       "compatible",
     );
     // `{ a: undefined }` passes upstream and is written as `{}`, but no JSON candidate shows it.
@@ -301,6 +305,29 @@ describe("checkPipe schema comparison", () => {
     expect(status(z.tuple([z.string(), z.string().optional()]), z.array(z.string()))).toBe(
       "indeterminate/opaque-schema",
     );
+    // A union with an optional option makes its slot omittable in Zod.
+    const omittable = z.tuple([z.string(), z.union([z.number(), z.string().optional()])]);
+    expect(status(z.tuple([z.string()]), omittable)).not.toBe("incompatible/schema");
+    expect(status(omittable, z.tuple([z.string(), z.union([z.number(), z.string()])]))).not.toBe(
+      "compatible",
+    );
+  });
+
+  it("does not count string lengths of non-BMP values in one unit", () => {
+    expect(status(z.literal("😀"), z.string().min(2))).not.toBe("compatible");
+    expect(status(z.enum(["😀"]), z.string().length(2))).not.toBe("compatible");
+    expect(status(z.literal("😀"), z.string().max(1))).not.toBe("incompatible/schema");
+    expect(status(z.literal("😀"), z.string().max(2))).toBe("compatible");
+  });
+
+  it("treats an opaque upstream field as one that may be omitted", () => {
+    const down = z.object({ a: z.unknown() });
+    expect(status(z.object({ a: z.string().transform(() => undefined) }), down)).not.toBe(
+      "compatible",
+    );
+    expect(status(z.object({ a: z.lazy(() => z.string().optional()) }), down)).not.toBe(
+      "compatible",
+    );
   });
 
   it("accepts anything into unknown and any, and treats records as opaque", () => {
@@ -392,7 +419,7 @@ describe("checkPipe purity", () => {
     const down = z.object({ a: z.string().default(value), b: z.string().prefault(value) });
     expect(status(z.object({}), down)).toBe("compatible");
     expect(status(z.object({ a: z.string().default(value) }), z.object({ a: z.string() }))).toBe(
-      "compatible",
+      "indeterminate/opaque-schema",
     );
     expect(value).not.toHaveBeenCalled();
   });
@@ -427,6 +454,7 @@ describe("checkPipe soundness against Zod", () => {
     "",
     "ab",
     "abcdef",
+    "😀",
     [],
     ["ab"],
     [1, 2],
@@ -434,6 +462,7 @@ describe("checkPipe soundness against Zod", () => {
     { a: "ab" },
     { a: "", b: 1 },
     { a: "abcdef", extra: true },
+    { n: 0 },
   ];
   const schemas: $ZodType[] = [
     z.string(),
@@ -447,6 +476,24 @@ describe("checkPipe soundness against Zod", () => {
     z.strictObject({ a: z.string() }),
     z.looseObject({ a: z.string().optional() }),
     z.object({ a: z.string().min(3), b: z.number().default(0) }),
+    z.object({ a: z.string().min(5).default("x") }),
+    z.object({ a: z.string().min(5) }),
+    z.object({ n: z.number().positive().default(0) }),
+    z.object({ n: z.number().positive() }),
+    z.object({
+      a: z
+        .string()
+        .optional()
+        .default(undefined as never),
+    }),
+    z.object({ a: z.string().transform(() => undefined) }),
+    z.object({ a: z.unknown() }),
+    z.tuple([z.string()]),
+    z.tuple([z.string(), z.union([z.number(), z.string().optional()])]),
+    z.tuple([z.string(), z.union([z.number(), z.string()])]),
+    z.literal("😀"),
+    z.string().min(2),
+    z.string().max(1),
     z.unknown(),
   ];
 

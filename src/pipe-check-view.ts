@@ -100,7 +100,7 @@ export interface UnionView extends Checked {
 }
 
 export interface WrapperView extends Checked {
-  readonly kind: "optional" | "nullable" | "default" | "readonly";
+  readonly kind: "optional" | "nullable" | "default" | "prefault" | "readonly";
   readonly inner: $ZodType;
 }
 
@@ -528,12 +528,29 @@ function unionView(def: ZodDef): UnionView | Opaque {
   };
 }
 
-function hasOptionalWrapper(schema: $ZodType): boolean {
+/** Base types whose `optin` is `undefined`, so Zod requires the tuple slot to be present. */
+const REQUIRED_ITEM_TYPES = new Set([
+  "string",
+  "number",
+  "boolean",
+  "null",
+  "literal",
+  "enum",
+  "unknown",
+  "any",
+  "never",
+  "array",
+  "tuple",
+  "object",
+]);
+
+/** Whether Zod requires the slot of this tuple item. Zod reads `optin`, which unions, `lazy`, and `pipe` propagate. */
+function isRequiredItem(schema: $ZodType): boolean {
   let current: $ZodType | Opaque = schema;
   while (!(current instanceof Opaque)) {
     const def = definition(current);
-    if (def.type === "optional" || def.type === "default" || def.type === "prefault") return true;
-    if (def.type !== "nullable" && def.type !== "readonly") return false;
+    if (def.type !== "nullable" && def.type !== "readonly")
+      return REQUIRED_ITEM_TYPES.has(def.type);
     current = childSchema(def, "innerType");
   }
   return false;
@@ -542,8 +559,8 @@ function hasOptionalWrapper(schema: $ZodType): boolean {
 function tupleView(def: ZodDef): TupleView | Opaque {
   const items = schemaList(def, "items");
   if (items instanceof Opaque) return items;
-  if (items.some(hasOptionalWrapper)) {
-    return opaque("tuple schema has optional items");
+  if (!items.every(isRequiredItem)) {
+    return opaque("tuple schema has items that may be omitted");
   }
   const list = readChecks(def, new Set());
   if (list instanceof Opaque) return list;
@@ -561,7 +578,7 @@ const WRAPPERS: Readonly<Record<string, WrapperView["kind"]>> = {
   optional: "optional",
   nullable: "nullable",
   default: "default",
-  prefault: "default",
+  prefault: "prefault",
   readonly: "readonly",
 };
 

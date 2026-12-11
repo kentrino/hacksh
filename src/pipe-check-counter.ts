@@ -77,12 +77,29 @@ function formatHolds(format: StringFormat, value: string): boolean | undefined {
   return undefined;
 }
 
+function codePointLength(value: string): number {
+  let length = 0;
+  for (
+    let index = 0;
+    index < value.length;
+    index += (value.codePointAt(index) ?? 0) > 0xffff ? 2 : 1
+  ) {
+    length += 1;
+  }
+  return length;
+}
+
 function judgeString(view: StringView, value: JsonValue, path: Path): Judgement {
   if (typeof value !== "string") return reject(path, "expected a string");
-  if (value.length < view.min)
-    return reject(path, `string must have at least ${view.min} characters`);
-  if (value.length > view.max)
-    return reject(path, `string must have at most ${view.max} characters`);
+  // Zod 4 versions differ on counting UTF-16 units or code points, so a length only decides when both agree.
+  const lengths = [value.length, codePointLength(value)];
+  const tooShort = lengths.map((length) => length < view.min);
+  const tooLong = lengths.map((length) => length > view.max);
+  if (tooShort[0] !== tooShort[1] || tooLong[0] !== tooLong[1]) {
+    return unknown("unproven", path, "string length differs between UTF-16 units and code points");
+  }
+  if (tooShort[0]) return reject(path, `string must have at least ${view.min} characters`);
+  if (tooLong[0]) return reject(path, `string must have at most ${view.max} characters`);
   return all(
     view.formats.map((format) => {
       const holds = formatHolds(format, value);
@@ -182,6 +199,7 @@ function judgeView(view: View, value: JsonValue, path: Path): Judgement {
           );
     case "optional":
     case "default":
+    case "prefault":
     case "readonly":
       return judge(view.inner, value, path);
     case "nullable":
@@ -240,6 +258,7 @@ export function judgeAbsent(schema: $ZodType, path: Path): Judgement {
       result = ACCEPT;
       break;
     case "default":
+    case "prefault":
       result = ACCEPT_CHANGED;
       break;
     case "nullable":
@@ -470,6 +489,7 @@ function candidatesOf(view: View, hints: readonly BaseView[], depth: number): Js
       return [...view.values];
     case "optional":
     case "default":
+    case "prefault":
     case "readonly":
       return generateAt(view.inner, hints, depth);
     case "nullable":
