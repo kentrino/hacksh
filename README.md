@@ -1109,7 +1109,7 @@ import { checkPipe, defineCommand } from "hacksh";
 
 const cli = defineCommand({
   name: "agent-tools",
-  subCommands: { guard, listPackages, onlyPublic, publish },
+  subCommands: { guard, "list-packages": listPackages, "only-public": onlyPublic, publish },
 });
 
 for (const [upstream, downstream] of [
