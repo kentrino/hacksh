@@ -651,6 +651,7 @@ export function viewOf(schema: $ZodType): View {
  * `absent`: no `default`, `prefault`, or `catch` is reachable, so the value stays missing.
  * `unknown`: a `prefault` value is parsed by its inner type and is not read, and a failed parse
  * makes `optional` output `undefined`; or a union option or uninspected schema may fill it in.
+ * Every uninspected union option counts as `unknown`, because Zod before 4.5 may run it.
  * `cause` is set when an uninspected schema is the reason.
  */
 export type MissingValue =
@@ -692,6 +693,10 @@ export function missingUnderOptional(schema: $ZodType): MissingValue {
     case "union": {
       let undecided: MissingValue | undefined;
       for (const option of view.options) {
+        // Zod before 4.5 runs every option on a missing value when any option is optional, so an
+        // uninspected option may invent a value even if it would leave the key absent on its own.
+        const optionView = viewOf(option);
+        if (optionView.kind === "opaque") return { kind: "unknown", cause: optionView };
         const missing = missingUnderOptional(option);
         if (missing.kind === "absent") continue;
         if (missing.kind === "unknown" && missing.cause !== undefined) return missing;

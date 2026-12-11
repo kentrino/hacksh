@@ -273,6 +273,9 @@ describe("checkPipe schema comparison", () => {
       z.union([z.string().default("x"), z.string().min(3)]).optional(),
       z.lazy(() => z.string().default("x")).optional(),
       z.string().default("x").pipe(z.string()).optional(),
+      // Zod before 4.5 runs every union option on a missing value when one option is optional.
+      z.union([z.coerce.string(), z.string().optional()]).optional(),
+      z.union([z.transform(() => "x"), z.string().optional()]).optional(),
     ]) {
       expect(status(z.object({ a }), z.object({ a: z.string() }))).toBe(
         "indeterminate/opaque-schema",
@@ -610,6 +613,7 @@ describe("checkPipe soundness against Zod", () => {
     z.object({ a: z.string().min(5).prefault("x").optional() }),
     z.object({ a: z.union([z.string().default("x"), z.number()]).optional() }),
     z.object({ a: z.union([z.string(), z.number()]).optional() }),
+    z.object({ a: z.union([z.coerce.string(), z.string().optional()]).optional() }),
     z.object({ a: z.date().optional() }),
     z.object({ a: z.record(z.string(), z.string()).optional() }),
     z.object({ a: z.string().trim().optional() }),
