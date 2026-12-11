@@ -1,95 +1,36 @@
-import type { $ZodType } from "zod/v4/core";
+import type { input, output } from "zod/v4/core";
 import type { AnyCommandDef } from "./command.ts";
-import { findCounterexample } from "./pipe-check-counter.ts";
-import { proveInclusion } from "./pipe-check-inclusion.ts";
-import { readPipeContract } from "./pipe.ts";
+import type { PipeEnd, PipeEnds } from "./pipe.ts";
 
-export type PipeIncompatibleReason =
-  | "missing-output"
-  | "missing-input"
-  | "framing"
-  | "empty-output"
-  | "schema";
+type EndMismatch<Out, In> = Out extends PipeEnd
+  ? In extends PipeEnd
+    ? [Out["framing"], In["framing"]] extends ["jsonLines", "json"]
+      ? { error: "upstream jsonLines output cannot feed a downstream json input" }
+      : [output<Out["schema"]>] extends [input<In["schema"]>]
+        ? never
+        : { error: "upstream output is not assignable to downstream input" }
+    : { error: "downstream command declares no input" }
+  : { error: "upstream command declares no output" };
 
-export type PipeIndeterminateReason = "not-pipe-command" | "opaque-schema" | "unproven";
+/** Distributes over unions, so every possible pair has to fit. `never` when all of them do. */
+type CommandMismatch<Up, Down> =
+  Up extends PipeEnds<any, infer Out>
+    ? Down extends PipeEnds<infer In, any>
+      ? EndMismatch<Out, In>
+      : { error: "downstream is not a pipe command" }
+    : { error: "upstream is not a pipe command" };
 
-/**
- * Result of `checkPipe`.
- * `compatible` and `incompatible` are proven; `indeterminate` means neither could be proven.
- */
-export type PipeCheckResult =
-  | { readonly status: "compatible" }
-  | {
-      readonly status: "incompatible";
-      readonly reason: PipeIncompatibleReason;
-      readonly path: readonly (string | number)[];
-      readonly message: string;
-    }
-  | {
-      readonly status: "indeterminate";
-      readonly reason: PipeIndeterminateReason;
-      readonly path: readonly (string | number)[];
-      readonly message: string;
-    };
-
-function incompatible(
-  reason: PipeIncompatibleReason,
-  message: string,
-  path: readonly (string | number)[] = [],
-): PipeCheckResult {
-  return { status: "incompatible", reason, path, message };
-}
-
-function indeterminate(
-  reason: PipeIndeterminateReason,
-  message: string,
-  path: readonly (string | number)[] = [],
-): PipeCheckResult {
-  return { status: "indeterminate", reason, path, message };
-}
-
-function compareSchemas(upstream: $ZodType, downstream: $ZodType): PipeCheckResult {
-  const failure = proveInclusion(upstream, downstream);
-  if (failure === undefined) return { status: "compatible" };
-  const counter = findCounterexample(upstream, downstream);
-  if (counter?.kind === "found") return incompatible("schema", counter.message, counter.path);
-  if (counter?.kind === "blocked") {
-    return indeterminate("opaque-schema", counter.message, counter.path);
-  }
-  return indeterminate(failure.reason, failure.message, failure.path);
-}
+/** `unknown` when `Up` can feed `Down`, otherwise a type whose `error` says why not. */
+type PipeMismatch<Up, Down> = [CommandMismatch<Up, Down>] extends [never]
+  ? unknown
+  : CommandMismatch<Up, Down>;
 
 /**
- * Check whether `upstream`'s stdout can feed `downstream`'s stdin, from their pipe contracts alone.
- * Runs no command, getter, or Zod parser.
+ * Check at compile time that `upstream | downstream` agrees on framing and record type.
+ * A pair that does not fit is a type error on `downstream`. Nothing happens at runtime.
  */
-export function checkPipe(upstream: AnyCommandDef, downstream: AnyCommandDef): PipeCheckResult {
-  const up = readPipeContract(upstream);
-  const down = readPipeContract(downstream);
-  if (up === undefined || down === undefined) {
-    const which = up === undefined ? "upstream" : "downstream";
-    return indeterminate(
-      "not-pipe-command",
-      `The ${which} command was not defined with definePipeCommand`,
-    );
-  }
-  if (up.output === undefined) {
-    return incompatible("missing-output", "The upstream command declares no `output`");
-  }
-  if (down.input === undefined) {
-    return incompatible("missing-input", "The downstream command declares no `input`");
-  }
-  if (up.output.framing === "jsonLines" && down.input.framing === "json") {
-    return incompatible(
-      "framing",
-      "Upstream writes JSON Lines, but downstream reads one JSON value",
-    );
-  }
-  if (up.output.framing === "json" && up.output.empty && down.input.framing === "json") {
-    return incompatible(
-      "empty-output",
-      "Upstream may exit without output, but downstream rejects empty input",
-    );
-  }
-  return compareSchemas(up.output.schema, down.input.schema);
-}
+export function checkPipe<Up extends AnyCommandDef, Down extends AnyCommandDef>(
+  upstream: Up,
+  downstream: Down & PipeMismatch<Up, Down>,
+): void;
+export function checkPipe(): void {}

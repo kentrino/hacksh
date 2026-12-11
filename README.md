@@ -1086,23 +1086,9 @@ is kept.
 
 ### Check a pipe before running it
 
-`checkPipe(upstream, downstream)` compares the output contract of one command with the input
-contract of the next. It is synchronous and runs no command, `run`, getter, or Zod parser. It
-returns one of three results:
-
-- `{ status: "compatible" }` when it proves that every value the upstream can send is accepted.
-- `{ status: "incompatible", reason, path, message }` when it proves that the upstream can send a
-  value the downstream rejects. `reason` is `missing-output`, `missing-input`, `framing`,
-  `empty-output`, or `schema`.
-- `{ status: "indeterminate", reason, path, message }` when it proves neither. `reason` is
-  `not-pipe-command`, `opaque-schema`, or `unproven`.
-
-The check is conservative. It reads Zod's definitions without running them, so refinements,
-transforms, coercion, codecs, and other checks it does not recognize give `indeterminate`, never
-`compatible`. Treat `indeterminate` as "not verified", not as a failure. Framing follows the wire
-format: `json` can feed `json` or `jsonLines`, `jsonLines` can feed only `jsonLines`, and a
-`pipe.json` output with `empty: true` cannot feed a `pipe.json` input, because empty input is a
-`HackshStdinError`.
+`checkPipe(upstream, downstream)` is a compile-time check that the output of one command fits the
+input of the next. It compares the types of the declared ends, so a pair that does not fit fails
+type checking. It returns nothing and does nothing at runtime.
 
 ```ts
 import { checkPipe, defineCommand } from "hacksh";
@@ -1112,16 +1098,35 @@ const cli = defineCommand({
   subCommands: { guard, "list-packages": listPackages, "only-public": onlyPublic, publish },
 });
 
-for (const [upstream, downstream] of [
-  [listPackages, onlyPublic],
-  [onlyPublic, publish],
-] as const) {
-  const result = checkPipe(upstream, downstream);
-  if (result.status !== "compatible") {
-    throw new Error(JSON.stringify(result));
-  }
-}
+checkPipe(listPackages, onlyPublic);
+checkPipe(onlyPublic, publish);
+
+// @ts-expect-error `publish` declares no output
+checkPipe(publish, onlyPublic);
 ```
+
+A pair fits when the upstream schema's `z.output` type is assignable to the downstream schema's
+`z.input` type and the framing matches: `json` can feed `json` or `jsonLines`, and `jsonLines` can
+feed only `jsonLines`. These are type errors:
+
+- a required downstream key that the upstream lacks or declares as optional
+- a key or value of a different type
+- `jsonLines` output into `json` input
+- an upstream without `output`, or a downstream without `input`
+- a command made by `defineCommand`, or a pipe command widened to `CommandDef`
+
+Extra upstream keys and missing downstream keys that are `optional` or have a `default` are
+accepted. As everywhere in TypeScript, an object that shares no key with a type whose keys are all
+optional is not assignable to it.
+
+The check sees only types. These mismatches appear when the pipe runs, where `input` and `emit`
+still validate every value:
+
+- value constraints such as `.min()` and `.refine()`
+- extra keys sent to a `z.strictObject`
+- input of `z.coerce` schemas, which is typed as `unknown`
+- a `pipe.json(S, { empty: true })` output that sends nothing
+- values JSON cannot represent, such as `Date` and `bigint`
 
 ## Output
 

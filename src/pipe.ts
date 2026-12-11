@@ -101,6 +101,13 @@ export type PipeCommandContext<S extends ArgsSchema, Data, Root, In, Out> = Base
   ([In] extends [PipeEnd] ? { input: PipeInput<In> } : {}) &
   ([Out] extends [PipeEnd] ? { emit: PipeEmit<Out> } : {});
 
+declare const pipeEnds: unique symbol;
+
+/** Type-level record of the ends a pipe command declares. Nothing exists at runtime. */
+export interface PipeEnds<In, Out> {
+  readonly [pipeEnds]?: { readonly input: In; readonly output: Out };
+}
+
 type PipeBody<
   S extends ArgsSchema,
   Children extends Record<string, AnyCommandDef>,
@@ -131,7 +138,7 @@ export interface DefinePipeCommand<Data> {
   ): NoInfer<
     DefinedCommand<S, Children, Data, BubbledRoot<RootSchema, Children>, Name> & {
       rootArgs: RootSchema;
-    }
+    } & PipeEnds<In, Out>
   >;
   <
     S extends ArgsSchema = EmptyArgs,
@@ -144,7 +151,7 @@ export interface DefinePipeCommand<Data> {
   ): NoInfer<
     DefinedCommand<S, Children, Data, BubbledRoot<undefined, Children>, Name> & {
       rootArgs?: undefined;
-    }
+    } & PipeEnds<In, Out>
   >;
 }
 

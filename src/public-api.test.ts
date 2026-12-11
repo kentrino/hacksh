@@ -46,9 +46,6 @@ import {
   type LoadedConfig,
   type ShowUsageOptions,
   type UsageOptionSummary,
-  type PipeCheckResult,
-  type PipeIncompatibleReason,
-  type PipeIndeterminateReason,
 } from "./index.ts";
 import type {
   AutocompleteOptions,
@@ -1303,7 +1300,7 @@ describe("public usage API", () => {
 });
 
 describe("public pipe check API", () => {
-  it("checks adjacent pipe commands and narrows on status", () => {
+  it("checks adjacent pipe commands at compile time", () => {
     const listPackages = definePipeCommand({
       name: "list-packages",
       output: pipe.jsonLines(z.object({ name: z.string().min(1), private: z.boolean() })),
@@ -1315,22 +1312,8 @@ describe("public pipe check API", () => {
       output: pipe.jsonLines(z.object({ name: z.string() })),
       run() {},
     });
-    const result: PipeCheckResult = checkPipe(listPackages, onlyPublic);
-    expect(result).toEqual({ status: "compatible" });
-    expect(checkPipe(onlyPublic, listPackages)).toMatchObject({
-      status: "incompatible",
-      reason: "missing-input",
-    });
-    expect(checkPipe(defineCommand({ name: "x", run() {} }), onlyPublic)).toMatchObject({
-      status: "indeterminate",
-      reason: "not-pipe-command",
-    });
-    if (result.status === "incompatible") {
-      expectTypeOf(result.reason).toEqualTypeOf<PipeIncompatibleReason>();
-    }
-    if (result.status === "indeterminate") {
-      expectTypeOf(result.reason).toEqualTypeOf<PipeIndeterminateReason>();
-      expectTypeOf(result.path).toEqualTypeOf<readonly (string | number)[]>();
-    }
+    expectTypeOf(checkPipe(listPackages, onlyPublic)).toEqualTypeOf<void>();
+    // @ts-expect-error list-packages declares no input
+    checkPipe(onlyPublic, listPackages);
   });
 });

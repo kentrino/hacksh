@@ -6,7 +6,7 @@
 2. **チャネルを型と実行時の両方で隔離する。** `run` のコンテキストから `output`・`stdin`・`prompt`・`showUsage` を外し、宣言に応じた `input` と `await emit(value)` だけを渡す。`run` の返り値は `defineCommand` と同じく終了コードのみにする。
 3. **専用 sink で背圧と下流切断を扱う。** 既定の `PrintQueue`・`consoleWriter`・`normalizeJson` を通さず、`PreparedOutput.stdout` へ直接書き込む専用経路を設ける。既存の `Output`・`OutputPrintEvent`・`HackshErrorKind`・`ExecFailureReason` の公開ユニオンは増やさない。
 4. **終了コードの写像は起動単位で制御する。** `runMain` / `runCommand` に `exitCodes` オプションを設け、コマンド解決前エラーや `prepareOutput` 失敗も含めて hook 仕様などに合わせられるようにする。
-5. **事前検査は 2 項の純粋関数 `checkPipe(upstream, downstream)` とする。** 包含証明と反例証明を分離した 3 値判定（`compatible` / `incompatible` / `indeterminate`）とし、副作用や getter を一切評価しない。
+5. **事前検査は型検査だけで行う 2 項関数 `checkPipe(upstream, downstream)` とする。** 宣言した端の型を定義の返り値型に記録し、上流と下流の食い違いをコンパイルエラーにする。実行時には何もしない。
 
 ---
 
@@ -90,18 +90,14 @@ const publish = definePipeCommand({
 ```ts
 const cli = defineCommand({
   name: "agent-tools",
-  subCommands: { guard, listPackages, onlyPublic, publish },
+  subCommands: { guard, "list-packages": listPackages, "only-public": onlyPublic, publish },
 });
 
-for (const [upstream, downstream] of [
-  [listPackages, onlyPublic],
-  [onlyPublic, publish],
-] as const) {
-  const result = checkPipe(upstream, downstream);
-  if (result.status !== "compatible") {
-    throw new Error(JSON.stringify(result));
-  }
-}
+checkPipe(listPackages, onlyPublic);
+checkPipe(onlyPublic, publish);
+
+// @ts-expect-error publish は output を宣言していない
+checkPipe(publish, onlyPublic);
 ```
 
 ---
@@ -228,45 +224,55 @@ type ExitCodeOverrides = Partial<
 ## 6. 事前検査 API（`checkPipe`）
 
 ```ts
-const result = checkPipe(upstream, downstream);
-// result.status: "compatible" | "incompatible" | "indeterminate"
+export function checkPipe<Up extends AnyCommandDef, Down extends AnyCommandDef>(
+  upstream: Up,
+  downstream: Down & PipeMismatch<Up, Down>,
+): void;
 ```
 
-- 隣接する 2 コマンドを受け取る同期の純粋関数とする。`run`、副作用のある処理、Zod の検証関数や getter は一切実行しない。
-- `definePipeCommand` で作られていない通常コマンドが渡された場合は `indeterminate` とする。
+- `PipeMismatch` は、適合すれば `unknown`、しなければ `{ error: "..." }` になる。適合しない組は第 2 引数の型エラーになり、`error` の文字列リテラルが理由を示す。
+- 実行時には何もしない。スキーマの解析も、結果オブジェクトの生成も行わない。
+- 実行時の入出力検証（`ctx.input` / `emit`）は、この検査の有無にかかわらず行う。
 
-### 6.1 3 値判定の原則（包含証明と反例証明の分離）
+### 6.1 端の型の記録
 
-- **`compatible`**: 上流が送りうるすべての値を下流が受理すると証明できた場合のみ返す。
-- **`incompatible`**: 下流が拒否する値を上流が実際に送出しうると証明できた場合のみ返す。
-- **`indeterminate`**: 上記のどちらも証明できない場合はすべて `indeterminate` とする。
+```ts
+declare const pipeEnds: unique symbol;
+
+export interface PipeEnds<In, Out> {
+  readonly [pipeEnds]?: { readonly input: In; readonly output: Out };
+}
+```
+
+- `definePipeCommand` / `definePipeCommandWith<Data>()` の返り値型に `PipeEnds<In, Out>` を交差させる。省略した端は `undefined` として記録する。
+- 型だけの記録とし、実行時のプロパティは足さない。省略可能なプロパティなので、返り値は引き続き `CommandDef`・`NamedCommandDef`・`RootCommandDef` に代入できる。`CommandDef` などへ広げた値からは端の型が失われ、通常コマンドとして扱われる。
+- `PipeEnds` は公開する。利用側が `declaration: true` でコマンドを export するとき、推論された型の名前を宣言ファイルに書けるようにするためである。
 
 ### 6.2 フレーミングと端の規則
 
-- 端の欠落（上流に出力がない、下流に入力がない）は `incompatible`。
+- 上流に `output` がない、下流に `input` がない、どちらかが `definePipeCommand` で作られていない場合は型エラーとする。
 - フレーミングの対応:
   - `json` → `json`: 可
   - `jsonLines` → `jsonLines`: 可
   - `json` → `jsonLines`: 可（1 行コンパクト JSON は 1 件の JSON Lines として受理できる）
-  - `jsonLines` → `json`: `incompatible`
-- `pipe.json(S, { empty: true })` の上流から `pipe.json` 入力の下流へは `incompatible`（空入力は `HackshStdinError(reason: "empty")` で失敗するため）。
+  - `jsonLines` → `json`: 型エラー
+- コマンドの型がユニオンの場合は、すべての組み合わせが適合するときだけ通す。
 
-### 6.3 スキーマ比較と Zod 内省の規則
+### 6.3 スキーマの適合条件
 
-- **オブジェクトの意味論**:
-  - `strip` の上流は、宣言されたキーのみを送出する閉じたオブジェクトとして扱う。
-  - 余剰キーを出しうる開いたオブジェクトは `loose` と `catchall` のみとする。
-  - `default` は下流の入力側でのみ「キー省略可」として扱い、`def.defaultValue` は読まない。
-- **check の扱い（ホワイトリスト方式）**:
-  - 上流側の check を無視してよいのは **包含証明（`compatible`）** のときに限る。上流に `refine` 等がある場合にそれを無視して作った反例では `incompatible` にしない（`indeterminate` とする）。
-  - 下流側の組み込み check は、既知の check 名のホワイトリストに載っており、かつ上流に境界値・`inclusive` 等が一致する同等の制約がある場合のみ証明済みとする。
-  - `z.int()`（`def.format === "safeint"`）と `z.number().int()`（`number_format` check）など、同じ制約の複数表現は比較前に正規化する。
-  - `custom`（`refine` / `superRefine` / 関数 `check()`）、`overwrite`（`trim` / `toLowerCase` 等）、未知の check 名、`transform`、`coerce`、codec はすべて `indeterminate` とする。
-  - 同一スキーマ参照であることだけを理由にした短絡判定は行わない（下流に `custom` check がある場合は `indeterminate`）。
-- **shape の 2 形対応と循環停止**:
-  - `zod@4` の `z.object` は未評価時に `def.shape` が getter（`desc.get.raw` を保持）であり、1 度 `safeParse` を通すと値プロパティに置き換わる。
-  - `Object.getOwnPropertyDescriptor(def, "shape")` で accessor 形と値形の両方に対応する。accessor の場合は `raw` の各キーをプロパティ記述子で調べ、未評価の getter キーや `raw` のない accessor は getter を実行せずに `indeterminate` とする。
-  - どちらの形でも訪問済み集合（`visited`）で循環を停止する。
+- `[z.output<上流の出力スキーマ>] extends [z.input<下流の入力スキーマ>]` を条件とする。`default`・`optional`・`union`・`lazy`・`transform` の扱いは TypeScript と Zod の型に任せ、独自の規則を持たない。
+- 下流の必須キーの欠落、型の不一致、上流で optional かつ下流で必須のキーは型エラーになる。上流の余分なキー、下流の `default` / `optional` キーの欠落は型エラーにならない。
+- 代入可能性は TypeScript の規則に従う。下流のキーがすべて省略可能で、上流と共通するキーが 1 つもない場合は、TypeScript の weak type 検査により型エラーになる。
+
+### 6.4 型では見つからないもの
+
+次の食い違いは型に現れないため、実行時の検証で検出する。
+
+- `.min()` や `refine` などの値の制約
+- `strictObject` への余分なキー
+- `z.coerce` の入力（型は `unknown`）
+- `pipe.json(S, { empty: true })` の無出力（下流の `pipe.json` では `HackshStdinError(reason: "empty")` になる）
+- `Date` や `bigint` など JSON にできない型
 
 ---
 
@@ -277,8 +283,8 @@ const result = checkPipe(upstream, downstream);
 - `describeCommandTree` / `CommandTreeNode` と `--help` での入出力契約公開（フレーミング種別、スキーマ、JSON Schema 出力）。
 - 親コマンドの `run` が既定 stdout の `ctx.showUsage()` を呼ぶ既存パターンの変更。
 - `console.log`・`process.stdout.write` の直書きや依存ライブラリによる stdout 出力のサンドボックス化。
-- 出力側で wire 表現へ変換する Zod codec（encode 方向）。codec を含むスキーマは `indeterminate` とする。
-- `checkPipe` の型レベル版、3 段以上を一括で検査する API、結果を人間向けに描画する `render*` 関数。
+- 出力側で wire 表現へ変換する Zod codec（encode 方向）。
+- Zod スキーマを実行時に解析する接続検査と、3 段以上を一括で検査する API。
 - コマンド単位の終了コード上書き（1 つの CLI に hook と人間向けコマンドが同居する場合は別エントリに分けて回避する）。
 - stdout と stderr が両方 TTY のときの `wait` フレーム描画と pipe 出力の表示調停。
 - Zod `^4.0.0` の複数マイナー版に対する内部表現互換テスト行列の整備（実測は `4.6.7` 基準のため、実装時に検証・拡張する）。

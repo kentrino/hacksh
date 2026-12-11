@@ -52,14 +52,10 @@ export type {
 export { definePipeCommand, definePipeCommandWith, pipe } from "./pipe.ts";
 export { checkPipe } from "./pipe-check.ts";
 export type {
-  PipeCheckResult,
-  PipeIncompatibleReason,
-  PipeIndeterminateReason,
-} from "./pipe-check.ts";
-export type {
   DefinePipeCommand,
   PipeCommandContext,
   PipeEnd,
+  PipeEnds,
   PipeJson,
   PipeJsonLines,
 } from "./pipe.ts";

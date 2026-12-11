@@ -14,7 +14,7 @@ hacksh のコマンドが機械とデータをやり取りする場面は 2 つ�
 
 hook では終了コードにも意味がある。hacksh 自身は usage・validation エラーを exit 2 にするので、hook の設定ミスが「ブロック」と解釈される。逆に stdin の JSON 不正は exit 1 になり、セキュリティ用の hook が素通しになる。
 
-解決後は、`definePipeCommand`（および `definePipeCommandWith<Data>()`）で入力と出力の形（`pipe.json` / `pipe.jsonLines`）を Zod スキーマで宣言できる。`run` は検証済みの `ctx.input` と検証・背圧付きの `await ctx.emit(value)` だけを受け取り、従来どおり終了コードのみを返す。stdout を汚す API はコンテキストから除外され、起動単位の `exitCodes` でエラー種別ごとの終了コードを制御できる。コマンド同士の接続は実行前に `checkPipe(upstream, downstream)` で検査できる。
+解決後は、`definePipeCommand`（および `definePipeCommandWith<Data>()`）で入力と出力の形（`pipe.json` / `pipe.jsonLines`）を Zod スキーマで宣言できる。`run` は検証済みの `ctx.input` と検証・背圧付きの `await ctx.emit(value)` だけを受け取り、従来どおり終了コードのみを返す。stdout を汚す API はコンテキストから除外され、起動単位の `exitCodes` でエラー種別ごとの終了コードを制御できる。コマンド同士の接続は `checkPipe(upstream, downstream)` と書いておけば、フィールド名・型・フレーミングの食い違いが型検査でコンパイルエラーになる。
 
 [Design](./designs.md)
 
@@ -22,8 +22,8 @@ hook では終了コードにも意味がある。hacksh 自身は usage・valid
 
 - Unix パイプは通常の標準入出力（JSON / JSON Lines）のまま使い、独自のトランスポートを持ち込まない。
 - 他のツールから流れてきたデータは、受信時に Zod スキーマで検証する。
-- 任意の Zod `transform` や `refine` まで静的に完全判定しようとはしない。包含・反例を証明できる範囲だけを断定し、判定できない部分は `indeterminate` とする。
-- 事前検査では `run`、副作用のある処理、Zod の検証関数や getter（`def.defaultValue`・再帰 getter 等）を実行しない。
+- 事前検査は TypeScript の型検査だけで行い、実行時に Zod スキーマを解析しない。適合の判断は TypeScript と Zod の型に任せ、独自の規則を持たない。
+- 型に現れない食い違い（値の制約など）は事前検査の対象にせず、実行時の入出力検証で検出する。
 - 既存の `defineCommand` で書いたコマンドの挙動と出力、および既存の公開ユニオン（`HackshErrorKind`・`ExecFailureReason`・`OutputPrintEvent`）は変えない。
 
 # Decisions
@@ -36,7 +36,7 @@ hook では終了コードにも意味がある。hacksh 自身は usage・valid
 - **下流切断（EPIPE）**: `executeCommand` 内で派生 `AbortSignal` を作り、外部中断でない場合に限り切断を処理する。`json` 出力が未送達なら `run` が 0 / `undefined` を返しても `HackshPipeError`（`reason: "disconnected"`）として失敗させ（明示的非ゼロは保持）、`jsonLines` が切断で打ち切られた場合は exit 0 とする。
 - **終了コード写像**: コマンド単位ではなく起動単位（`runMain` / `runCommand`）の `exitCodes`（`"usage" | "stdin" | "pipe" | "error" | "unexpected"`）で制御し、コマンド解決前エラーや `prepareOutput` 失敗も含めて写像する。
 - **テスト観測**: `TestCommandResult` に `records?: readonly unknown[]` を追加し、sink が書き込み成功した wire 値を `CommandOutcome` 経由で返す（通常コマンドでは `undefined`）。
-- **事前検査**: `checkPipe(upstream, downstream)` の 2 項関数とし、`compatible` / `incompatible` / `indeterminate` の 3 値で判定する。包含証明と反例証明を分離し、check はホワイトリスト方式、shape は accessor（`raw`）と値の両形に対応する。
+- **事前検査**: `checkPipe(upstream, downstream)` の 2 項関数とし、型だけで判定する。`definePipeCommand` の返り値型に端の型を `PipeEnds<In, Out>` として記録し、上流の `z.output` が下流の `z.input` に代入できない組と、`jsonLines` → `json` の組をコンパイルエラーにする。実行時には何もせず、結果も返さない。
 
 # Acceptance Criteria
 
@@ -48,8 +48,10 @@ hook では終了コードにも意味がある。hacksh 自身は usage・valid
 - イベント対応 stream への書き込みでは背圧（`'drain'`）を待ち、下流切断（EPIPE）時に `json` 未送達は `pipe` 失敗（明示的非ゼロは保持）、`jsonLines` の打ち切りは exit 0 として処理される。外部 `AbortSignal` による中断や切断と無関係な業務エラーは上書きしない。
 - `runMain` / `runCommand` の `exitCodes` でエラー種別ごとの終了コードを制御でき、コマンド解決前エラーや `prepareOutput` 失敗にも適用される。`HackshExitError`・`cancelled`・signal 中断は写像対象外とし、範囲外指定は `TypeError` にする。
 - `runTestCommand` の `records` で送出済みの wire 値を検証でき、失敗した書き込みは含まれず、通常コマンドでは `undefined` になる。
-- `checkPipe(upstream, downstream)` が、包含を証明できる場合のみ `compatible`、送出可能な反例を証明できる場合のみ `incompatible`、それ以外（`custom`・`overwrite`・未知 check・`transform`・`coerce`・codec・未評価 getter・未宣言コマンド等）を `indeterminate` として報告する。
-- `checkPipe` は `run`、副作用のある処理、Zod の検証関数や getter を呼ばない。
+- `checkPipe(upstream, downstream)` は、下流の必須キーの欠落、型の不一致、上流 optional から下流必須への接続、`jsonLines` → `json`、上流の `output` の欠落、下流の `input` の欠落、`defineCommand` で作ったコマンドを、理由の読める型エラーにする。
+- `checkPipe` は、上流の余分なキー、下流の `default` / `optional` キーの欠落、同じ `union` や `lazy` どうしの接続を型エラーにしない。
+- `definePipeCommandWith<Data>()` や `rootArgs` を使った定義でも `checkPipe` が同じように働き、公開された型定義（`dist/index.d.ts`）からも検査できる。
+- `checkPipe` は実行時に何もしない。型では見つからない食い違いは README に明記し、実行時の検証で検出する。
 - `defineCommand` で書いたコマンドの挙動・出力および既存の公開エラー・イベントユニオンは変わらない。
 
 # Reuse and Boundaries
@@ -69,14 +71,13 @@ hook では終了コードにも意味がある。hacksh 自身は usage・valid
 - **Zod issue の変換**: `stdinIssues()`（`src/stdin.ts`）の `$ZodIssue` → `{ message, path, code }` 変換を共有し、`HackshPipeError.issues` を `StdinIssue` と同じ形にする。
 - **コンテキスト組み立て**: `executeCommand` の `context` リテラルを、共通部（`args`・`rootArgs`・`data`・`logger`・`wait`・`exec`・`signal`・`paths`）と通常コマンド専用部（`output`・`stdin`・`prompt`・`showUsage`）に分ける。pipe 側は共通部に `input` / `emit` を足す。
 - **`PreparedOutput.stdout`**: 現状 `options.stdout ?? process.stdout` は `prepareOutput` と `selectOutputPrinter` で別々に解決され、保持されていない。`prepareOutput` で 1 回解決して保持し、sink と TTY 判定で共用する。
-- **Zod 内省の基礎部品**: `definition()`・`innerSchema()`・`checkKind()`・`METADATA_CHECKS`（`src/schema.ts`）は getter を踏まないので `checkPipe` と共有できる。`z.int()`（def 上）と `.int()`（`def.checks`）の二重表現は `hasValidatingChecks` が既に扱っており、正規化の出発点になる。
-- **契約メタデータの読み取り口**: 契約を読む内部関数を 1 つにし、`executeCommand` と `checkPipe` が同じものを使う。0008 系の `describeCommandTree` での契約公開や 0043 のドキュメント生成も、将来この関数を読む。
+- **契約メタデータの読み取り口**: 契約を読む内部関数を 1 つにし、`executeCommand` が使う。`checkPipe` は型だけを見るので使わない。0008 系の `describeCommandTree` での契約公開や 0043 のドキュメント生成も、将来この関数を読む。
 
 ## 共通化しない
 
 - **直列化**: `normalizeJson`（`src/serialization.ts`）は「例外を出さず損失ありで丸める」表示用で、厳格直列化は「非 JSON 値を拒否する」契約用。方針が逆なのでオプションで統合せず、別関数にする。
 - **出力経路**: pipe のレコードを `PrintEvent` / `Printer` / `PrintQueue` に載せない。載せると `OutputPrintEvent` が変わり、fire-and-forget のキューでは背圧も効かない。sink は `Printer` と並ぶ別経路にし、共有するのは終了時の失敗回収のタイミングだけにする。
-- **shape の読み取り**: `schemaShape`・`readInputShape`・`omitPositionals`・`describeCommand` は `def.shape` を直接読み、未評価の getter を実行する。`checkPipe` はこれらを呼ばず、プロパティ記述子ベースの専用読み取りを持つ。逆に、引数解析側を記述子ベースに寄せることもしない。
+- **Zod 内省**: `src/schema.ts` の内省は引数解析用にとどめる。`checkPipe` はスキーマを実行時に読まず、`zod/v4/core` の `input` / `output` 型だけを使う。
 - **`validateCommand`**: `args` 用の検査（`validateArgsSchema`、positionals の規則）を `input` / `output` のスキーマに適用しない。
 - **stream アダプタ**: `readChunks`（`src/stdin.ts`）の listener 着脱は同じ書き方にとどめ、読み取りと書き込みを 1 つの抽象にしない。
 - **`TerminalLock`**: sink は端末を占有しないのでロックを取らない。`exec` の拒否が `TerminalLock` 取得前にあるのもそのため。
@@ -89,7 +90,7 @@ hook では終了コードにも意味がある。hacksh 自身は usage・valid
 - **0006（共通フック）**: pipe の入力準備と sink 終了待ちは `executeCommand` 内の `run` 前後処理になる。0006 を再開するときは、フックがこの内側か外側かを決める必要がある。
 - **0046（フライトレコーダ）**: `records` の内部収集フックは、記録対象に `emit` を含めるときの取り出し口になる。
 - **0065（`stdout: "print"` の命名）**: `exec` の保護設計（[Design](./designs.md) 4.4）は `"print"` を代替として案内するので、改名時はエラーメッセージと文書が追従対象になる。
-- **0004（遅延定義）**: `checkPipe` は定義が同期で手元にある前提。遅延読み込みの子は、解決済みの定義を渡す形に限る。
+- **0004（遅延定義）**: `checkPipe` は `definePipeCommand` の返り値型を見る。遅延読み込みの子は、解決済みの定義を渡す形に限る。
 
 # Related Files
 
@@ -101,7 +102,9 @@ hook では終了コードにも意味がある。hacksh 自身は usage・valid
 - `src/pretty.ts` — 既定 Printer の `consoleWriter` と `PrintQueue`
 - `src/errors.ts` — `HackshError`、`HackshErrorKind`、`HackshExitError`、`HackshStdinError`、`HackshErrorSummary`
 - `src/exec.ts` — `ExecOptions`、`ExecContext`、`ExecFailureReason`
-- `src/schema.ts` — Zod スキーマの内省
+- `src/schema.ts` — 引数解析用の Zod スキーマの内省
+- `src/pipe.ts` — `definePipeCommand`、`PipeEnds`
+- `src/pipe-check.ts` — `checkPipe`
 - `src/testing.ts` — `runTestCommand`、`TestCommandResult`、`createStubExec`
 - `docs/issues/closed/0008-machine-readable-definition/issue.md`
 - `docs/issues/closed/0036-context-stdin/issue.md`

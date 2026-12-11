@@ -54,9 +54,9 @@ export interface Positionals {
   readonly rest: Positional | undefined;
 }
 
-export type ZodDef = Record<string, unknown> & { type: string };
+type ZodDef = Record<string, unknown> & { type: string };
 
-export function definition(schema: $ZodType): ZodDef {
+function definition(schema: $ZodType): ZodDef {
   return schema._zod.def as ZodDef;
 }
 
@@ -331,9 +331,9 @@ export interface InputShape {
   readonly opaque: boolean;
 }
 
-export const METADATA_CHECKS: ReadonlySet<string> = new Set(["describe", "meta"]);
+const METADATA_CHECKS = new Set(["describe", "meta"]);
 
-export function checkKind(check: unknown): string | undefined {
+function checkKind(check: unknown): string | undefined {
   if (typeof check !== "object" || check === null) return undefined;
   const kind = (check as { _zod?: { def?: { check?: unknown } } })._zod?.def?.check;
   return typeof kind === "string" ? kind : undefined;
