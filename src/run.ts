@@ -4,7 +4,10 @@ import {
   assertValidCommandName,
   findSubcommand,
   type AnyCommandDef,
+  type BaseCommandContext,
+  type CommandContext,
   type CommandDef,
+  type RawArgs,
   type RootCommandDef,
   type ResolvedRootNamedArgs,
 } from "./command.ts";
@@ -21,6 +24,7 @@ import {
 } from "./errors.ts";
 import { commandErrorExitCode, reportCommandError } from "./command-error.ts";
 import { createOutput } from "./command-output.ts";
+import { assertExitCode } from "./exit-code.ts";
 import { createExec, runWithExecContext, type Exec, type ExecContext } from "./exec.ts";
 import {
   combinePrinters,
@@ -44,6 +48,7 @@ import {
   type NonInteractiveReason,
   type PrintQueue,
   type TerminalInput,
+  type TerminalOutput,
 } from "./printer.ts";
 import { PromptController, type Prompter } from "./prompts.ts";
 import { POSITIONALS_KEY, readPositionals, schemaShape } from "./schema.ts";
@@ -349,17 +354,11 @@ async function executeCommand<Data>(
     blocksInheritedStdin: () => stdin.blocksInheritedStdin,
     signal,
   };
-  let resolvedPaths: ReturnType<typeof resolveAppPaths> | undefined;
-  const context = {
+  const base = createBaseContext({
+    root,
     command: resolved.command,
     commandPath,
-    renderUsage: () => renderUsage(root, { commandPath }),
-    showUsage: (options?: { printer?: Printer; stream?: "stdout" | "stderr" }) =>
-      showUsage(root, {
-        commandPath,
-        printer: options?.printer ?? printer,
-        ...(options?.stream === undefined ? {} : { stream: options.stream }),
-      }),
+    category,
     args: parsed.args,
     rootArgs,
     rawArgs: {
@@ -367,8 +366,23 @@ async function executeCommand<Data>(
       unknown: parsed.extraArgs,
       passthrough: parsed.passthrough,
     },
+    output,
+    execContext,
+    ...(hooks?.exec === undefined ? {} : { exec: hooks.exec }),
+    signal,
+    data,
+    env: argEnv,
+    location,
+  });
+  // Assign onto `base` rather than spreading it, so the lazy `paths` getter survives.
+  const context: CommandContext<ArgsSchema, Data> = Object.assign(base, {
+    showUsage: (options?: { printer?: Printer; stream?: "stdout" | "stderr" }) =>
+      showUsage(root, {
+        commandPath,
+        printer: options?.printer ?? printer,
+        ...(options?.stream === undefined ? {} : { stream: options.stream }),
+      }),
     output: createOutput(printer),
-    logger: createLogger(printer, category),
     prompt:
       hooks?.prompt ??
       new PromptController({
@@ -381,26 +395,8 @@ async function executeCommand<Data>(
         terminal: output.terminal,
         signal,
       }),
-    wait: createWait({
-      interactive: output.interactive,
-      print: (event) => output.printChecked(event),
-      terminal: output.terminal,
-      signal,
-    }),
-    exec: hooks?.exec ?? createExec(execContext),
     stdin,
-    signal,
-    data,
-    get paths() {
-      resolvedPaths ??= resolveAppPaths({
-        name: root.name!,
-        env: argEnv,
-        homeDir: location.homeDir,
-        platform: location.platform,
-      });
-      return resolvedPaths;
-    },
-  };
+  });
   let result: number | void;
   try {
     result = await runWithExecContext(execContext, () => resolved.command.run?.(context));
@@ -411,10 +407,60 @@ async function executeCommand<Data>(
     throw error;
   }
   if (result === undefined) return 0;
-  if (typeof result !== "number" || !Number.isInteger(result) || result < 0 || result > 255) {
-    throw new TypeError("Exit code must be an integer from 0 to 255");
-  }
-  return result;
+  return assertExitCode(result);
+}
+
+interface BaseContextParts<Data> {
+  root: AnyCommandDef;
+  command: AnyCommandDef;
+  commandPath: readonly string[];
+  category: readonly string[];
+  args: BaseCommandContext<ArgsSchema>["args"];
+  rootArgs: unknown;
+  rawArgs: RawArgs;
+  output: PreparedOutput;
+  execContext: ExecContext;
+  /** Replaces the `exec` built from `execContext`. */
+  exec?: Exec;
+  signal: AbortSignal;
+  data: Data;
+  env: Readonly<Record<string, string | undefined>>;
+  location: ConfigRunOptions;
+}
+
+/** Build the context fields every command kind shares; never creates stdin, prompt, or output. */
+function createBaseContext<Data>(
+  parts: BaseContextParts<Data>,
+): BaseCommandContext<ArgsSchema, Data> {
+  const { root, commandPath, output, signal, location } = parts;
+  let resolvedPaths: ReturnType<typeof resolveAppPaths> | undefined;
+  return {
+    command: parts.command,
+    commandPath,
+    renderUsage: () => renderUsage(root, { commandPath }),
+    args: parts.args,
+    rootArgs: parts.rootArgs,
+    rawArgs: parts.rawArgs,
+    logger: createLogger(output.printer, parts.category),
+    wait: createWait({
+      interactive: output.interactive,
+      print: (event) => output.printChecked(event),
+      terminal: output.terminal,
+      signal,
+    }),
+    exec: parts.exec ?? createExec(parts.execContext),
+    signal,
+    data: parts.data,
+    get paths() {
+      resolvedPaths ??= resolveAppPaths({
+        name: root.name!,
+        env: parts.env,
+        homeDir: location.homeDir,
+        platform: location.platform,
+      });
+      return resolvedPaths;
+    },
+  };
 }
 
 type DataOption<Data> = unknown extends Data
@@ -558,6 +604,7 @@ interface PreparedOutput extends PrintQueue {
   interactive: boolean;
   nonInteractiveReason?: NonInteractiveReason;
   input: TerminalInput;
+  stdout: TerminalOutput;
   terminal: TerminalLock;
   setCategory(category: readonly string[]): void;
 }
@@ -569,10 +616,11 @@ function prepareOutput(
 ): PreparedOutput {
   const envPrefix = commandEnvPrefix(root.name);
   const input = options.stdin ?? process.stdin;
+  const stdout = options.stdout ?? process.stdout;
   const mode = resolveTerminalMode({
     env,
     stdinIsTTY: input.isTTY,
-    stdoutIsTTY: (options.stdout ?? process.stdout).isTTY,
+    stdoutIsTTY: stdout.isTTY,
     stderrIsTTY: (options.stderr ?? process.stderr).isTTY,
   });
   const logLevel = resolveLogLevel(root, options.logLevel, env, envPrefix);
@@ -619,6 +667,7 @@ function prepareOutput(
       ? {}
       : { nonInteractiveReason: mode.nonInteractiveReason }),
     input,
+    stdout,
     terminal: new TerminalLock(),
     setCategory(category) {
       runInfo = { ...runInfo, category };
