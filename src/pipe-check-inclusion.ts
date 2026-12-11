@@ -1,7 +1,7 @@
 import type { $ZodType } from "zod/v4/core";
 import { judge, judgeAbsent, preview, type UnknownReason } from "./pipe-check-counter.ts";
 import {
-  hasDefault,
+  missingUnderOptional,
   Opaque,
   viewOf,
   type ArrayView,
@@ -43,7 +43,7 @@ function flattenOutput(schema: $ZodType, out: (BaseView | Opaque)[]): boolean {
   switch (view.kind) {
     case "optional": {
       const innerUndefined = flattenOutput(view.inner, out);
-      return hasDefault(view.inner) ? innerUndefined : true;
+      return missingUnderOptional(view.inner) === "filled" ? innerUndefined : true;
     }
     case "default":
       out.push(new Opaque("upstream `default` value is not inspected"));

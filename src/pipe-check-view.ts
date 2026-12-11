@@ -645,12 +645,27 @@ export function viewOf(schema: $ZodType): View {
   }
 }
 
-/** Whether `schema` fills a missing value through `default` or `prefault` under its wrappers. */
-export function hasDefault(schema: $ZodType): boolean {
+/**
+ * What Zod outputs for a missing value under `optional`, which passes it to `schema`.
+ * `filled`: a `default` under `nullable` and `readonly` always outputs a value.
+ * `absent`: no `default` or `prefault` is reachable, so the value stays missing.
+ * `unknown`: a `prefault` value is parsed by its inner type and is not read; if that parse
+ * fails, `optional` outputs `undefined`. A union or opaque schema may hide a `default`.
+ */
+export function missingUnderOptional(schema: $ZodType): "filled" | "absent" | "unknown" {
   const view = viewOf(schema);
-  if (view.kind === "default" || view.kind === "prefault") return true;
-  if (view.kind === "optional" || view.kind === "nullable" || view.kind === "readonly") {
-    return hasDefault(view.inner);
+  switch (view.kind) {
+    case "default":
+      return "filled";
+    case "prefault":
+    case "union":
+    case "opaque":
+      return "unknown";
+    case "optional":
+    case "nullable":
+    case "readonly":
+      return missingUnderOptional(view.inner);
+    default:
+      return "absent";
   }
-  return false;
 }

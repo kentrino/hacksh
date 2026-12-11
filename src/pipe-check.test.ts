@@ -255,6 +255,27 @@ describe("checkPipe schema comparison", () => {
         z.object({ a: z.number().multipleOf(5) }),
       ),
     ).toBe("indeterminate/unproven");
+    // A `prefault` value that fails the inner type makes `optional` output `undefined`.
+    expect(
+      status(
+        z.object({ a: z.string().min(5).prefault("x").optional() }),
+        z.object({ a: z.string() }),
+      ),
+    ).not.toBe("compatible");
+    expect(
+      status(
+        z.object({ a: z.string().min(5).prefault("x").nullable().optional() }),
+        z.object({ a: z.string().nullable() }),
+      ),
+    ).not.toBe("compatible");
+    // A default under a union, `lazy`, or `pipe` may still fill the key in.
+    for (const a of [
+      z.union([z.string().default("x"), z.string().min(3)]).optional(),
+      z.lazy(() => z.string().default("x")).optional(),
+      z.string().default("x").pipe(z.string()).optional(),
+    ]) {
+      expect(status(z.object({ a }), z.object({ a: z.string() }))).toMatch(/^indeterminate\//);
+    }
   });
 
   it("lets a downstream default or optional key be omitted", () => {
@@ -548,6 +569,8 @@ describe("checkPipe soundness against Zod", () => {
     z.object({ a: z.string().transform(() => undefined) }),
     z.object({ a: z.unknown() }),
     z.object({ a: z.string().default("x").optional() }),
+    z.object({ a: z.string().min(5).prefault("x").optional() }),
+    z.object({ a: z.union([z.string().default("x"), z.number()]).optional() }),
     z.object({ a: z.string().min(5).prefault("x") }),
     z.object({ n: z.number().positive().prefault(0) }),
     z.object({ a: z.string().optional().prefault("x") }),

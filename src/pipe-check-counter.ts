@@ -1,6 +1,6 @@
 import type { $ZodType } from "zod/v4/core";
 import {
-  hasDefault,
+  missingUnderOptional,
   viewOf,
   type BaseView,
   type JsonPrimitive,
@@ -255,9 +255,16 @@ export function judgeAbsent(schema: $ZodType, path: Path): Judgement {
   const view = viewOf(schema);
   let result: Judgement;
   switch (view.kind) {
-    case "optional":
-      result = hasDefault(view.inner) ? ACCEPT_CHANGED : ACCEPT;
+    case "optional": {
+      const missing = missingUnderOptional(view.inner);
+      result =
+        missing === "filled"
+          ? ACCEPT_CHANGED
+          : missing === "absent"
+            ? ACCEPT
+            : unknown("unproven", path, "a missing optional key may or may not be filled in");
       break;
+    }
     case "default":
       result = ACCEPT_CHANGED;
       break;
