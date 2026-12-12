@@ -21,6 +21,8 @@ interactive input with `prompt`.
   - [Structured logging](#structured-logging)
   - [Interactive input](#interactive-input)
   - [Cancellation and exit status](#cancellation-and-exit-status)
+- [Pipe commands](#pipe-commands)
+  - [Check a pipe before running it](#check-a-pipe-before-running-it)
 - [Output](#output)
 - [Programmatic API and errors](#programmatic-api-and-errors)
   - [Entry points](#entry-points)
@@ -977,6 +979,155 @@ does not receive these errors. The stack follows as a `debug` log record with th
 its `error` property, so the default `info` level hides it. Set `<CLI_NAME>_LOG_LEVEL=debug`, pass
 `logLevel: "debug"`, or write a log file to see it. `runCommand` still rejects with these values.
 
+## Pipe commands
+
+A command that reads JSON from stdin or writes JSON to stdout declares that contract with
+`definePipeCommand`, so a pipe such as `list-packages | only-public | publish` stays typed and
+protected. `definePipeCommand` and `definePipeCommandWith<Data>()` take the same options as
+`defineCommand` and `defineCommandWith<Data>()`, plus `input` and `output` descriptors. Omit an
+end the command does not use.
+
+- `pipe.json(schema, { empty?: boolean })` is one JSON value.
+- `pipe.jsonLines(schema)` is one compact JSON value per line.
+
+The result is an ordinary command. It fits in `subCommands` and works with `runCommand`, `runMain`,
+and `runTestCommand`. A parent's pipe contract is not inherited by its children.
+
+The `run` context drops `output`, `stdin`, `prompt`, and `showUsage`, so nothing else writes to
+stdout or reads stdin. The other members stay. The context gains `input` when the command declares
+one and `emit` when it declares an output. `run` still returns only an exit code.
+
+| Declaration         | `input`                                               | `emit(value)`                  |
+| ------------------- | ----------------------------------------------------- | ------------------------------ |
+| omitted             | absent; stdin is never read                           | absent                         |
+| `pipe.json(S)`      | the validated `z.output<S>`, read before `run` starts | validates and writes one value |
+| `pipe.jsonLines(S)` | `AsyncIterable<z.output<S>>`, validated line by line  | validates and writes one line  |
+
+`emit` returns a promise: await it so a slow reader applies backpressure. It validates the value
+with the schema, then serializes it strictly. Finite numbers, strings, booleans, `null`, dense
+arrays, and plain objects are allowed, and object keys whose value is `undefined` are omitted.
+`bigint`, `Date`, non-finite numbers, getters, `toJSON`, and cycles are rejected. A rejected value
+is never written. A command that declares `pipe.json` output must `emit` exactly once before it
+exits with 0, or at most once when it sets `empty: true`. A non-zero exit may emit nothing.
+
+```ts
+import { z } from "zod";
+import { definePipeCommand, pipe, runMain } from "hacksh";
+
+const guard = definePipeCommand({
+  name: "guard",
+  input: pipe.json(HookInput),
+  output: pipe.json(HookResponse, { empty: true }),
+  args: z.object({ strict: z.boolean().optional() }),
+  async run({ input, emit, args, logger }) {
+    const verdict = evaluatePolicy(input, args.strict);
+    if (verdict.allow) return 0; // empty: true allows a silent success
+    logger.warn(verdict.reason); // stderr
+    await emit({ decision: "block", reason: verdict.reason });
+    return 2;
+  },
+});
+
+await runMain(guard, {
+  exitCodes: { usage: 1, stdin: 2, pipe: 2, error: 1, unexpected: 2 },
+});
+```
+
+A command that only produces, filters, or consumes records uses `pipe.jsonLines` on one or both
+ends.
+
+```ts
+const listPackages = definePipeCommand({
+  name: "list-packages",
+  output: pipe.jsonLines(PackageSchema),
+  async run({ emit, logger, signal }) {
+    for await (const pkg of scanPackages({ signal })) {
+      logger.info(`found ${pkg.name}`); // stderr
+      await emit(pkg);
+    }
+  },
+});
+
+const onlyPublic = definePipeCommand({
+  name: "only-public",
+  input: pipe.jsonLines(PackageSchema),
+  output: pipe.jsonLines(PublicPackageSchema),
+  async run({ input, emit }) {
+    for await (const pkg of input) {
+      if (!pkg.private) await emit({ name: pkg.name, version: pkg.version });
+    }
+  },
+});
+
+const publish = definePipeCommand({
+  name: "publish",
+  input: pipe.jsonLines(PublicPackageSchema),
+  async run({ input, exec, logger }) {
+    let count = 0;
+    for await (const pkg of input) {
+      await exec("npm", ["publish", pkg.name], { stdout: "print" });
+      count += 1;
+    }
+    logger.info(`published ${count} packages`);
+  },
+});
+```
+
+A command that declares an output cannot run `exec(..., { stdout: "inherit" })`: the child would
+write into the same stdout, so the call fails with reason
+`overlapping` (a `HackshExecError` unless `reject` is `false`). Use `stdout: "print"` to show a child's output on stderr, or the default `"pipe"` to
+capture it. `stderr: "inherit"` is allowed.
+
+When the downstream reader closes the pipe (`EPIPE`), later `emit` calls reject, and the run stops
+without an error report. A `pipe.jsonLines` command that was cut short exits with 0. A `pipe.json`
+command that had not yet written its value fails with a `HackshPipeError` whose reason is
+`disconnected`, even if `run` caught the rejection and returned 0. An explicit non-zero exit code
+is kept.
+
+### Check a pipe before running it
+
+`checkPipe(upstream, downstream)` is a compile-time check that the output of one command fits the
+input of the next. It compares the types of the declared ends, so a pair that does not fit fails
+type checking. It returns nothing and does nothing at runtime.
+
+```ts
+import { checkPipe, defineCommand } from "hacksh";
+
+const cli = defineCommand({
+  name: "agent-tools",
+  subCommands: { guard, "list-packages": listPackages, "only-public": onlyPublic, publish },
+});
+
+checkPipe(listPackages, onlyPublic);
+checkPipe(onlyPublic, publish);
+
+// @ts-expect-error `publish` declares no output
+checkPipe(publish, onlyPublic);
+```
+
+A pair fits when the upstream schema's `z.output` type is assignable to the downstream schema's
+`z.input` type and the framing matches: `json` can feed `json` or `jsonLines`, and `jsonLines` can
+feed only `jsonLines`. These are type errors:
+
+- a required downstream key that the upstream lacks or declares as optional
+- a key or value of a different type
+- `jsonLines` output into `json` input
+- an upstream without `output`, or a downstream without `input`
+- a command made by `defineCommand`, or a pipe command widened to `CommandDef`
+
+Extra upstream keys and missing downstream keys that are `optional` or have a `default` are
+accepted. As everywhere in TypeScript, an object that shares no key with a type whose keys are all
+optional is not assignable to it.
+
+The check sees only types. These mismatches appear when the pipe runs, where `input` and `emit`
+still validate every value:
+
+- value constraints such as `.min()` and `.refine()`
+- extra keys sent to a `z.strictObject`
+- input of `z.coerce` schemas, which is typed as `unknown`
+- a `pipe.json(S, { empty: true })` output that sends nothing
+- values JSON cannot represent, such as `Date` and `bigint`
+
 ## Output
 
 `runMain` and `runCommand` resolve one terminal mode before command routing, parsing, or execution.
@@ -1064,6 +1215,15 @@ reports `missing-command` and resolves to 2. Pass `onError` to receive the origi
 `HackshError`, instead of that report; the exit code stays the same. Invalid return values reject
 with `TypeError` without calling `onError`, and other exceptions and output failures reject the promise. `runCommand` never
 exits or prints a return value.
+
+Both `runMain` and `runCommand` accept `exitCodes` to replace the default exit code of an error
+category for that invocation: `usage` (default 2; `HackshUsageError` and `HackshValidationError`),
+`stdin` (1, or 2 for `tty`; `HackshStdinError`), `pipe` (1; `HackshPipeError`), `error` (1; any
+other `HackshError`), and `unexpected` (1; errors that are not a `HackshError`, reported by
+`runMain` only, since `runCommand` rejects with them). The mapping also covers errors raised before
+the command is resolved. It does not change `HackshExitError`, a cancelled prompt (130), or a
+signal exit. A value that is not an integer from 0 through 255, or an unknown category, throws
+`TypeError`. Use it when a caller such as a hook runner gives specific exit codes a meaning.
 
 ```ts
 import { HackshUsageError, runCommand } from "hacksh";
@@ -1381,6 +1541,12 @@ code first, followed by an optional message and options.
 - `HackshConfigError` — config file failures (`read`, `parse`, `invalid-shape`). Summaries place
   `reason`, `file`, and, when known, `line` and `column` on the summary. The message does not
   include file contents. Summaries omit the cause. This error does not print usage.
+- `HackshPipeError` — a pipe command broke its output contract. `reason` is `invalid-value`
+  (the value failed the schema), `not-serializable` (it is not strict JSON), `duplicate` (a second
+  `pipe.json` value), `missing` (no `pipe.json` value on a successful exit without `empty: true`),
+  `closed` (`emit` after the command finished), `disconnected` (the downstream reader closed the
+  pipe), or `write-error` (stdout failed). `issues` lists schema failures. Summaries have
+  `kind: "error"`. The invalid value is never written, and this error does not print usage.
 - `HackshExecError` — external command failures when `reject` is not `false`, with the full failure
   in `error.result`. Summaries have `kind: "exec"` and place only `result.reason` on the summary as
   `reason`.
@@ -1441,6 +1607,23 @@ const result = await runTestCommand(deploy, [], {
 result.exitCode; // 0
 result.events; // includes { type: "output", kind: "text", text: "built\n" }
 exec.calls; // [{ command: { file: "make", args: ["build"], cwd: undefined }, options: undefined }]
+```
+
+For a pipe command, `result.records` lists the values `emit` wrote successfully, as they appear on
+the wire, in order. Values that failed are not included. `records` is `undefined` for a command
+that is not a pipe command. Pass `stdin` as above to feed the command's `input`.
+
+```ts
+const result = await runTestCommand(onlyPublic, [], {
+  stdin: [
+    { name: "a", version: "1", private: true },
+    { name: "b", version: "2" },
+  ]
+    .map((value) => JSON.stringify(value))
+    .join("\n"),
+});
+
+result.records; // [{ name: "b", version: "2" }]
 ```
 
 ## Development

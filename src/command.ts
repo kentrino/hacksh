@@ -31,7 +31,8 @@ export interface RawArgs {
   passthrough: string[];
 }
 
-export interface CommandContext<S extends ArgsSchema, Data = unknown, Root = unknown> {
+/** Context fields shared by every command kind. */
+export interface BaseCommandContext<S extends ArgsSchema, Data = unknown, Root = unknown> {
   command: CommandDef<S>;
   /** Subcommand keys from the invocation root to this command. Empty at the root. */
   readonly commandPath: readonly string[];
@@ -39,28 +40,35 @@ export interface CommandContext<S extends ArgsSchema, Data = unknown, Root = unk
    * Help for this command as invoked, including the root synopsis, environment names, and root options.
    */
   renderUsage(): string;
-  /**
-   * Print that help. Omit `printer` to use the invocation printer. `stream` defaults to stdout.
-   */
-  showUsage(options?: { printer?: Printer; stream?: PrintStream }): Promise<void>;
   args: output<S>;
   /** Named options parsed for the root command. Positional arguments are omitted. */
   rootArgs: Root;
   rawArgs: RawArgs;
-  output: Output;
   logger: Logger;
-  prompt: Prompter;
   /**
    * Show `options.message` on stderr while `work` runs and resolve with its result.
    * Non-interactive invocations run `work` without animation.
    */
   wait: <T>(work: () => T | Promise<T>, options: WaitOptions) => Promise<T>;
   exec: Exec;
-  stdin: Stdin;
   signal: AbortSignal;
   data: Data;
   /** OS config, cache, data, and state directories for the root command name. */
   readonly paths: AppPaths;
+}
+
+export interface CommandContext<
+  S extends ArgsSchema,
+  Data = unknown,
+  Root = unknown,
+> extends BaseCommandContext<S, Data, Root> {
+  /**
+   * Print the help from `renderUsage`. Omit `printer` to use the invocation printer. `stream` defaults to stdout.
+   */
+  showUsage(options?: { printer?: Printer; stream?: PrintStream }): Promise<void>;
+  output: Output;
+  prompt: Prompter;
+  stdin: Stdin;
 }
 
 /**
@@ -139,7 +147,7 @@ export type RootCommandDef<
 
 export type AnyCommandDef = CommandDef<ArgsSchema, Record<string, any>, any, any>;
 
-type ChildCommand<Data> = CommandDef<ArgsSchema, Record<string, AnyCommandDef>, Data, any>;
+export type ChildCommand<Data> = CommandDef<ArgsSchema, Record<string, AnyCommandDef>, Data, any>;
 
 type CommandRootOf<T> = [T] extends [never]
   ? unknown
@@ -169,9 +177,12 @@ type CombineRoots<Own, ChildrenRoot> = [unknown] extends [Own]
     ? Own
     : Own & ChildrenRoot;
 
-type BubbledRoot<RootSchema, Children> = CombineRoots<SchemaRoot<RootSchema>, ChildRoots<Children>>;
+export type BubbledRoot<RootSchema, Children> = CombineRoots<
+  SchemaRoot<RootSchema>,
+  ChildRoots<Children>
+>;
 
-type CommandBody<
+export type CommandBody<
   S extends ArgsSchema,
   Children extends Record<string, AnyCommandDef>,
   Data,
@@ -197,7 +208,7 @@ type WithoutRootArgs<
 > = CommandBody<S, Children, Data, unknown, Name> & { rootArgs?: undefined };
 
 /** `NamedCommandDef` when the definition sets a string `name`, otherwise `CommandDef`. */
-type DefinedCommand<
+export type DefinedCommand<
   S extends ArgsSchema,
   Children extends Record<string, AnyCommandDef>,
   Data,
@@ -374,7 +385,7 @@ function assertHybridArgsConstraint(command: AnyCommandDef, hasPositionals: bool
   }
 }
 
-function validateCommand(def: AnyCommandDef): AnyCommandDef {
+export function validateCommand(def: AnyCommandDef): AnyCommandDef {
   if (def.name !== undefined) {
     assertValidCommandName(def.name, "Command name");
   }

@@ -3,7 +3,10 @@ import { z } from "zod";
 import { z as zod4 } from "zod/v4";
 import * as mini from "zod/mini";
 import {
+  checkPipe,
   defineCommand,
+  definePipeCommand,
+  pipe,
   runCommand,
   runMain,
   HackshError,
@@ -1294,4 +1297,23 @@ describe("public usage API", () => {
       expect(written).toEqual([rendered]);
     },
   );
+});
+
+describe("public pipe check API", () => {
+  it("checks adjacent pipe commands at compile time", () => {
+    const listPackages = definePipeCommand({
+      name: "list-packages",
+      output: pipe.jsonLines(z.object({ name: z.string().min(1), private: z.boolean() })),
+      run() {},
+    });
+    const onlyPublic = definePipeCommand({
+      name: "only-public",
+      input: pipe.jsonLines(z.object({ name: z.string(), private: z.boolean() })),
+      output: pipe.jsonLines(z.object({ name: z.string() })),
+      run() {},
+    });
+    expectTypeOf(checkPipe(listPackages, onlyPublic)).toEqualTypeOf<void>();
+    // @ts-expect-error list-packages declares no input
+    checkPipe(onlyPublic, listPackages);
+  });
 });

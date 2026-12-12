@@ -13,6 +13,7 @@ export {
   HackshError,
   HackshExecError,
   HackshExitError,
+  HackshPipeError,
   HackshPromptError,
   HackshStdinError,
   HackshUsageError,
@@ -20,6 +21,8 @@ export {
   type ConfigErrorReason,
   type HackshConfigErrorOptions,
   type HackshExecErrorOptions,
+  type HackshPipeErrorOptions,
+  type PipeErrorReason,
   type HackshPromptErrorOptions,
   type PromptErrorReason,
   type HackshStdinErrorOptions,
@@ -46,6 +49,16 @@ export type {
   ExecSkipped,
   ExecSuccess,
 } from "./exec.ts";
+export { definePipeCommand, definePipeCommandWith, pipe } from "./pipe.ts";
+export { checkPipe } from "./pipe-check.ts";
+export type {
+  DefinePipeCommand,
+  PipeCommandContext,
+  PipeEnd,
+  PipeEnds,
+  PipeJson,
+  PipeJsonLines,
+} from "./pipe.ts";
 export type { Stdin, StdinReadOptions } from "./stdin.ts";
 export { loadConfig } from "./config.ts";
 export type { ConfigLayer, ConfigScope, LoadConfigOptions, LoadedConfig } from "./config.ts";
@@ -82,7 +95,13 @@ export type {
   ValueSource,
 } from "./provenance.ts";
 export { explainCommand, runCommand, runMain } from "./run.ts";
-export type { ExplainCommandOptions, RunCommandOptions, RunMainOptions } from "./run.ts";
+export type {
+  ExitCodeCategory,
+  ExitCodeOverrides,
+  ExplainCommandOptions,
+  RunCommandOptions,
+  RunMainOptions,
+} from "./run.ts";
 export { describeCommandTree, renderUsage, showUsage, summarizeUsage } from "./usage.ts";
 export type {
   CommandTreeNode,

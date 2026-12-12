@@ -12,6 +12,7 @@ import {
   HackshError,
   HackshExecError,
   HackshExitError,
+  HackshPipeError,
   HackshPromptError,
   HackshStdinError,
   HackshUsageError,
@@ -593,6 +594,30 @@ describe("error constructors", () => {
     expect(error.issues).toBe(issues);
   });
 
+  it("preserves pipe reason, issues, and cause", () => {
+    const issues: readonly StdinIssue[] = [{ message: "Expected a number", path: ["count"] }];
+    const error = new HackshPipeError("Invalid value", { reason: "invalid-value", issues, cause });
+    expect(error).toBeInstanceOf(HackshError);
+    expect(error.message).toBe("Invalid value");
+    expect(error.cause).toBe(cause);
+    expect(error.reason).toBe("invalid-value");
+    expect(error.issues).toBe(issues);
+    expect(new HackshPipeError("Closed", { reason: "closed" }).issues).toBeUndefined();
+  });
+
+  it("summarizes a pipe error as the base error kind with its reason in properties", () => {
+    const summary = summarizeError(
+      new HackshPipeError("Write failed", { reason: "write-error", cause }),
+    );
+    expect(summary).toMatchObject({
+      kind: "error",
+      name: "HackshPipeError",
+      message: "Write failed",
+      properties: { reason: "write-error" },
+    });
+    expect(summary.cause).toBeDefined();
+  });
+
   it("preserves prompt details and cause", () => {
     const prompt = { kind: "text", message: "Name" } as const;
     const error = new HackshPromptError("Stopped", { reason: "cancelled", prompt, cause });
@@ -748,6 +773,7 @@ describe("error summaries", () => {
         "prompt",
       ],
       [new HackshExitError(1), "exit"],
+      [new HackshPipeError("p", { reason: "duplicate" }), "error"],
       [new HackshError("h"), "error"],
       [new TypeError("t"), "error"],
       ["thrown", "thrown"],

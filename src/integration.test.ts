@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
@@ -287,5 +289,101 @@ describe("terminal output integration", () => {
     expect(ciStderr.join("")).toBe(prettyStderr.join(""));
     expect(ciStdout.join("")).not.toContain('{"type":');
     expect(ciStderr.join("")).not.toContain("\u001b[");
+  });
+});
+
+interface PipeFixtureRun {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+/**
+ * Run `src/fixtures/pipe-cli.ts` with piped stdio. `close` decides when this side stops reading
+ * stdout: before the child writes, after the first line, or never while it sends SIGINT.
+ */
+async function runPipeFixture(
+  args: readonly string[],
+  options: { close: "start" | "first-line" | "interrupt"; stdin?: string; env?: NodeJS.ProcessEnv },
+): Promise<PipeFixtureRun> {
+  const child = spawn(process.execPath, ["src/fixtures/pipe-cli.ts", ...args], {
+    env: { ...process.env, ...options.env },
+  });
+  let stdout = "";
+  let stderr = "";
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk: string) => {
+    stderr += chunk;
+  });
+  const stderrEnded = once(child.stderr, "end");
+  const exited = once(child, "exit");
+  if (options.close === "start") child.stdout.destroy();
+  else {
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => {
+      if (options.close === "interrupt") {
+        if (stdout === "") {
+          child.stdout.pause();
+          setTimeout(() => child.kill("SIGINT"), 100);
+        }
+        stdout += chunk;
+        return;
+      }
+      if (child.stdout.destroyed) return;
+      stdout += chunk;
+      if (stdout.includes("\n")) child.stdout.destroy();
+    });
+  }
+  child.stdin.end(options.stdin ?? "");
+  const [[status]] = await Promise.all([exited, stderrEnded]);
+  return { status: status as number | null, stdout, stderr };
+}
+
+describe("pipe commands in a real process", () => {
+  it("exits 0 without a report when the reader of jsonLines output closes early", async () => {
+    const result = await runPipeFixture(["lines", "--count", "1000000"], { close: "first-line" });
+    expect(result.status).toBe(0);
+    expect(result.stdout.split("\n")[0]).toBe('{"index":0}');
+    expect(result.stderr).toBe("");
+  });
+
+  it("keeps an explicit nonzero exit code after the reader closes", async () => {
+    const result = await runPipeFixture(["lines", "--count", "1000000", "--exit-code", "5"], {
+      close: "first-line",
+    });
+    expect(result.status).toBe(5);
+    expect(result.stderr).toBe("");
+  });
+
+  it("reports an error unrelated to the disconnection", async () => {
+    const result = await runPipeFixture(["lines", "--count", "1000000", "--fail"], {
+      close: "first-line",
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("fixture failed after the disconnection");
+  });
+
+  it.each([
+    [[], undefined, 1],
+    [["--catch"], undefined, 1],
+    [["--catch"], "3", 3],
+  ] as const)(
+    "fails undelivered json output without a report (args %j, exitCodes.pipe %s)",
+    async (extra, pipeExitCode, status) => {
+      const result = await runPipeFixture(["one", ...extra], {
+        close: "start",
+        stdin: "{}",
+        ...(pipeExitCode === undefined
+          ? {}
+          : { env: { PIPE_FIXTURE_PIPE_EXIT_CODE: pipeExitCode } }),
+      });
+      expect(result.status).toBe(status);
+      expect(result.stderr).toBe("");
+    },
+  );
+
+  it("exits with the signal status when interrupted while waiting for drain", async () => {
+    const result = await runPipeFixture(["lines", "--count", "1000000"], { close: "interrupt" });
+    expect(result.status).toBe(130);
   });
 });

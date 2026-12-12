@@ -1,6 +1,7 @@
 import type { $ZodIssue } from "zod/v4/core";
 import type { AnyCommandDef } from "./command.ts";
 import type { ExecFailure, ExecFailureReason } from "./exec.ts";
+import { assertExitCode } from "./exit-code.ts";
 import type { NonInteractiveReason } from "./printer.ts";
 import type { ConfigValueOrigin } from "./provenance.ts";
 
@@ -158,6 +159,15 @@ export interface StdinIssue {
   code?: string;
 }
 
+/** Convert Zod issues to `StdinIssue`s, dropping Zod-specific fields. */
+export function issuesFromZod(issues: readonly $ZodIssue[]): StdinIssue[] {
+  return issues.map((issue) => ({
+    message: issue.message,
+    path: [...issue.path],
+    ...(typeof issue.code === "string" ? { code: issue.code } : {}),
+  }));
+}
+
 export interface StdinIssueSummary {
   readonly message: string;
   readonly path?: readonly (string | number)[];
@@ -216,6 +226,33 @@ export class HackshStdinError extends HackshError {
   }
 }
 
+export type PipeErrorReason =
+  | "invalid-value"
+  | "not-serializable"
+  | "duplicate"
+  | "missing"
+  | "closed"
+  | "disconnected"
+  | "write-error";
+
+export interface HackshPipeErrorOptions extends ErrorOptions {
+  reason: PipeErrorReason;
+  /** Schema failures for an emitted value. Set when `reason` is "invalid-value". */
+  issues?: readonly StdinIssue[];
+}
+
+/** A typed pipe value could not be delivered to standard output. Reporting this error does not print usage. */
+export class HackshPipeError extends HackshError {
+  readonly reason: PipeErrorReason;
+  readonly issues?: readonly StdinIssue[];
+
+  constructor(message: string, options: HackshPipeErrorOptions) {
+    super(message, options);
+    this.reason = options.reason;
+    if (options.issues !== undefined) this.issues = options.issues;
+  }
+}
+
 /** An input request that could not be completed safely. */
 export class HackshPromptError extends HackshError {
   readonly reason: PromptErrorReason;
@@ -256,9 +293,7 @@ export class HackshExitError extends HackshError {
   readonly exitCode: number;
 
   constructor(exitCode: number, message?: string, options?: ErrorOptions) {
-    if (!Number.isInteger(exitCode) || exitCode < 0 || exitCode > 255) {
-      throw new TypeError("Exit code must be an integer from 0 to 255");
-    }
+    assertExitCode(exitCode);
     super(message, options);
     this.exitCode = exitCode;
   }

@@ -1,5 +1,5 @@
-import { safeParseAsync, type $ZodIssue, type $ZodType as ZodType, type output } from "zod/v4/core";
-import { HackshStdinError, type StdinIssue } from "./errors.ts";
+import { safeParseAsync, type $ZodType as ZodType, type output } from "zod/v4/core";
+import { HackshStdinError, issuesFromZod } from "./errors.ts";
 import type { TerminalInput } from "./printer.ts";
 import type { TerminalLock } from "./terminal.ts";
 
@@ -39,14 +39,6 @@ function isZodSchema(value: unknown): value is ZodType {
   return typeof value === "object" && value !== null && "_zod" in value;
 }
 
-function stdinIssues(issues: readonly $ZodIssue[]): StdinIssue[] {
-  return issues.map((issue) => ({
-    message: issue.message,
-    path: [...issue.path],
-    ...(typeof issue.code === "string" ? { code: issue.code } : {}),
-  }));
-}
-
 function jsonFailure(reason: "invalid-json" | "invalid-value", line: number | undefined): string {
   if (reason === "invalid-json") {
     return line === undefined ? "Invalid JSON on standard input" : `Invalid JSON on line ${line}`;
@@ -74,7 +66,7 @@ async function parseJsonValue(
   if (!parsed.success) {
     throw new HackshStdinError(jsonFailure("invalid-value", line), {
       reason: "invalid-value",
-      issues: stdinIssues(parsed.error.issues),
+      issues: issuesFromZod(parsed.error.issues),
       ...(line === undefined ? {} : { line }),
     });
   }
