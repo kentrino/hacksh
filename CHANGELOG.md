@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.34.0](https://github.com/kentrino/hacksh/compare/v0.33.0...v0.34.0) (2026-12-12)
+
+
+### Features
+
+* **pipe:** add typed stdin and stdout contracts with definePipeCommand ([#99](https://github.com/kentrino/hacksh/issues/99)) ([ddad0a6](https://github.com/kentrino/hacksh/commit/ddad0a6cf2a5e2d26102293f12b66b096ef93c11))
+
 ## [0.33.0](https://github.com/kentrino/hacksh/compare/v0.32.0...v0.33.0) (2026-12-10)
 
 
