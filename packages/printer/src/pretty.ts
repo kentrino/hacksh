@@ -130,6 +130,10 @@ export interface PrettyPrinterOptions {
   stderr?: TerminalOutput;
 }
 
+export interface PrettyPrinterInternalOptions extends PrettyPrinterOptions {
+  readonly summarizeError?: (error: Error) => unknown;
+}
+
 function safelyInspect(value: unknown): string {
   if (typeof value === "string") return value;
   try {
@@ -193,9 +197,13 @@ function errorLines(error: HackshErrorSummary): string[] {
   return lines;
 }
 
-function outputText(event: OutputPrintEvent): string {
+function outputText(event: OutputPrintEvent, summarizeError?: (error: Error) => unknown): string {
   if (event.kind === "text") return event.text;
-  return `${JSON.stringify(normalizeJson(event.data), null, 2)}\n`;
+  return `${JSON.stringify(
+    normalizeJson(event.data, summarizeError ? { summarizeError } : undefined),
+    null,
+    2,
+  )}\n`;
 }
 
 function eventMark(event: MarkedEvent): PrettyMark {
@@ -358,7 +366,7 @@ function isTTYWriter(writer: OutputWriter): boolean {
 }
 
 /** Create the fixed human-readable renderer used for pretty output. */
-export function createPrettyPrinter(options: PrettyPrinterOptions = {}): Printer {
+export function createPrettyPrinter(options: PrettyPrinterInternalOptions = {}): Printer {
   const useConsole = options.stdout === undefined && options.stderr === undefined;
   const stdout =
     options.stdout ?? (useConsole ? consoleWriter("log", process.stdout) : process.stdout);
@@ -622,7 +630,7 @@ export function createPrettyPrinter(options: PrettyPrinterOptions = {}): Printer
   return {
     print(event) {
       if (event.type === "output") {
-        writeAroundFrame(stdout, outputText(event), true);
+        writeAroundFrame(stdout, outputText(event, options.summarizeError), true);
         return;
       }
       if (event.type === "wait") {

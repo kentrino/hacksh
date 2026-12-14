@@ -56,19 +56,30 @@ export function createDashboardPrinter(
   signal: AbortSignal,
   color: boolean,
   defaultLevel: boolean,
+  summarizeError?: (error: Error) => unknown,
 ): DashboardPrinter {
   const logs: string[] = [];
   const verbose: string[] = [];
   const commands = new Set<number>();
   const outputs: string[] = [];
-  const pretty = createPrettyPrinter({ color, stdout: process.stdout, stderr: process.stderr });
+  const pretty = createPrettyPrinter({
+    color,
+    stdout: process.stdout,
+    stderr: process.stderr,
+    summarizeError,
+  });
   let formatted = "";
   const capture = {
     write(text: string) {
       formatted += text;
     },
   };
-  const formatter = createPrettyPrinter({ color, stdout: capture, stderr: capture });
+  const formatter = createPrettyPrinter({
+    color,
+    stdout: capture,
+    stderr: capture,
+    summarizeError,
+  });
   let instance: Instance | undefined;
   let input: ReturnType<typeof dashboardInput> | undefined;
   let finished = false;

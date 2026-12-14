@@ -20,17 +20,17 @@ import {
   type ArgsSchema,
   type InputValueType,
 } from "@hacksh/schema";
-import {
-  createPrettyPrinter,
-  type Printer,
-  type PrintStream,
-  type UsageArgumentSummary,
-  type UsageBuiltinFlagSummary,
-  type UsageCommandSummary,
-  type UsageOptionSummary,
-  type UsageSummary,
+import type {
+  Printer,
+  PrintStream,
+  UsageArgumentSummary,
+  UsageBuiltinFlagSummary,
+  UsageCommandSummary,
+  UsageOptionSummary,
+  UsageSummary,
 } from "@hacksh/printer";
 import { builtinFlags } from "./parser.ts";
+import { createPrettyPrinter } from "./printer-api.ts";
 
 export type {
   InputValueType,

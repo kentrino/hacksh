@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
-import { defineCommand, runCommand, runMain } from "./index.ts";
+import {
+  defineCommand,
+  HackshExitError,
+  HackshValidationError,
+  runCommand,
+  runMain,
+} from "./index.ts";
 import { createPrettyPrinter, type PrintEvent } from "./printer-api.ts";
 import { selectOutputPrinter } from "./output.ts";
 
@@ -399,5 +405,144 @@ describe("invocation output selection", () => {
     expect(bytes.join("")).toBe(
       `${renderedPrompt}${erase}●  background update\n${renderedPrompt}${erase}`,
     );
+  });
+});
+
+describe("output.json error serialization", () => {
+  it("preserves HackshError summaries inside class instances and toJSON results without leaking command schemas", async () => {
+    class Box {
+      constructor(readonly error: Error) {}
+    }
+
+    const secretCommand = defineCommand({
+      name: "secret-cmd",
+      args: z.object({
+        token: z.string().default("s3cret-default").meta({ secret: true }),
+      }),
+      run: () => 0,
+    });
+    const exitError = new HackshExitError(3, "bye");
+    const validationError = new HackshValidationError("Invalid args", {
+      command: secretCommand,
+      issues: [
+        {
+          arg: "--token",
+          message: "Required",
+          reason: "missing-value",
+          option: "token",
+          zod: { code: "custom", message: "Required", path: ["token"] },
+        },
+      ],
+    });
+
+    const stdout: string[] = [];
+    const command = defineCommand({
+      name: "command",
+      run({ output }) {
+        output.json({
+          boxedExit: new Box(exitError),
+          boxedValidation: new Box(validationError),
+          fromToJson: {
+            toJSON() {
+              return { err: exitError };
+            },
+          },
+        });
+      },
+    });
+
+    await expect(
+      runCommand(command, [], {
+        env: { NO_COLOR: "1" },
+        stdout: { isTTY: false, write: (chunk) => void stdout.push(chunk) },
+        stderr: { isTTY: false, write: () => undefined },
+      }),
+    ).resolves.toBe(0);
+
+    const raw = stdout.join("");
+    expect(raw).not.toContain("s3cret-default");
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    expect(parsed).toMatchObject({
+      boxedExit: { error: { kind: "exit", name: "HackshExitError", message: "bye", exitCode: 3 } },
+      boxedValidation: {
+        error: {
+          kind: "validation",
+          name: "HackshValidationError",
+          reason: "invalid-arguments",
+          issues: [
+            { arg: "--token", message: "Required", reason: "missing-value", option: "token" },
+          ],
+        },
+      },
+      fromToJson: { err: { kind: "exit", name: "HackshExitError", message: "bye", exitCode: 3 } },
+    });
+    const validationSummary = (parsed.boxedValidation as { error: Record<string, unknown> }).error;
+    expect(validationSummary.properties).toBeUndefined();
+    expect((validationSummary.issues as Record<string, unknown>[])[0]?.zod).toBeUndefined();
+  });
+
+  it("handles unreadable array elements and throwing Map iterators without throwing in run", async () => {
+    const stdout: string[] = [];
+    const command = defineCommand({
+      name: "command",
+      run({ output }) {
+        const arrayWithThrowingGetter: unknown[] = [];
+        Object.defineProperty(arrayWithThrowingGetter, 0, {
+          enumerable: true,
+          get() {
+            throw new Error("boom");
+          },
+        });
+        const throwingMap = new Map<unknown, unknown>();
+        throwingMap[Symbol.iterator] = () => {
+          throw new Error("boom");
+        };
+        output.json({ arrayWithThrowingGetter, throwingMap });
+      },
+    });
+
+    await expect(
+      runCommand(command, [], {
+        env: { NO_COLOR: "1" },
+        stdout: { isTTY: false, write: (chunk) => void stdout.push(chunk) },
+        stderr: { isTTY: false, write: () => undefined },
+      }),
+    ).resolves.toBe(0);
+
+    expect(JSON.parse(stdout.join(""))).toEqual({
+      arrayWithThrowingGetter: ["[Unserializable]"],
+      throwingMap: "[Unserializable]",
+    });
+  });
+
+  it("summarizes HackshError in createPrettyPrinter from hacksh/printer and preserves raw Error for custom printers", async () => {
+    const exitError = new HackshExitError(7, "stop");
+    const stdout: string[] = [];
+    const pretty = createPrettyPrinter({
+      color: false,
+      stdout: { write: (chunk) => void stdout.push(chunk) },
+      stderr: { write: () => undefined },
+    });
+    await pretty.print({ type: "output", kind: "json", data: exitError });
+    expect(JSON.parse(stdout.join(""))).toMatchObject({
+      kind: "exit",
+      name: "HackshExitError",
+      message: "stop",
+      exitCode: 7,
+    });
+
+    const events: PrintEvent[] = [];
+    const command = defineCommand({
+      name: "command",
+      run({ output }) {
+        output.json(exitError);
+      },
+    });
+    await expect(
+      runCommand(command, [], {
+        printer: { print: (event) => void events.push(event) },
+      }),
+    ).resolves.toBe(0);
+    expect(events).toEqual([{ type: "output", kind: "json", data: exitError }]);
   });
 });

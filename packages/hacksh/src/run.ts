@@ -35,6 +35,7 @@ import {
   HackshError,
   HackshPipeError,
   HackshUsageError,
+  summarizeError,
   summarizeErrors,
   summarizeUnexpectedError,
   type ValidationIssue,
@@ -793,6 +794,7 @@ function prepareOutput(
             signal,
             mode.color.stderr,
             logLevel === undefined,
+            summarizeError,
           );
           primary = filterLogPrinter(dashboard, logLevel ?? "trace");
         }

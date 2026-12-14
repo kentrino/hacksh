@@ -1,4 +1,11 @@
-export { createPrettyPrinter, eventStream, resolveTerminalMode } from "@hacksh/printer";
+import {
+  createPrettyPrinter as createBasePrettyPrinter,
+  type PrettyPrinterOptions,
+  type Printer,
+} from "@hacksh/printer";
+import { summarizeError } from "./errors.ts";
+
+export { eventStream, resolveTerminalMode } from "@hacksh/printer";
 export { filterLogPrinter } from "./logger.ts";
 export {
   combinePrinters,
@@ -7,6 +14,11 @@ export {
   formatLogRecordText,
 } from "./log-file.ts";
 export type { FileLogPrinter, FileLogPrinterOptions } from "./log-file.ts";
+
+/** Create the fixed human-readable renderer used for pretty output. */
+export function createPrettyPrinter(options: PrettyPrinterOptions = {}): Printer {
+  return createBasePrettyPrinter({ ...options, summarizeError });
+}
 export type {
   AutocompletePromptState,
   ConfirmPromptState,

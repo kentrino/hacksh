@@ -1,5 +1,4 @@
 import {
-  createPrettyPrinter,
   resolveTerminalMode,
   type Printer,
   type TerminalInput,
@@ -8,6 +7,7 @@ import {
 } from "@hacksh/printer";
 import type { LogDestination } from "./log-file.ts";
 import type { LogLevel } from "./logger.ts";
+import { createPrettyPrinter } from "./printer-api.ts";
 
 export interface OutputOptions {
   /** Printer for all output. When set, it replaces the built-in pretty output. */
