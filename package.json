@@ -48,7 +48,9 @@
   },
   "dependencies": {
     "ink": "catalog:",
-    "react": "catalog:"
+    "react": "catalog:",
+    "string-width": "catalog:",
+    "wrap-ansi": "catalog:"
   },
   "devDependencies": {
     "@types/node": "catalog:",

@@ -29,6 +29,7 @@ function dashboardInput() {
       if (active === enabled) return;
       active = enabled;
       process.stdin.setRawMode(enabled || raw);
+      process.stderr.write(enabled ? "\x1b[?1000h\x1b[?1006h" : "\x1b[?1006l\x1b[?1000l");
       if (enabled) process.stdin.pipe(input, { end: false });
       else {
         process.stdin.unpipe(input);
@@ -61,7 +62,7 @@ export function createDashboardPrinter(
   let instance: Instance | undefined;
   let input: ReturnType<typeof dashboardInput> | undefined;
   let finished = false;
-  let pending: NodeJS.Immediate | undefined;
+  let pending: NodeJS.Timeout | undefined;
 
   function draw() {
     pending = undefined;
@@ -89,7 +90,7 @@ export function createDashboardPrinter(
   }
 
   function suspend() {
-    clearImmediate(pending);
+    clearTimeout(pending);
     pending = undefined;
     instance?.unmount();
     instance = undefined;
@@ -97,30 +98,66 @@ export function createDashboardPrinter(
     input = undefined;
   }
 
+  let promptScreen = false;
+  function leavePrompt() {
+    if (promptScreen) process.stderr.write("\x1b[?1049l");
+    promptScreen = false;
+  }
+
+  function restore() {
+    suspend();
+    leavePrompt();
+  }
+
+  function replay(success: boolean) {
+    if ((!success || signal.aborted) && logs.length) process.stderr.write(logs.join("\n") + "\n");
+    for (const text of outputs) process.stdout.write(text);
+  }
+
+  function onExit(code: number) {
+    restore();
+    replay(code === 0);
+  }
+
   draw();
+  process.prependOnceListener("exit", onExit);
   terminal.onChange = () => {
-    if (terminal.owner) suspend();
-    else pending = setImmediate(draw);
+    restore();
+    if (terminal.owner === "prompt") {
+      // Keep context visible for a decision, even before the first scheduled redraw.
+      promptScreen = true;
+      process.stderr.write("\x1b[?1049h\x1b[H");
+      if (logs.length) process.stderr.write(logs.slice(-process.stderr.rows).join("\n") + "\n");
+    } else if (!terminal.owner) pending = setTimeout(draw, 32);
   };
   signal.addEventListener("abort", suspend, { once: true });
 
   return {
     print(event) {
+      if (event.type === "prompt" && promptScreen && event.prompt.status === "submitted") {
+        // Erase the active frame on its own screen before committing the answer.
+        void pretty.print({ ...event, prompt: { ...event.prompt, status: "closed" } });
+        leavePrompt();
+      }
       if (event.type === "prompt" || event.type === "wait") return pretty.print(event);
       formatted = "";
       void formatter.print(event);
       if (eventStream(event) === "stdout") outputs.push(formatted);
       else {
         const lines = formatted.slice(0, -1).split("\n");
-        if (event.type === "exec-output") commands.add(logs.length);
+
         const hidden =
           defaultLevel &&
           event.type === "log" &&
           (event.record.level === "debug" || event.record.level === "trace");
         const target = hidden ? verbose : logs;
-        for (const line of lines) target.push(line);
+        for (const line of lines) {
+          if (event.type === "exec-output") commands.add(logs.length);
+          target.push(line);
+        }
+        if (!hidden && promptScreen) return pretty.print(event);
       }
-      if (instance && !pending) pending = setImmediate(draw);
+      if (instance && !pending) pending = setTimeout(draw, 32);
     },
     async finish(success) {
       if (finished) return;
@@ -128,10 +165,10 @@ export function createDashboardPrinter(
       terminal.onChange = undefined;
       signal.removeEventListener("abort", suspend);
       const last = instance;
-      suspend();
+      restore();
       await last?.waitUntilExit();
-      if ((!success || signal.aborted) && logs.length) process.stderr.write(logs.join("\n") + "\n");
-      for (const text of outputs) process.stdout.write(text);
+      process.removeListener("exit", onExit);
+      replay(success);
     },
   };
 }

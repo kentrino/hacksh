@@ -1330,6 +1330,27 @@ blanket-wrap unknown exceptions in `HackshError`: doing so would hide that disti
 
 ### Printers and events
 
+Interactive non-pipe commands using the default printer with all three process streams
+connected to a terminal open an Ink dashboard on the alternate screen. Logs wrap to the
+terminal width. Printed child output has a gray background when color is enabled.
+
+- Click **Verbose** or press **v** to reveal debug and trace lines. An explicit log level
+  puts the matching records in the main log instead.
+- Click **Outputs** or press **o** to hide or show the results. The count tracks stdout
+  events, including partial writes. The panel starts open.
+- Press **Tab** to cycle between the log and open panels. A triangle marks the selected
+  panel. Scroll with the arrow keys or Page Up and Page Down. Press End to return to the
+  latest lines.
+
+On success only stdout results are replayed. Warnings and error logs are transient too.
+Configure file logging to keep a record. On failure or interruption the dashboard also
+replays the main log. History stays in memory for the duration of the command.
+
+Prompts and waits temporarily take over the display. An `exec` with inherited streams
+uses the normal terminal. Direct writes such as `console.log` and children spawned outside
+`exec` bypass the dashboard and can disappear when it closes. Use `output` for results,
+or pass `printer: createPrettyPrinter({})` from `hacksh/printer` for ordinary terminal output.
+
 Import `Printer` and `PrintEvent` from `hacksh/printer`. Narrow `PrintEvent` on `event.type` to
 infer its payload. If you need to name types shared with command APIs, such as `UsageSummary`,
 `ValidationIssue`, or `LogLevel`, import them from `hacksh`.
