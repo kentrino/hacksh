@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { dirname } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import {
   createStubExec,
   createStubPrompter,
@@ -15,6 +17,24 @@ import { stdinForwardCli } from "./stdin-forward-cli.ts";
 const exampleDir = dirname(fileURLToPath(import.meta.url));
 
 await describe("hacksh examples", async () => {
+  await it("pipes the dashboard artwork to stdout and sampling diagnostics to stderr", async () => {
+    const { stdout, stderr } = await promisify(execFile)(
+      process.execPath,
+      [fileURLToPath(new URL("./dashboard.ts", import.meta.url))],
+      { timeout: 4000 },
+    );
+
+    const [title, ...art] = stdout.trimEnd().split("\n");
+    assert.equal(title, "Aurora over the Arctic");
+    assert.equal(art.length, 15);
+    assert.match(art.join("\n"), /[░▒▓█]/u);
+    assert.equal(stdout.includes("\x1b"), false);
+    assert.doesNotMatch(stdout, /Column /u);
+    assert.match(stderr, /Column 00: curtain edge 8\.00/u);
+    assert.match(stderr, /Column 62: curtain edge/u);
+    assert.doesNotMatch(stderr, /Aurora over the Arctic/u);
+  });
+
   await it("runs cli-options types with positionals, arrays, objects, and records", async () => {
     const result = await runTestCommand(
       cliOptions,

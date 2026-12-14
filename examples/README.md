@@ -16,6 +16,22 @@ Run `vp pack` once if `dist/` has not been built yet, then run any example with 
 | [`src/stdin-forward-cli.ts`](./src/stdin-forward-cli.ts) | `stdin.readText`, `stdin.readLines`, `stdin.readJson`, `stdin.readJsonLines`, `allowUnknownArgs: true`, `rawArgs.unknown`, `rawArgs.passthrough` (`--`), and custom `Printer` + `eventStream`                                                                                                             |
 | [`src/examples.test.ts`](./src/examples.test.ts)         | Testing commands with `runTestCommand`, `createStubExec`, `createStubPrompter`, and `createStubStdin`                                                                                                                                                                                                     |
 
+## Dashboard
+
+Run `pnpm --dir examples dashboard` from the repository root in a terminal with a
+256-color palette. The demo samples an aurora with a local Node.js child process
+using only arithmetic. It makes no network requests or file changes.
+
+After the aurora appears, you have 15 seconds to explore. Press **v** to reveal the
+debug messages, **o** to hide or show the artwork, and **Tab** to select a panel.
+Use **Page Up** to scroll back through the child process output and **End** to
+return to the latest lines. You can also click either panel header to toggle it.
+
+When the dashboard closes, the artwork is written to stdout. Set `NO_COLOR=1` to
+see the block art in monochrome. With `pnpm --dir examples dashboard | cat`, the
+artwork is plain text, diagnostics go to stderr, and the demo skips the 15-second
+pause.
+
 ## Try it
 
 ```sh

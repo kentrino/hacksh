@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "cli-options": "node src/cli-options.ts",
+    "dashboard": "node src/dashboard.ts",
     "prompts-cli": "node src/prompts-cli.ts",
     "stdin-forward-cli": "node src/stdin-forward-cli.ts",
     "test": "node --test src/examples.test.ts"
