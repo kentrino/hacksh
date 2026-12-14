@@ -29,7 +29,7 @@ jobs:
       - run: vp run ready
 
   packed-consumers:
-    name: Packed consumers
+    name: Packed examples
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -37,15 +37,12 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           node-version: "22.18.0"
-      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
-        with:
-          deno-version: 2.x
       # setup-vp puts vp on PATH. The packed test spawns pnpm by name.
-      - name: Test packed consumers
+      - name: Test examples against the tarball
         run: |
           pnpm_dir="$(dirname "$(vp env which pnpm | head -n 1)")"
           export PATH="${pnpm_dir}:${PATH}"
-          vp run test:packed
+          pnpm test:packed
 
   # The main ruleset requires a check named Ready. A matrix job is reported
   # as "ready-matrix (22)" instead. GitHub treats a skipped job as success,

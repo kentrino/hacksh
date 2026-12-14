@@ -617,9 +617,6 @@ a prompt or another such call is active. A prompt started during such a call fai
 `HackshPromptError` reason `overlapping`. Captured calls can run alongside prompts. Signals such
 as Ctrl-C reach the whole foreground process group; hacksh does not forward them or manage jobs.
 
-On Deno, `exec` needs `--allow-run` and unscoped `--allow-env`, because Deno's `node:child_process`
-reads the whole environment to start a process.
-
 To test a command without starting processes, call its `run` with a context whose `exec` is your own
 function of type `Exec`.
 
@@ -1649,14 +1646,14 @@ result.records; // [{ name: "b", version: "2" }]
 
 ## Development
 
-| Command                | Description                                           |
-| ---------------------- | ----------------------------------------------------- |
-| `vp check`             | Format, lint, and type check                          |
-| `vp test`              | Run tests                                             |
-| `pnpm test:prompt-pty` | Probe prompts in a real terminal                      |
-| `vp pack`              | Build the package entry points into `dist`            |
-| `vp run ready`         | Run check, test, and build                            |
-| `pnpm test:packed`     | Test the tarball with Node 22.18, host Node, and Deno |
+| Command                | Description                                |
+| ---------------------- | ------------------------------------------ |
+| `vp check`             | Format, lint, and type check               |
+| `vp test`              | Run tests                                  |
+| `pnpm test:packed`     | Run the CI tarball checks locally          |
+| `pnpm test:prompt-pty` | Probe prompts in a real terminal           |
+| `vp pack`              | Build the package entry points into `dist` |
+| `vp run ready`         | Run check, test, and build                 |
 
 The autocomplete API has PTY tests in `src/autocomplete-pty.test.ts`.
 Run them with `pnpm test run src/autocomplete-pty.test.ts`. They launch
@@ -1669,12 +1666,9 @@ Expected screens use indented multiline strings; ANSI handling stays in
 The development-only `node-pty` dependency requires Python and a C/C++ build
 toolchain (Xcode Command Line Tools on macOS).
 
-The packed-consumer test must execute its Node consumer with exactly Node 22.18.0. Run pnpm itself
-under that version, or supply an absolute executable path explicitly:
-
-```sh
-HACKSH_MINIMUM_NODE=/absolute/path/to/node-v22.18.0 pnpm test:packed
-```
+The regular `vp test` suite includes the examples and resolves their imports to source.
+CI also installs the tarball in a temporary copy of the examples on Node 22.18.0,
+checks their types against the published declarations, and reruns the example tests.
 
 ## Name and acknowledgments
 

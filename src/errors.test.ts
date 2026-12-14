@@ -24,7 +24,12 @@ import {
   type ExecFailure,
   type ExecFailureReason,
   type PromptErrorReason,
+  type HackshConfigErrorOptions,
+  type HackshExecErrorOptions,
+  type HackshPromptErrorOptions,
+  type HackshStdinErrorOptions,
   type HackshUsageErrorOptions,
+  type HackshValidationErrorOptions,
   type UsageErrorReason,
   type PromptErrorDetails,
   type StdinErrorReason,
@@ -514,6 +519,27 @@ describe("validation issue reasons", () => {
 describe("error constructors", () => {
   const command = defineCommand({ name: "tool" });
   const cause = new Error("root");
+
+  it("keeps the public constructor signatures", () => {
+    expectTypeOf<typeof HackshConfigError>().constructorParameters.toEqualTypeOf<
+      [string, HackshConfigErrorOptions]
+    >();
+    expectTypeOf<typeof HackshExecError>().constructorParameters.toEqualTypeOf<
+      [string, HackshExecErrorOptions]
+    >();
+    expectTypeOf<typeof HackshPromptError>().constructorParameters.toEqualTypeOf<
+      [string, HackshPromptErrorOptions]
+    >();
+    expectTypeOf<typeof HackshStdinError>().constructorParameters.toEqualTypeOf<
+      [string, HackshStdinErrorOptions]
+    >();
+    expectTypeOf<typeof HackshUsageError>().constructorParameters.toEqualTypeOf<
+      [string, HackshUsageErrorOptions?]
+    >();
+    expectTypeOf<typeof HackshValidationError>().constructorParameters.toEqualTypeOf<
+      [string, HackshValidationErrorOptions]
+    >();
+  });
 
   it("preserves the base error message and cause", () => {
     const error = new HackshError("failed", { cause });

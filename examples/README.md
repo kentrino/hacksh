@@ -4,7 +4,13 @@ Each example is a self-contained single-file CLI using the public `hacksh`, `hac
 
 This directory is a private `pnpm` workspace package (`hacksh-examples`) that depends on `hacksh` via `workspace:*`, mirroring an external consumer.
 
-Run `vp pack` once if `dist/` has not been built yet, then run any example with `pnpm --filter hacksh-examples` or directly with Node.js (>= 22.18):
+Run `vp test examples` from the repository root to test the examples against source.
+CI repeats the same tests in a temporary project with the packed tarball installed
+and type-checks the examples without source aliases. Run `pnpm test:packed` from
+the repository root to repeat these checks locally.
+
+Running `pnpm test` inside `examples/` uses the workspace package in `dist/`.
+Run `vp pack` from the repository root before that or before invoking an individual CLI directly with Node.js (>= 22.18).
 
 ## Files
 
@@ -57,6 +63,5 @@ node examples/src/stdin-forward-cli.ts allow-unknown-args -p demo --extra pos --
 node examples/src/stdin-forward-cli.ts --events allow-unknown-args -- --raw-flag
 
 # 4. Run the testing example
-pnpm --filter hacksh-examples test
-# or: node --test examples/src/examples.test.ts
+vp test examples
 ```

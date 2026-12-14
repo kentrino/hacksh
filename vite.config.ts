@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite-plus";
 
 export default defineConfig({
@@ -37,6 +38,17 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: ["src/**/*.test.ts"],
+    include: ["src/**/*.test.ts", "examples/src/**/*.test.ts"],
+    alias: [
+      { find: /^hacksh$/, replacement: fileURLToPath(new URL("./src/index.ts", import.meta.url)) },
+      {
+        find: /^hacksh\/printer$/,
+        replacement: fileURLToPath(new URL("./src/printer-api.ts", import.meta.url)),
+      },
+      {
+        find: /^hacksh\/testing$/,
+        replacement: fileURLToPath(new URL("./src/testing.ts", import.meta.url)),
+      },
+    ],
   },
 });

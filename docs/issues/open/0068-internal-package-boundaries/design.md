@@ -59,7 +59,7 @@ flowchart TD
 
 - 許可表を固定し、各 manifest の workspace 依存と実際の参照を照合する。許可された内部依存は `workspace:*` で宣言する。配布されるルートの実行時依存に非公開パッケージを残さない。
 - CI の検査では import、再エクスポート、型参照、動的 import の解決先を調べる。相対パスで別パッケージへ抜ける参照や未公開の内部ファイルへの参照も拒否する。`printer → runtime` の型参照、`parser → src` の相対参照を違反例、dashboard の動的 import を許可例として検査自体をテストする。
-- `vp pack` で内部依存を JS と型宣言の両方に取り込む。dashboard の遅延ロード用チャンクも配布物に含める。`scripts/test-packed-consumers.mjs` で workspace 外の利用側から3エントリを検証し、配布する manifest、JS、型宣言に未解決の内部依存がないことを確認する。
+- `vp pack` で内部依存を JS と型宣言の両方に取り込む。dashboard の遅延ロード用チャンクも配布物に含める。`scripts/test-packed.sh` で workspace 外の利用側から3エントリを検証し、配布する manifest、JS、型宣言に未解決の内部依存がないことを確認する。
 
 ## 検証手順
 

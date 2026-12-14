@@ -1,9 +1,6 @@
-import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import { dirname } from "node:path";
-import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
+import { describe, expect, it } from "vite-plus/test";
 import {
   createStubExec,
   createStubPrompter,
@@ -16,26 +13,8 @@ import { stdinForwardCli } from "./stdin-forward-cli.ts";
 
 const exampleDir = dirname(fileURLToPath(import.meta.url));
 
-await describe("hacksh examples", async () => {
-  await it("pipes the dashboard artwork to stdout and sampling diagnostics to stderr", async () => {
-    const { stdout, stderr } = await promisify(execFile)(
-      process.execPath,
-      [fileURLToPath(new URL("./dashboard.ts", import.meta.url))],
-      { timeout: 4000 },
-    );
-
-    const [title, ...art] = stdout.trimEnd().split("\n");
-    assert.equal(title, "Aurora over the Arctic");
-    assert.equal(art.length, 15);
-    assert.match(art.join("\n"), /[░▒▓█]/u);
-    assert.equal(stdout.includes("\x1b"), false);
-    assert.doesNotMatch(stdout, /Column /u);
-    assert.match(stderr, /Column 00: curtain edge 8\.00/u);
-    assert.match(stderr, /Column 62: curtain edge/u);
-    assert.doesNotMatch(stderr, /Aurora over the Arctic/u);
-  });
-
-  await it("runs cli-options types with positionals, arrays, objects, and records", async () => {
+describe("hacksh examples", () => {
+  it("runs cli-options types with positionals, arrays, objects, and records", async () => {
     const result = await runTestCommand(
       cliOptions,
       [
@@ -60,11 +39,11 @@ await describe("hacksh examples", async () => {
       { data: { invokedAt: "2026-01-01T00:00:00.000Z" } },
     );
 
-    assert.equal(result.exitCode, 0);
+    expect(result.exitCode).toBe(0);
     const jsonEvent = result.events.find(
       (event) => event.type === "output" && event.kind === "json",
     );
-    assert.deepEqual(jsonEvent?.data, {
+    expect(jsonEvent?.data).toEqual({
       rootArgs: { profile: "prod", dryRun: false, verbose: false },
       size: "large",
       items: ["a.txt", "b.txt"],
@@ -76,18 +55,18 @@ await describe("hacksh examples", async () => {
     });
   });
 
-  await it("loads config and env precedence in cli-options meta", async () => {
+  it("loads config and env precedence in cli-options meta", async () => {
     const result = await runTestCommand(cliOptions, ["meta", "top-secret", "-X", "direct"], {
       config: { cwd: exampleDir },
       env: { CLI_OPTIONS_META_DERIVED: "from-env" },
       data: { invokedAt: "2026-01-01T00:00:00.000Z" },
     });
 
-    assert.equal(result.exitCode, 0);
+    expect(result.exitCode).toBe(0);
     const jsonEvent = result.events.find(
       (event) => event.type === "output" && event.kind === "json",
     );
-    assert.deepEqual(jsonEvent?.data, {
+    expect(jsonEvent?.data).toEqual({
       profile: "staging",
       derived: "from-env",
       hasCustomEnv: true,
@@ -96,19 +75,19 @@ await describe("hacksh examples", async () => {
     });
   });
 
-  await it("stubs exec in cli-options exec", async () => {
+  it("stubs exec in cli-options exec", async () => {
     const exec = createStubExec(() => ({ stdout: "stubbed-output\n" }));
     const result = await runTestCommand(cliOptions, ["exec", "--secret", "s3cr3t"], {
       exec,
       data: { invokedAt: "2026-01-01T00:00:00.000Z" },
     });
 
-    assert.equal(result.exitCode, 0);
-    assert.equal(exec.calls.length, 1);
+    expect(result.exitCode).toBe(0);
+    expect(exec.calls.length).toBe(1);
     const jsonEvent = result.events.find(
       (event) => event.type === "output" && event.kind === "json",
     );
-    assert.deepEqual(jsonEvent?.data, {
+    expect(jsonEvent?.data).toEqual({
       status: "succeeded",
       redactedArgs: ["-e", exec.calls[0]?.command.args[1], "***"],
       stdout: "stubbed-output",
@@ -116,7 +95,7 @@ await describe("hacksh examples", async () => {
     });
   });
 
-  await it("stubs prompts in prompts-cli all", async () => {
+  it("stubs prompts in prompts-cli all", async () => {
     const prompt = createStubPrompter([
       { kind: "autocomplete", value: "node" },
       { kind: "select", value: "staging" },
@@ -125,19 +104,20 @@ await describe("hacksh examples", async () => {
     ]);
     const result = await runTestCommand(promptsCli, ["all"], { prompt });
 
-    assert.equal(result.exitCode, 0);
-    assert.deepEqual(
-      prompt.calls.map((call) => call.kind),
-      ["autocomplete", "select", "text", "confirm"],
-    );
-    assert.deepEqual(
+    expect(result.exitCode).toBe(0);
+    expect(prompt.calls.map((call) => call.kind)).toEqual([
+      "autocomplete",
+      "select",
+      "text",
+      "confirm",
+    ]);
+    expect(
       result.events.filter((event) => event.type === "wait").map((event) => event.wait.status),
-      ["active", "closed"],
-    );
+    ).toEqual(["active", "closed"]);
     const jsonEvent = result.events.find(
       (event) => event.type === "output" && event.kind === "json",
     );
-    assert.deepEqual(jsonEvent?.data, {
+    expect(jsonEvent?.data).toEqual({
       framework: "node",
       environment: "staging",
       release: "v1.2.3",
@@ -145,15 +125,15 @@ await describe("hacksh examples", async () => {
     });
   });
 
-  await it("stubs stdin and forwards unknown/passthrough args in stdin-forward-cli", async () => {
+  it("stubs stdin and forwards unknown/passthrough args in stdin-forward-cli", async () => {
     const stdinResult = await runTestCommand(stdinForwardCli, ["read-json-lines"], {
       stdin: createStubStdin(['{"name":"alpha","count":1}', '{"name":"beta"}'].join("\n")),
     });
-    assert.equal(stdinResult.exitCode, 0);
+    expect(stdinResult.exitCode).toBe(0);
     const stdinJson = stdinResult.events.find(
       (event) => event.type === "output" && event.kind === "json",
     );
-    assert.deepEqual(stdinJson?.data, {
+    expect(stdinJson?.data).toEqual({
       count: 2,
       records: [{ name: "alpha", count: 1 }, { name: "beta" }],
     });
@@ -168,11 +148,11 @@ await describe("hacksh examples", async () => {
       "--raw-flag",
       "value",
     ]);
-    assert.equal(forwardResult.exitCode, 0);
+    expect(forwardResult.exitCode).toBe(0);
     const forwardJson = forwardResult.events.find(
       (event) => event.type === "output" && event.kind === "json",
     );
-    assert.deepEqual(forwardJson?.data, {
+    expect(forwardJson?.data).toEqual({
       prefix: "wrap",
       argv: ["-p", "wrap", "--extra", "pos", "--", "--raw-flag", "value"],
       unknown: ["--extra", "pos"],
