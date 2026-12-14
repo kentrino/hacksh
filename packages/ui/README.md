@@ -11,6 +11,7 @@ The preview updates a single spinner line with simulated progress, then runs a l
 not write files or contact external services. Verbose starts open in the preview
 so the four render passes are visible. In a normal command it starts closed.
 
+- Press **f** on the first screen to preview a failed render with sample answers. Press **r** to restart or **Enter** to leave the diagnostics on stderr and exit with code 1.
 - Click **Loaded scene settings**, then **scene → canvas** or **layers → [0]**
   to inspect nested fields. Click again to collapse a branch.
 - Click a command for details. **v** toggles verbose logs and **o**

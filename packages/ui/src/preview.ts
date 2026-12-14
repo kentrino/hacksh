@@ -43,6 +43,7 @@ function settings(name: string, location: string, palette: string): RunAction {
 }
 const introStore = reduceRun(undefined, [settings("Aurora", "Sapporo, Japan", palettes[0]!)]);
 function Preview(): ReactElement {
+  const [fail, setFail] = useState(false);
   const [intro, setIntro] = useState(true);
   const [answers, setAnswers] = useState<string[]>([]);
   const [value, setValue] = useState("");
@@ -50,6 +51,8 @@ function Preview(): ReactElement {
   const [frames, setFrames] = useState<string[]>([]);
   const [status, setStatus] = useState<"running" | "done" | "failed">("running");
   const [loadingFrame, setLoadingFrame] = useState(0);
+  const script = "src/preview-render.ts";
+  const command = "node " + script + (fail ? " --fail" : "");
   const step = answers.length;
   const started = step === 4;
   const stage = stages[Math.floor(loadingFrame / framesPerStage)];
@@ -72,7 +75,7 @@ function Preview(): ReactElement {
   }, [intro, started]);
   useEffect(() => {
     if (!started || loading) return;
-    const child = spawn(process.execPath, ["src/preview-render.ts"], {
+    const child = spawn(process.execPath, fail ? [script, "--fail"] : [script], {
       cwd: new URL("../", import.meta.url),
       stdio: ["ignore", "pipe", "ignore"],
     });
@@ -85,23 +88,37 @@ function Preview(): ReactElement {
       child.removeAllListeners("close");
       child.kill();
     };
-  }, [started, loading]);
+  }, [started, loading, fail]);
   function finish() {
     if (status === "done") result = store.outputs.join("");
+    if (status === "failed") {
+      process.exitCode = 1;
+      failure = ["× " + command, ...frames].join("\n") + "\n";
+    }
     app.clear();
     app.unmount();
   }
   useInput((input, key) => {
-    if (key.escape || ((intro || started) && input === "q") || (status === "done" && key.return)) {
+    if (
+      key.escape ||
+      ((intro || started) && input === "q") ||
+      (status !== "running" && key.return)
+    ) {
       finish();
       return;
     }
     if (intro) {
-      if (key.return) setIntro(false);
+      if (input === "f") {
+        setFail(true);
+        setIntro(false);
+        setAnswers([palettes[0]!, cities[3]!, "Aurora", "Yes"]);
+        setLoadingFrame(stages.length * framesPerStage);
+      } else if (key.return) setIntro(false);
       return;
     }
     if (started) {
       if (input === "r") {
+        setFail(false);
         setIntro(true);
         setFrames([]);
         setLoadingFrame(0);
@@ -144,7 +161,7 @@ function Preview(): ReactElement {
       createElement(
         Text,
         { color: color ? "#929aa9" : undefined },
-        "Click fields to explore · Enter continue · q quit",
+        "Click fields · Enter continue · f preview failure · q quit",
       ),
       createElement(RunView, { store: introStore, color, initialExpanded: [0] }),
     );
@@ -195,7 +212,7 @@ function Preview(): ReactElement {
       type: "command",
       id,
       name: "node",
-      invocation: "$ node src/preview-render.ts",
+      invocation: "$ " + command,
       status,
     });
   for (const [i, text] of frames.entries()) {
@@ -224,7 +241,7 @@ function Preview(): ReactElement {
     createElement(
       Text,
       { color: color ? "#929aa9" : undefined },
-      status === "done"
+      status !== "running"
         ? "v verbose · o outputs · r restart · Enter / q finish"
         : "v verbose · o outputs · r restart · q quit",
     ),
@@ -233,6 +250,8 @@ function Preview(): ReactElement {
 }
 if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error("Run the preview in a terminal");
 let result = "";
+let failure = "";
 const app = render(createElement(Preview), { incrementalRendering: true });
 await app.waitUntilExit();
 if (result) process.stdout.write(result);
+if (failure) process.stderr.write(failure);

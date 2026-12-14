@@ -7,6 +7,11 @@ for (const stage of [
   "Blending highlights",
   "Compositing stars",
 ]) {
+  if (stage === "Tracing ribbons" && process.argv.includes("--fail")) {
+    console.log("Render failed: invalid ribbon geometry");
+    process.exitCode = 1;
+    break;
+  }
   for (let step = 1; step <= 3; step++) {
     await delay(380);
     console.log(`${stage}  ${"━".repeat(step)}${"─".repeat(3 - step)}`);
