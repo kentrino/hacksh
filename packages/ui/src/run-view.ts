@@ -4,7 +4,7 @@ import wrapAnsi from "wrap-ansi";
 import stringWidth from "string-width";
 
 import type { RunStore } from "./store.ts";
-import { completedText, layout, type Section, type Disclosure } from "./layout.ts";
+import { completedText, layout, railEnd, type Section, type Disclosure } from "./layout.ts";
 
 interface Props {
   store: RunStore;
@@ -31,7 +31,7 @@ function PromptView({
   const { columns } = useWindowSize();
   const header = "▸ " + prompt.title;
   const context = prompt.context ?? [];
-  const rail = "│  ";
+  const rail = "│ ";
   const marker = prompt.editing ? "› " : "  ";
   // Match Ink's hard wrap, including a spare cell for the IME at the right edge.
   // A placeholder is visible but does not advance the caret.
@@ -101,7 +101,7 @@ function PromptView({
       createElement(
         Text,
         { key: rows.length, wrap: "hard" },
-        createElement(Text, { color: color ? "#777c86" : undefined }, "│  "),
+        createElement(Text, { color: color ? "#777c86" : undefined }, rail),
         option("(Y)es", prompt.confirm),
         "  ",
         option("(N)o", !prompt.confirm),
@@ -112,13 +112,12 @@ function PromptView({
     add(
       (choice.selected ? "❯ " : "  ") + choice.label + (choice.hint ? " — " + choice.hint : ""),
       choice.selected ? "#82e6ac" : undefined,
-      "│  ",
+      rail,
     );
   }
-  if (prompt.choices?.length === 0)
-    add("  No matches. Keep typing or backspace.", "#929aa9", "│  ");
-  if (prompt.error) add(prompt.error, "yellow", "│  ");
-  add(prompt.help, "#929aa9", "╰─ ");
+  if (prompt.choices?.length === 0) add("  No matches. Keep typing or backspace.", "#929aa9", rail);
+  if (prompt.error) add(prompt.error, "yellow", rail);
+  add(prompt.help, "#929aa9", "╰ ");
   return createElement(Box, { flexDirection: "column" }, rows);
 }
 
@@ -236,7 +235,8 @@ function Activity({
   return createElement(
     Box,
     { flexDirection: "column" },
-    lines.map(({ text, rail, tint, background, valueStyle }, key) => {
+    lines.map(({ text, rail, tree, tint, background, valueStyle, countStyle }, key) => {
+      const body = color && countStyle ? text.slice(0, countStyle.start) : text;
       const fill =
         color && background
           ? " ".repeat(Math.max(0, width - stringWidth(text) - (rail?.length ?? 0)))
@@ -244,17 +244,31 @@ function Activity({
       return createElement(
         Text,
         { key, wrap: "truncate-end" },
-        rail && createElement(Text, { color: color ? "#777c86" : undefined }, rail),
+        rail && color && rail.endsWith(railEnd)
+          ? createElement(
+              Text,
+              { color: "#777c86" },
+              rail.slice(0, -2),
+              createElement(Text, { color: "#5e636e" }, "─"),
+              createElement(Text, { color: "#454952" }, "╴"),
+            )
+          : rail && createElement(Text, { color: color ? "#777c86" : undefined }, rail),
+        tree && createElement(Text, { color: color ? "#454952" : undefined }, tree),
         createElement(
           Text,
           {
             color: color ? tint : undefined,
             backgroundColor: color && background ? "#18191c" : undefined,
           },
-          color && valueStyle ? text.slice(0, valueStyle.start) : text + fill || " ",
+          color && valueStyle
+            ? body.slice(0, valueStyle.start)
+            : body + fill || (countStyle ? "" : " "),
           color &&
             valueStyle &&
-            createElement(Text, { color: valueStyle.color }, text.slice(valueStyle.start)),
+            createElement(Text, { color: valueStyle.color }, body.slice(valueStyle.start)),
+          color &&
+            countStyle &&
+            createElement(Text, { color: countStyle.color }, text.slice(countStyle.start)),
         ),
       );
     }),

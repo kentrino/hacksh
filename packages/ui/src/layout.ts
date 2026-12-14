@@ -8,6 +8,8 @@ export interface Row {
   text: string;
   target?: Disclosure | Section;
   rail?: string;
+  tree?: string;
+  countStyle?: { start: number; color: string };
   tint?: string;
   valueStyle?: { start: number; color: string };
   background?: boolean;
@@ -17,9 +19,23 @@ const spinner = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
 const quiet = "#777c86";
 const grey = "#92969e";
 const options = { hard: true, trim: false, wordWrap: false };
-function branches(lines: readonly string[], width: number, target: Row["target"]): Row[] {
+export const railEnd = "╰─╴";
+function closingRail(target: Row["target"]): Row {
+  return { text: "", rail: railEnd, target };
+}
+
+function branches(
+  lines: readonly string[],
+  width: number,
+  target: Row["target"],
+  close = true,
+): Row[] {
   const parts = lines.flatMap((text) => wrap(text, Math.max(1, width - 3), options).split("\n"));
-  return parts.map((text, i) => ({ text, target, rail: i === parts.length - 1 ? "╰─ " : "│  " }));
+  return parts.map((text, i) => ({
+    text,
+    target,
+    rail: close && i === parts.length - 1 ? "╰─ " : "│  ",
+  }));
 }
 
 function fieldColor(value: unknown, open: boolean): string {
@@ -67,23 +83,27 @@ function fieldRows(
     const text = heading + stripVTControlCharacters(summary).replaceAll("\t", "  ");
     const color = fieldColor(value, open);
     let remaining = heading.length;
-    const next = prefix + (last ? "   " : "│  ");
+    const next = !prefix ? "" : prefix + (last ? "  " : "│ ");
+    const indent = count ? "" : "  ";
     const cap = Math.max(0, width - 6);
-    const parts = wrap(text, Math.max(1, width - Math.min(cap, prefix.length + 3)), options).split(
-      "\n",
-    );
+    const parts = wrap(
+      text,
+      Math.max(1, width - Math.min(cap, next.length + indent.length)),
+      options,
+    ).split("\n");
     parts.forEach((part, j) => {
-      const rail = j === 0 ? prefix + (last ? "╰─ " : "│  ") : next;
+      const rail = (prefix && j === 0 && last ? prefix + "╰ " : next) + indent;
       rows.push({
         text: part,
         tint: "#b2b8c2",
         valueStyle: { start: Math.min(remaining, part.length), color },
-        rail: rail.slice(Math.max(0, rail.length - cap)),
+        rail: "│  ",
+        tree: rail.slice(Math.max(0, rail.length - cap)),
         target: count ? path : undefined,
       });
       remaining = Math.max(0, remaining - part.length);
     });
-    if (open) rows.push(...fieldRows(value, path, expanded, width, next));
+    if (open) rows.push(...fieldRows(value, path, expanded, width, next || "  "));
   });
   return rows;
 }
@@ -120,10 +140,12 @@ function entryRows(
       ? entry.text
       : entry.title;
   const fields = command ? undefined : entry.fields;
-  const target = command || entry.details?.length || fields ? index : undefined;
+  const count = fields ? Object.keys(fields).length : 0;
+  const target = command || entry.details?.length || count ? index : undefined;
   const completed = command ? entry.status === "done" : entry.type === "message" && entry.completed;
-  const mark = target === undefined || completed ? "" : expanded ? "▾ " : "▸ ";
-  const rows: Row[] = wrap(mark + title, width, options)
+  const mark = target === undefined || (completed && !count) ? "" : expanded ? "▾ " : "▸ ";
+  const badge = count ? `{${count}}` : "";
+  const rows: Row[] = wrap(mark + title + (badge ? " " + badge : ""), width, options)
     .split("\n")
     .map((text, i) => ({
       text,
@@ -138,11 +160,21 @@ function entryRows(
         ? { start: i === 0 ? mark.length + 1 : 0, color: completedText }
         : undefined,
     }));
+  if (fields && badge) {
+    const color = fieldColor(fields, expanded);
+    // The badge may wrap across multiple rows in a narrow terminal.
+    let remaining = badge.length;
+    for (let i = rows.length - 1; i >= 0 && remaining > 0; i--) {
+      const row = rows[i]!;
+      row.countStyle = { start: Math.max(0, row.text.length - remaining), color };
+      remaining -= row.text.length;
+    }
+  }
   if (command) {
     const rail = expanded ? "│  " : "   ";
     rows.push({ text: entry.invocation, rail, target, tint: quiet });
     const history = store.history.get(entry.id)!;
-    const tail = history.slice(expanded ? -5 : -1);
+    const tail = expanded ? history.slice(-5) : completed ? [] : history.slice(-1);
     tail.forEach((text, i) => {
       const last = i === tail.length - 1;
       rows.push({
@@ -150,17 +182,16 @@ function entryRows(
         target,
         background: true,
         tint: last ? grey : quiet,
-        rail: expanded && last && !entry.details?.length ? "╰─ " : rail,
+        rail,
       });
     });
-    if (expanded && !tail.length && !entry.details?.length) rows[rows.length - 1]!.rail = "╰─ ";
   }
   if (expanded && entry.details?.length) {
-    const details = branches(entry.details, width, index);
-    if (fields) details[details.length - 1]!.rail = "│  ";
-    rows.push(...details);
+    rows.push(...branches(entry.details, width, index, !command && !count));
   }
-  if (expanded && fields) rows.push(...fieldRows(fields, index, opened, width));
+  if (expanded && count && fields)
+    rows.push(...fieldRows(fields, index, opened, Math.max(1, width - 3)));
+  if (expanded && (command || count)) rows.push(closingRail(index));
   return rows;
 }
 
@@ -197,39 +228,36 @@ export function layout(
   const available = Math.max(0, height - 2);
   const share = Math.floor(available / (1 + Number(verbose) + Number(outputs)));
   const position = (name: Section) => (focus === name ? offset : 0);
-  const details = page(
-    store.verbose.length,
-    (i) => {
-      const group = entryRows(
-        store,
-        `field:v${i}`,
-        store.verbose[i]!,
-        Math.max(1, width - 3),
-        expanded,
-      );
-      return group.map((row, j) => ({
-        ...row,
-        rail:
-          (i === store.verbose.length - 1 && j === group.length - 1 ? "╰─ " : "│  ") +
-          (row.rail ?? ""),
-      }));
-    },
-    verbose ? share : 0,
-    position("verbose"),
-  );
+  function sectionPage(target: "verbose" | "outputs", count: number, read: (i: number) => Row[]) {
+    // On very short screens keep the last content row visible.
+    const footer = count && share >= 2 ? [closingRail(target)] : [];
+    const content = page(count, read, share - footer.length, position(target));
+    return { ...content, footer };
+  }
+  const details = sectionPage("verbose", verbose ? store.verbose.length : 0, (i) => {
+    const group = entryRows(
+      store,
+      `field:v${i}`,
+      store.verbose[i]!,
+      Math.max(1, width - 3),
+      expanded,
+    );
+    return group.map((row) => ({
+      ...row,
+      rail: "│  " + (row.rail ?? ""),
+    }));
+  });
   const outputLines =
     outputs && store.outputs.length ? store.outputs.join("").replace(/\n$/u, "").split("\n") : [];
-  const results = page(
-    outputLines.length,
-    (i) => {
-      const group = branches([outputLines[i]!], width, "outputs");
-      if (i < outputLines.length - 1) group[group.length - 1]!.rail = "│  ";
-      return group;
-    },
-    share,
-    position("outputs"),
+  const results = sectionPage("outputs", outputLines.length, (i) =>
+    branches([outputLines[i]!], width, "outputs", false),
   );
-  const logHeight = available - details.rows.length - results.rows.length;
+  const logHeight =
+    available -
+    details.rows.length -
+    details.footer.length -
+    results.rows.length -
+    results.footer.length;
   const logs = page(
     store.entries.length,
     (i) => entryRows(store, i, store.entries[i]!, width, expanded),
@@ -241,13 +269,13 @@ export function layout(
   function header(target: Section, open: boolean, label: string, count: number) {
     lines.push({
       target,
-      text: `${open ? "▾" : "▸"} ${label} (${count})${focus === target ? " ◀" : ""}`,
+      text: `${open ? "▾" : "▸"} ${label} (${count})`,
       tint: target === "outputs" ? "#62dbe7" : grey,
     });
   }
   if (height >= 2) header("verbose", verbose, "Verbose", store.verbose.length);
-  lines.push(...details.rows);
+  lines.push(...details.rows, ...details.footer);
   header("outputs", outputs, "Outputs", store.outputs.length);
-  lines.push(...results.rows);
+  lines.push(...results.rows, ...results.footer);
   return { lines, current };
 }

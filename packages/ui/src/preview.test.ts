@@ -32,9 +32,9 @@ it("previews a full run inline and leaves only its results after the shell histo
     );
     const line = buffer.getLine(index!);
     expect(line?.getCell(0)?.getChars()).toBe("│");
-    for (const column of [0, 1, 2]) expect(line?.getCell(column)?.isBgDefault()).toBeTruthy();
-    expect(line?.getCell(3)?.getChars()).toBe("›");
-    expect(line?.getCell(3)?.getBgColor()).toBe(0x282a30);
+    for (const column of [0, 1]) expect(line?.getCell(column)?.isBgDefault()).toBeTruthy();
+    expect(line?.getCell(2)?.getChars()).toBe("›");
+    expect(line?.getCell(2)?.getBgColor()).toBe(0x282a30);
     expect(line?.getCell(cols - 1)?.getBgColor()).toBe(0x282a30);
     expect(
       buffer
@@ -68,7 +68,17 @@ it("previews a full run inline and leaves only its results after the shell histo
     child.write(`\x1b[<0;3;${row}M\x1b[<0;3;${row}m`);
   }
   try {
-    await waitFor("▾ Loaded scene settings");
+    await waitFor("▾ Loaded scene settings {5}");
+    expect(foreground("Loaded scene settings", "{5}")).toBe(0x777c86);
+    await click("▾ Loaded scene settings");
+    await waitFor("▸ Loaded scene settings {5}");
+    expect(foreground("Loaded scene settings", "{5}")).toBe(0x75c7e5);
+    await click("▸ Loaded scene settings");
+    await waitFor("▾ Loaded scene settings {5}");
+    expect(foreground("scene:", "│")).toBe(0x777c86);
+    expect(foreground("╰─╴", "╰")).toBe(0x777c86);
+    expect(foreground("╰─╴", "─")).toBe(0x5e636e);
+    expect(foreground("╰─╴", "╴")).toBe(0x454952);
     expect(screen()).not.toContain("Color palette");
     expect(foreground("scene:", "{3}")).toBe(0x75c7e5);
     expect(foreground("layers:", "[2]")).toBe(0xc1a2f7);
@@ -77,6 +87,7 @@ it("previews a full run inline and leaves only its results after the shell histo
     expect(foreground("outputFile:", "null")).toBe(0x969ba6);
     await click("▸ scene:");
     await waitFor("name: Aurora");
+    expect(foreground("canvas:", "╰")).toBe(0x454952);
     expect(foreground("scene:", "{3}")).toBe(0x777c86);
     expect(foreground("scene:", "scene")).toBe(0xb2b8c2);
     expect(foreground("name:", "Aurora")).toBe(0x90d7ac);
@@ -100,25 +111,25 @@ it("previews a full run inline and leaves only its results after the shell histo
     expect(foreground("✓ Color palette", "✓")).toBe(0x82e6ac);
     expect(foreground("✓ Color palette", "Color")).toBe(0xc9cbd0);
     checkField("Search cities or countries");
-    await expectCursor(5, 4);
+    await expectCursor(4, 4);
     child.write("日本");
-    await expectCursor(9, 4);
+    await expectCursor(8, 4);
     child.write("\x7f\x7f");
-    await expectCursor(5, 4);
+    await expectCursor(4, 4);
     child.write("japan");
     await waitFor("❯ Sapporo, Japan");
     child.write("\r");
     await waitFor("Scene name");
     checkField("› Aurora");
-    await expectCursor(5, 5);
+    await expectCursor(4, 5);
     child.write("夜空");
     await waitFor("› 夜空");
     checkField("› 夜空");
-    await expectCursor(9, 5);
+    await expectCursor(8, 5);
     child.write("日".repeat(32));
-    await expectCursor(2, 6);
+    await expectCursor(0, 6);
     child.write("\x7f".repeat(32));
-    await expectCursor(9, 5);
+    await expectCursor(8, 5);
     child.write("\r");
     await waitFor("❯ (N)o");
     expect(foreground("(Y)es", "Y")).toBe(0x777c86);

@@ -641,8 +641,9 @@ export function createPrettyPrinter(options: PrettyPrinterInternalOptions = {}):
         : prompt.kind === "autocomplete"
           ? `${symbols.marks.prompt}  ${prompt.message}`
           : promptHeaderLines(prompt.message, symbols.bar, (text) => text).join("\n");
+      const inputPrefix = options.renderActivePrompt ? "│ › " : `${symbols.bar}  > `;
       const cursor = terminalPosition(
-        `${prefix}${header}\n${symbols.bar}  > ${inputText}`,
+        `${prefix}${header}\n${inputPrefix}${inputText}`,
         stderr.columns,
       );
       // The input's trailing space resolves pending wrap at an exact right edge.

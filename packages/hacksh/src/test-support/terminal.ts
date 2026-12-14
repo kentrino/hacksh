@@ -58,7 +58,7 @@ export function openAutocomplete(columns = 80) {
     choices: () => {
       const rows = lines();
       const start = rows.indexOf("▸ Choose a language") + 1;
-      const end = rows.findIndex((line, index) => index > start && line.startsWith("╰─ "));
+      const end = rows.findIndex((line, index) => index > start && line.startsWith("╰ "));
       return rows.slice(start, end).join("\n");
     },
     cursor: () => ({ row: screen.buffer.active.cursorY, column: screen.buffer.active.cursorX }),

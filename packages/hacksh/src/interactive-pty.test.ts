@@ -124,7 +124,7 @@ it("opens and closes both sections with mouse and keyboard", async () => {
     ["\x1b[6n", "\x1b[12;1R"],
     ["▸ Outputs (3)", "v"],
     ["▸ Verbose (2)", "o"],
-    ["first result", "\x03"],
+    ['"value": 42', "\x03"],
   ] as const;
   let from = 0;
   let step = 0;
@@ -202,13 +202,14 @@ it("still cancels an interactive prompt on Escape", async () => {
   expect(code).toBe(130);
 });
 
-it("discloses info properties and child history without losing the latest line", async () => {
+it("discloses info properties and child history after command completion", async () => {
   let step = 0;
   let from = 0;
   const { code } = await run({ CHILD_VIEW: "1" }, (child, text) => {
     const frame = text.slice(from);
-    if (step === 0 && frame.includes("last-frame") && frame.includes("✓ node")) {
+    if (step === 0 && frame.includes("✓ node")) {
       expect(frame).not.toContain("▸ ✓ node");
+      expect(frame).toContain("▸ Scene {1}");
       expect(frame).not.toContain("palette:");
       expect(frame).not.toContain("│  first-frame");
       step++;
@@ -217,8 +218,13 @@ it("discloses info properties and child history without losing the latest line",
     } else if (step === 1 && frame.includes("palette: indigo")) {
       step++;
       from = text.length;
-      child.write("\x1b[<0;2;3M");
-    } else if (step === 2 && frame.includes("│  first-frame") && frame.includes("╰─ last-frame")) {
+      child.write("\x1b[<0;2;4M");
+    } else if (
+      step === 2 &&
+      frame.includes("│  first-frame") &&
+      frame.includes("│  last-frame") &&
+      frame.includes("╰─╴")
+    ) {
       step++;
       child.write("\x03");
     }
