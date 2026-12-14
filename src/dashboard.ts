@@ -1,6 +1,6 @@
 import { stripVTControlCharacters } from "node:util";
 import { Box, Text, useInput, useStdin, useWindowSize } from "ink";
-import { createElement, useEffect, useEffectEvent, useState } from "react";
+import { type ReactElement, createElement, useEffect, useEffectEvent, useState } from "react";
 import stringWidth from "string-width";
 import wrapAnsi from "wrap-ansi";
 
@@ -47,7 +47,7 @@ function windowRows(
 
 type Section = "logs" | "verbose" | "outputs";
 
-export function Dashboard(props: DashboardProps) {
+export function Dashboard(props: DashboardProps): ReactElement {
   const { columns, rows } = useWindowSize();
   const width = Math.max(1, columns);
   const [verbose, setVerbose] = useState(false);
