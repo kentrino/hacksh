@@ -54,16 +54,14 @@ export function openAutocomplete(columns = 80) {
   }
   return {
     send: (text: string) => child.write(text),
-    // Only the query and candidates: help wording and decorations are not a contract.
-    choices: () => {
-      const rows = lines();
-      const start = rows.indexOf("▸ Choose a language") + 1;
-      const end = rows.findIndex((line, index) => index > start && line.startsWith("╰ "));
-      return rows.slice(start, end).join("\n");
-    },
+    lines,
     cursor: () => ({ row: screen.buffer.active.cursorY, column: screen.buffer.active.cursorX }),
-    async expectChoices(expected: string) {
-      await expect.poll(() => this.choices(), { timeout: 3000 }).toBe(trimIndent(expected));
+    async waitFor(label: string) {
+      await expect
+        .poll(() => lines().some((line) => line.includes(label)), { timeout: 3000 })
+        .toBe(true);
+      const row = lines().findIndex((line) => line.includes(label));
+      return { row, column: lines()[row]!.indexOf(label) };
     },
     async expectExit(code: number, result: string) {
       await expect.poll(() => exitCode, { timeout: 3000 }).toBe(code);

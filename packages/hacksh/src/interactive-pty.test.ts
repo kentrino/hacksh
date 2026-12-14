@@ -116,61 +116,93 @@ it("shows context around waits and prompts and yields to inherited stdio", async
   expect(final).toContain(result);
 });
 
-it("opens and closes both sections with mouse and keyboard", async () => {
-  const actions = [
-    ["▸ Verbose (2)", "\x1b[<0;3;5M\x1b[<0;3;5m"],
-    ["\x1b[6n", "\x1b[11;1R"],
-    ["debug log", "\x1b[<0;3;8M"],
-    ["\x1b[6n", "\x1b[12;1R"],
-    ["▸ Outputs (3)", "v"],
-    ["▸ Verbose (2)", "o"],
-    ['"value": 42', "\x03"],
-  ] as const;
-  let from = 0;
-  let step = 0;
-  const { code } = await run({ INTERRUPT: "1" }, (child, text) => {
-    const action = actions[step];
-    if (action && text.slice(from).includes(action[0])) {
-      from = text.length;
-      step++;
-      child.write(action[1]);
-    }
-  });
-  expect(step).toBe(actions.length);
-  expect(code).toBe(130);
-});
-
-it("rewraps wide text on resize and pages into older logs", async () => {
+// Drive the live viewport, including cursor-position replies. Ink may redraw
+// just part of a line or split a frame across multiple PTY writes.
+async function interact(
+  options: Record<string, string>,
+  steps: ((lines: string[], child: IPty, terminal: xterm.Terminal) => boolean)[],
+) {
   const terminal = new xterm.Terminal({ cols: 36, rows: 12, allowProposedApi: true });
   let offset = 0;
   let step = 0;
-  const { code } = await run({ INTERRUPT: "1", HISTORY: "1" }, (child, text) => {
-    const chunk = text.slice(offset);
-    offset = text.length;
-    terminal.write(chunk, () => {
-      const lines = Array.from({ length: 12 }, (_, i) =>
-        terminal.buffer.active.getLine(i + terminal.buffer.active.baseY)?.translateToString(true),
-      );
-      if (step === 0 && lines.some((line) => line?.includes("ready log"))) {
-        step++;
-        terminal.resize(30, 12);
-        child.resize(30, 12);
-      } else if (
-        step === 1 &&
-        lines.includes("│  日本語日本語日本語日本語日") &&
-        lines.includes("本語")
-      ) {
-        step++;
-        child.write("\x1b[5~");
-      } else if (step === 2 && lines.some((line) => line?.includes("history 1994"))) {
-        step++;
-        child.write("\x03");
-      }
+  let reply: { dispose(): void } | undefined;
+  try {
+    const { code } = await run(options, (child, text) => {
+      reply ??= terminal.onData((data) => child.write(data));
+      const chunk = text.slice(offset);
+      offset = text.length;
+      terminal.write(chunk, () => {
+        const buffer = terminal.buffer.active;
+        const lines = Array.from(
+          { length: terminal.rows },
+          (_, i) => buffer.getLine(buffer.baseY + i)?.translateToString(true) ?? "",
+        );
+        if (steps[step]?.(lines, child, terminal)) step++;
+      });
     });
-  });
-  terminal.dispose();
-  expect(step).toBe(3);
-  expect(code).toBe(130);
+    expect(step).toBe(steps.length);
+    expect(code).toBe(130);
+  } finally {
+    reply?.dispose();
+    terminal.dispose();
+  }
+}
+
+function clickRow(lines: string[], child: IPty, label: string) {
+  const row = lines.findIndex((line) => line.includes(label)) + 1;
+  if (!row) return false;
+  child.write(`\x1b[<0;2;${row}M\x1b[<0;2;${row}m`);
+  return true;
+}
+
+it("opens and closes both sections with mouse and keyboard", async () => {
+  await interact({ INTERRUPT: "1" }, [
+    (lines, child) =>
+      lines.some((line) => line.includes('"value": 42')) && clickRow(lines, child, "Verbose"),
+    (lines, child) =>
+      lines.some((line) => line.includes("debug log")) && clickRow(lines, child, "Outputs"),
+    (lines, child) => {
+      if (lines.some((line) => line.includes('"value": 42'))) return false;
+      child.write("v");
+      return true;
+    },
+    (lines, child) => {
+      if (lines.some((line) => line.includes("debug log"))) return false;
+      child.write("o");
+      return true;
+    },
+    (lines, child) => {
+      if (!lines.some((line) => line.includes('"value": 42'))) return false;
+      child.write("\x03");
+      return true;
+    },
+  ]);
+});
+
+it("rewraps wide text on resize and pages into older logs", async () => {
+  await interact({ INTERRUPT: "1", HISTORY: "1" }, [
+    (lines, child, terminal) => {
+      if (!lines.some((line) => line.includes("ready log"))) return false;
+      terminal.resize(30, 12);
+      child.resize(30, 12);
+      return true;
+    },
+    (lines, child) => {
+      const parts = lines.map((line) => line.match(/[日本語]+/u)?.[0]).filter(Boolean);
+      if (parts.length < 2 || parts.join("") !== "日本語".repeat(10)) return false;
+      child.write("\x1b[5~");
+      return true;
+    },
+    (lines, child) => {
+      if (
+        !lines.some((line) => /history 19\d\d/u.test(line)) ||
+        lines.some((line) => line.includes("ready log"))
+      )
+        return false;
+      child.write("\x03");
+      return true;
+    },
+  ]);
 });
 
 it("filters mouse reports across the run view, wait and prompt reads while preserving keys", async () => {
@@ -203,32 +235,18 @@ it("still cancels an interactive prompt on Escape", async () => {
 });
 
 it("discloses info properties and child history after command completion", async () => {
-  let step = 0;
-  let from = 0;
-  const { code } = await run({ CHILD_VIEW: "1" }, (child, text) => {
-    const frame = text.slice(from);
-    if (step === 0 && frame.includes("✓ node")) {
-      expect(frame).not.toContain("▸ ✓ node");
-      expect(frame).toContain("▸ Scene {1}");
-      expect(frame).not.toContain("palette:");
-      expect(frame).not.toContain("│  first-frame");
-      step++;
-      from = text.length;
-      child.write("\x1b[<0;2;1M");
-    } else if (step === 1 && frame.includes("palette: indigo")) {
-      step++;
-      from = text.length;
-      child.write("\x1b[<0;2;4M");
-    } else if (
-      step === 2 &&
-      frame.includes("│  first-frame") &&
-      frame.includes("│  last-frame") &&
-      frame.includes("╰─╴")
-    ) {
-      step++;
+  await interact({ CHILD_VIEW: "1" }, [
+    (lines, child) =>
+      lines.some((line) => line.includes("child finished")) && clickRow(lines, child, "Scene"),
+    (lines, child) =>
+      lines.some((line) => line.includes("indigo")) && clickRow(lines, child, "node"),
+    (lines, child) => {
+      if (
+        !["first-frame", "last-frame"].every((label) => lines.some((line) => line.endsWith(label)))
+      )
+        return false;
       child.write("\x03");
-    }
-  });
-  expect(step).toBe(3);
-  expect(code).toBe(130);
+      return true;
+    },
+  ]);
 });

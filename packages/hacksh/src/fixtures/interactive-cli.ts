@@ -14,6 +14,7 @@ await runMain(
           ["-e", "console.log('first-frame'); console.log('last-frame')"],
           { stdout: "print" },
         );
+        logger.info("child finished");
         await new Promise<void>((resolve) =>
           signal.addEventListener("abort", () => resolve(), { once: true }),
         );
