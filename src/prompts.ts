@@ -371,11 +371,26 @@ export class PromptController implements Prompter {
         const onEnd = (): void => fail("eof", "Prompt input ended before a value was submitted");
         const onError = (cause: unknown): void => fail("input-error", "Prompt input failed", cause);
         const onAbort = (): void => fail("aborted", "Prompt aborted", this.#signal.reason);
+        const mouse = this.#terminal.mouseReports;
+        let escapeTimer: NodeJS.Timeout | undefined;
         const onData = (chunk: unknown): void => {
-          if (typeof chunk === "string" || chunk instanceof Uint8Array) keypressInput.write(chunk);
-          else fail("input-error", "Prompt input produced a non-byte value");
+          if (typeof chunk !== "string" && !(chunk instanceof Uint8Array)) {
+            fail("input-error", "Prompt input produced a non-byte value");
+            return;
+          }
+          if (!mouse) {
+            keypressInput.write(chunk);
+            return;
+          }
+          clearTimeout(escapeTimer);
+          const keys = mouse.keys(chunk);
+          // Let readline handle a standalone Escape after a short ambiguity window.
+          if (mouse.pending)
+            escapeTimer = setTimeout(() => keypressInput.write(mouse.flush()), 100);
+          if (keys.length) keypressInput.write(keys);
         };
         const cleanup = (): void => {
+          clearTimeout(escapeTimer);
           keypressInput.removeListener("keypress", onKeypress);
           keypressInput.destroy();
           input.removeListener("data", onData as (...args: never[]) => void);

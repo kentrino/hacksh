@@ -141,3 +141,32 @@ it("rewraps wide text on resize and pages into older logs", async () => {
   expect(screen).toContain("history 1994");
   expect(code).toBe(130);
 });
+
+it("filters mouse reports across dashboard, wait and prompt reads while preserving keys", async () => {
+  const actions = [
+    ["ready log", "\x1b[<0;"],
+    ["loading", "3;7M\x1b[<0;3;7m"],
+    ["Name?", "日\x1b[<64;"],
+    ["Proceed?", "\x1b[<0;3;7my\r"],
+  ];
+  const { code, final } = await run({ MOUSE: "1" }, (child, text) => {
+    const action = actions[0];
+    if (!action || !text.includes(action[0]!)) return;
+    actions.shift();
+    child.write(action[1]!);
+    if (action[0] === "Name?") setTimeout(() => child.write("3;7M本\r"), 30);
+  });
+  expect(code).toBe(0);
+  expect(final).toContain("Answer=日本");
+});
+
+it("still cancels a dashboard prompt on Escape", async () => {
+  let sent = false;
+  const { code } = await run({ PROMPT: "1" }, (child, text) => {
+    if (!sent && text.includes("Continue?")) {
+      sent = true;
+      child.write("\x1b");
+    }
+  });
+  expect(code).toBe(130);
+});

@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { Dashboard, type DashboardProps } from "./dashboard.ts";
 import { createPrettyPrinter } from "./pretty.ts";
 import { eventStream, type Printer } from "./printer.ts";
-import type { TerminalLock } from "./terminal.ts";
+import { MouseReports, type TerminalLock } from "./terminal.ts";
 
 export interface DashboardPrinter extends Printer {
   finish(success: boolean): Promise<void>;
@@ -19,7 +19,7 @@ function Screen(props: DashboardProps) {
 
 // Ink sets a UTF-8 decoder on its input. Keep the command's stdin byte-oriented
 // and detach synchronously before the next terminal owner sets its raw mode.
-function dashboardInput() {
+function dashboardInput(mouse: MouseReports) {
   const raw = process.stdin.isRaw;
   const flowing = process.stdin.readableFlowing;
   let active = false;
@@ -30,8 +30,11 @@ function dashboardInput() {
       active = enabled;
       process.stdin.setRawMode(enabled || raw);
       process.stderr.write(enabled ? "\x1b[?1000h\x1b[?1006h" : "\x1b[?1006l\x1b[?1000l");
-      if (enabled) process.stdin.pipe(input, { end: false });
-      else {
+      if (enabled) {
+        process.stdin.on("data", mouse.observe);
+        process.stdin.pipe(input, { end: false });
+      } else {
+        process.stdin.off("data", mouse.observe);
         process.stdin.unpipe(input);
         if (flowing) process.stdin.resume();
         else process.stdin.pause();
@@ -76,7 +79,8 @@ export function createDashboardPrinter(
     });
     if (instance) instance.rerender(screen);
     else {
-      input = dashboardInput();
+      terminal.mouseReports = new MouseReports();
+      input = dashboardInput(terminal.mouseReports);
       instance = render(screen, {
         stdout: process.stderr,
         stdin: input,

@@ -21,6 +21,13 @@ await runMain(
       output.json(payload);
       payload.value = 0;
       if (process.env.EARLY_EXIT) process.exit(0);
+      if (process.env.MOUSE) {
+        await setTimeout(200);
+        await wait(() => setTimeout(150), { message: "loading" });
+        const name = await prompt.text({ message: "Name?" });
+        await prompt.confirm({ message: "Proceed?" });
+        output.println("Answer=" + name);
+      }
       if (process.env.PROMPT) {
         await wait(() => logger.info("during wait"), { message: "loading" });
         await prompt.confirm({ message: "Continue?" });
