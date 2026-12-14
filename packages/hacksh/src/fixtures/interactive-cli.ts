@@ -3,10 +3,22 @@ import { defineCommand, HackshError, runMain } from "../index.ts";
 
 await runMain(
   defineCommand({
-    name: "dashboard",
+    name: "interactive",
     async run({ logger, output, signal, prompt, wait, exec }) {
       logger.trace("trace log");
       logger.debug("debug log");
+      if (process.env.CHILD_VIEW) {
+        logger.info("Scene", { palette: "indigo" });
+        await exec(
+          process.execPath,
+          ["-e", "console.log('first-frame'); console.log('last-frame')"],
+          { stdout: "print" },
+        );
+        await new Promise<void>((resolve) =>
+          signal.addEventListener("abort", () => resolve(), { once: true }),
+        );
+        return;
+      }
       if (process.env.HISTORY) {
         for (let i = 0; i < 2000; i++) logger.info("history " + i);
         await exec(process.execPath, ["-e", "console.log('日本語'.repeat(10))"], {

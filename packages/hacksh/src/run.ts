@@ -23,7 +23,7 @@ import {
   type TerminalInput,
   type TerminalOutput,
 } from "@hacksh/printer";
-import type { DashboardPrinter, DashboardTerminal } from "@hacksh/printer/dashboard";
+import type { InteractivePrinter, InteractiveTerminal } from "@hacksh/printer/interactive";
 import {
   createExec,
   createStdin,
@@ -369,8 +369,8 @@ async function executeCommand<Data>(
   const category = [...(root.name === undefined ? [] : [root.name]), ...commandPath];
   output.setCategory(category);
   const contract = readPipeContract(resolved.command);
-  if (contract === undefined && output.startDashboard) {
-    await output.startDashboard(signal);
+  if (contract === undefined && output.startInteractive) {
+    await output.startInteractive(signal);
     signal.throwIfAborted();
   }
   // Aborted by the pipe sink when the downstream reader goes away.
@@ -388,6 +388,7 @@ async function executeCommand<Data>(
     env,
     mode: { interactive: output.interactive },
     print: (event) => printer.print(event),
+    onCommandEnd: output.onCommandEnd,
     terminal: output.terminal,
     ...(stdin === undefined ? {} : { blocksInheritedStdin: () => stdin.blocksInheritedStdin }),
     ...(contract?.output === undefined ? {} : { blocksInheritedStdout: () => true }),
@@ -702,7 +703,8 @@ async function invocationConfig(
 }
 
 interface PreparedOutput extends PrintQueue {
-  startDashboard?: (signal: AbortSignal) => Promise<void>;
+  onCommandEnd: InteractivePrinter["onCommandEnd"];
+  startInteractive?: (signal: AbortSignal) => Promise<void>;
   finish(success: boolean): Promise<void>;
   interactive: boolean;
   nonInteractiveReason?: NonInteractiveReason;
@@ -741,7 +743,7 @@ function prepareOutput(
     stdout === process.stdout &&
     stdout.isTTY &&
     (options.stderr ?? process.stderr) === process.stderr;
-  let dashboard: DashboardPrinter | undefined;
+  let interactivePrinter: InteractivePrinter | undefined;
   let primary = filterLogPrinter(
     selectOutputPrinter(options, options.printer, mode),
     logLevel ?? "info",
@@ -786,11 +788,12 @@ function prepareOutput(
     input,
     stdout,
     terminal,
-    startDashboard: eligible
+    onCommandEnd: (id, success) => interactivePrinter?.onCommandEnd(id, success),
+    startInteractive: eligible
       ? async (signal) => {
-          const { createDashboardPrinter } = await import("@hacksh/printer/dashboard");
+          const { createInteractivePrinter } = await import("@hacksh/printer/interactive");
           signal.throwIfAborted();
-          const dashboardTerminal: DashboardTerminal = {
+          const interactiveTerminal: InteractiveTerminal = {
             get owner() {
               return terminal.owner;
             },
@@ -806,18 +809,18 @@ function prepareOutput(
               return mouse.observe;
             },
           };
-          dashboard = createDashboardPrinter(
-            dashboardTerminal,
+          interactivePrinter = createInteractivePrinter(
+            interactiveTerminal,
             signal,
             mode.color.stderr,
             logLevel === undefined,
             summarizeError,
           );
-          primary = filterLogPrinter(dashboard, logLevel ?? "trace");
+          primary = filterLogPrinter(interactivePrinter, logLevel ?? "trace");
         }
       : undefined,
     async finish(success) {
-      await dashboard?.finish(success);
+      await interactivePrinter?.finish(success);
     },
     setCategory(category) {
       runInfo = { ...runInfo, category };

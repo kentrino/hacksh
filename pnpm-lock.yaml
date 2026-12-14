@@ -339,18 +339,15 @@ importers:
 
   packages/printer:
     dependencies:
+      '@hacksh/ui':
+        specifier: workspace:*
+        version: link:../ui
       ink:
         specifier: 'catalog:'
         version: 8.0.0(@types/react@19.3.3)(react@19.3.1)
       react:
         specifier: 'catalog:'
         version: 19.3.1
-      string-width:
-        specifier: 'catalog:'
-        version: 8.3.0
-      wrap-ansi:
-        specifier: 'catalog:'
-        version: 10.0.2
 
   packages/runtime:
     dependencies:
@@ -366,6 +363,21 @@ importers:
       zod:
         specifier: ^4.0.0
         version: 4.6.7
+
+  packages/ui:
+    dependencies:
+      ink:
+        specifier: 'catalog:'
+        version: 8.0.0(@types/react@19.3.3)(react@19.3.1)
+      react:
+        specifier: 'catalog:'
+        version: 19.3.1
+      string-width:
+        specifier: 'catalog:'
+        version: 8.3.0
+      wrap-ansi:
+        specifier: 'catalog:'
+        version: 10.0.2
 
 packages:
 

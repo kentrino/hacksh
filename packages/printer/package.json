@@ -5,12 +5,11 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./dashboard": "./src/dashboard/index.ts"
+    "./interactive": "./src/interactive.ts"
   },
   "dependencies": {
+    "@hacksh/ui": "workspace:*",
     "ink": "catalog:",
-    "react": "catalog:",
-    "string-width": "catalog:",
-    "wrap-ansi": "catalog:"
+    "react": "catalog:"
   }
 }

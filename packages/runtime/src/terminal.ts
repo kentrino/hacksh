@@ -33,17 +33,17 @@ export function terminalInUseMessage(owner: TerminalOwner | undefined): string {
 // Latin-1 maps bytes one-to-one so split UTF-8 keys survive the round trip.
 export class MouseReports {
   #pending = "";
-  #dashboardBytes = 0;
+  #viewBytes = 0;
 
   observe = (chunk: Uint8Array | string): void => {
     this.#pending = this.#prefix(this.#pending + Buffer.from(chunk).toString("latin1"));
-    this.#dashboardBytes = this.#pending.length;
+    this.#viewBytes = this.#pending.length;
   };
 
   #prefix(data: string): string {
     const start = data.lastIndexOf("\x1b");
     if (start < 0 || data.length - start > 32) return "";
-    return /^(?:\[(?:<(?:\d+;){0,2}\d*)?)?$/u.test(data.slice(start + 1)) ? data.slice(start) : "";
+    return /^(?:\[(?:<?(?:\d+;){0,2}\d*)?)?$/u.test(data.slice(start + 1)) ? data.slice(start) : "";
   }
 
   get pending(): boolean {
@@ -58,18 +58,18 @@ export class MouseReports {
     const parts = complete.split("\x1b");
     let keys = parts[0]!;
     for (const part of parts.slice(1)) {
-      const report = /^\[<\d+;\d+;\d+[Mm]/u.exec(part);
-      // Unmatched dashboard bytes belong to Ink, not the prompt.
-      keys += report ? part.slice(report[0].length) : ("\x1b" + part).slice(this.#dashboardBytes);
-      this.#dashboardBytes = 0;
+      const report = /^\[(?:<\d+;\d+;\d+[Mm]|\d+;\d+R)/u.exec(part);
+      // Unmatched view bytes belong to Ink, not the prompt.
+      keys += report ? part.slice(report[0].length) : ("\x1b" + part).slice(this.#viewBytes);
+      this.#viewBytes = 0;
     }
     return Buffer.from(keys, "latin1");
   }
 
   flush(): string {
-    const keys = this.#pending.slice(this.#dashboardBytes);
+    const keys = this.#pending.slice(this.#viewBytes);
     this.#pending = "";
-    this.#dashboardBytes = 0;
+    this.#viewBytes = 0;
     return keys;
   }
 }

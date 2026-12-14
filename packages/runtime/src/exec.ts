@@ -3,6 +3,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import type { Readable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import {
+  groupExecEvent,
   formatExecCommand,
   type ExecCommand,
   type ExecOutputPrintEvent,
@@ -123,6 +124,7 @@ export interface ExecContext {
   env: Environment | undefined;
   mode: { readonly interactive: boolean };
   print(event: ExecPrintEvent | ExecOutputPrintEvent): void | Promise<void>;
+  onCommandEnd?(id: object, success: boolean): void;
   terminal: TerminalLock;
   /** True while this invocation's stdin read is in progress or stopped before EOF. */
   blocksInheritedStdin?: () => boolean;
@@ -425,7 +427,12 @@ function createOutputPump(plan: ExecPlan, context: ExecContext): OutputPump | un
     chain = chain.then(async () => {
       if (failure) return;
       try {
-        await context.print({ type: "exec-output", stream, text: displayLine(raw, plan.redact) });
+        await context.print(
+          groupExecEvent(
+            { type: "exec-output", stream, text: displayLine(raw, plan.redact) },
+            plan.reported,
+          ),
+        );
       } catch (error) {
         failure = { error };
       }
@@ -506,13 +513,16 @@ function isSpawnErrno(error: unknown): error is NodeJS.ErrnoException {
 
 function execEvent(plan: ExecPlan, phase: "start" | "skip"): ExecPrintEvent {
   const { file, args, cwd } = plan.reported;
-  return {
-    type: "exec",
-    phase,
-    command: cwd === undefined ? { file, args } : { file, args, cwd },
-    stdio: commandStdio(plan),
-    interactive: plan.interactive,
-  };
+  return groupExecEvent(
+    {
+      type: "exec",
+      phase,
+      command: cwd === undefined ? { file, args } : { file, args, cwd },
+      stdio: commandStdio(plan),
+      interactive: plan.interactive,
+    },
+    plan.reported,
+  );
 }
 
 function commandStdio(plan: ExecPlan): ExecStdio {
@@ -725,7 +735,9 @@ async function execute(
   }
   try {
     if (plan.display) await context.print(execEvent(plan, "start"));
-    return complete(plan, stripResultStreams(await runner(plan)), context);
+    const result = stripResultStreams(await runner(plan));
+    if (plan.display) context.onCommandEnd?.(plan.reported, result.status === "succeeded");
+    return complete(plan, result, context);
   } finally {
     if (holdTerminal) context.terminal.release();
   }

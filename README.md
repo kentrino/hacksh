@@ -1328,8 +1328,11 @@ blanket-wrap unknown exceptions in `HackshError`: doing so would hide that disti
 ### Printers and events
 
 Interactive non-pipe commands using the default printer with all three process streams
-connected to a terminal open an Ink dashboard on the alternate screen. Logs wrap to the
-terminal width. Printed child output has a gray background when color is enabled.
+connected to a terminal show an inline Ink run view below the command. Logs wrap to the
+terminal width. Click a log message to inspect its details. Objects and arrays with
+children can be expanded independently, including in Verbose. Click a command to
+expand its latest line into up to five recent lines. The invocation stays muted
+and printed child output has a gray background when color is enabled.
 
 - Click **Verbose** or press **v** to reveal debug and trace lines. An explicit log level
   puts the matching records in the main log instead.
@@ -1339,13 +1342,13 @@ terminal width. Printed child output has a gray background when color is enabled
   panel. Scroll with the arrow keys or Page Up and Page Down. Press End to return to the
   latest lines.
 
-On success only stdout results are replayed. Warnings and error logs are transient too.
-Configure file logging to keep a record. On failure or interruption the dashboard also
+When the command succeeds, the view clears its own lines and writes the stdout results. Warnings and error logs are transient too.
+Configure file logging to keep a record. On failure or interruption the run view also
 replays the main log. History stays in memory for the duration of the command.
 
 Prompts and waits temporarily take over the display. An `exec` with inherited streams
 uses the normal terminal. Direct writes such as `console.log` and children spawned outside
-`exec` bypass the dashboard and can disappear when it closes. Use `output` for results,
+`exec` bypass the run view and can disappear when it closes. Use `output` for results,
 or pass `printer: createPrettyPrinter({})` from `hacksh/printer` for ordinary terminal output.
 
 Import `Printer` and `PrintEvent` from `hacksh/printer`. Narrow `PrintEvent` on `event.type` to

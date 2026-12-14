@@ -126,11 +126,11 @@ describe("checkWorkspaceBoundaries", () => {
         type: "module",
         exports: {
           ".": "./src/index.ts",
-          "./dashboard": "./src/dashboard/index.ts",
+          "./interactive": "./src/interactive.ts",
         },
       }),
       "packages/printer/src/index.ts": "export const name = 'printer';\n",
-      "packages/printer/src/dashboard/index.ts": "export function createDashboard() {}\n",
+      "packages/printer/src/interactive.ts": "export function createInteractivePrinter() {}\n",
       "packages/hacksh/package.json": JSON.stringify({
         name: "hacksh",
         type: "module",
@@ -143,8 +143,8 @@ describe("checkWorkspaceBoundaries", () => {
         },
       }),
       "packages/hacksh/src/run.ts": [
-        "export async function loadDashboard() {",
-        '  return await import("@hacksh/printer/dashboard");',
+        "export async function loadInteractivePrinter() {",
+        '  return await import("@hacksh/printer/interactive");',
         "}",
       ].join("\n"),
       "packages/hacksh/src/run.test.ts": 'import type {} from "hacksh/testing";\n',

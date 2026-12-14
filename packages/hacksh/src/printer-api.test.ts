@@ -108,7 +108,7 @@ describe("eventStream", () => {
   });
 });
 
-it("does not load ink or react when importing hacksh and hacksh/printer without dashboard", () => {
+it("does not load ink or react when importing hacksh and hacksh/printer without the interactive printer", () => {
   const rootUrl = new URL("./index.ts", import.meta.url).href;
   const printerUrl = new URL("./printer-api.ts", import.meta.url).href;
   const probe = `

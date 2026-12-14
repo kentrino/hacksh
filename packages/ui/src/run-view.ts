@@ -1,0 +1,262 @@
+import { Box, Text, useCursor, useInput, useStdin, useStdout, useWindowSize } from "ink";
+import { type ReactElement, createElement, useEffect, useEffectEvent, useState } from "react";
+import wrapAnsi from "wrap-ansi";
+import stringWidth from "string-width";
+
+import type { RunStore } from "./store.ts";
+import { completedText, layout, type Section, type Disclosure } from "./layout.ts";
+
+interface Props {
+  store: RunStore;
+  color: boolean;
+  initialExpanded?: readonly number[];
+  initialVerbose?: boolean;
+  onInterrupt?: () => void;
+}
+
+export function RunView(props: Props): ReactElement {
+  if (props.store.prompt)
+    return createElement(PromptView, { prompt: props.store.prompt, color: props.color });
+  return createElement(Activity, props);
+}
+
+function PromptView({
+  prompt,
+  color,
+}: {
+  prompt: NonNullable<RunStore["prompt"]>;
+  color: boolean;
+}): ReactElement {
+  const { setCursorPosition } = useCursor();
+  const { columns } = useWindowSize();
+  const header = "▸ " + prompt.title;
+  const context = prompt.context ?? [];
+  const rail = "│  ";
+  const marker = prompt.editing ? "› " : "  ";
+  // Match Ink's hard wrap, including a spare cell for the IME at the right edge.
+  // A placeholder is visible but does not advance the caret.
+  if (prompt.editing && prompt.input !== undefined) {
+    const before = [
+      ...context.map((line) => "✓ " + line),
+      header,
+      rail + marker + prompt.input + " ",
+    ].join("\n");
+    const lines = wrapAnsi(before, Math.max(1, columns), {
+      hard: true,
+      trim: false,
+      wordWrap: false,
+    }).split("\n");
+    setCursorPosition({ x: Math.max(0, stringWidth(lines.at(-1)!) - 1), y: lines.length - 1 });
+  } else setCursorPosition(undefined);
+  const rows: ReactElement[] = [];
+  function add(text: string, tint?: string, prefix = "", prefixTint = "#777c86") {
+    rows.push(
+      createElement(
+        Text,
+        { key: rows.length, wrap: "hard" },
+        prefix && createElement(Text, { color: color ? prefixTint : undefined }, prefix),
+        createElement(Text, { color: color ? tint : undefined }, text),
+      ),
+    );
+  }
+  for (const line of context) add(line, completedText, "✓ ", "#82e6ac");
+  add(header, "#62dbe7");
+  if (prompt.input !== undefined) {
+    const input = marker + (prompt.input || prompt.placeholder || "") + " ";
+    const tint = prompt.input ? "#e2e5ed" : "#929aa9";
+    const parts = wrapAnsi(rail + input, Math.max(1, columns), {
+      hard: true,
+      trim: false,
+      wordWrap: false,
+    }).split("\n");
+    let remaining = rail.length;
+    for (const part of parts) {
+      const gutter = part.slice(0, remaining);
+      remaining -= gutter.length;
+      const fill = color ? " ".repeat(Math.max(0, columns - stringWidth(part))) : "";
+      rows.push(
+        createElement(
+          Text,
+          { key: rows.length, wrap: "hard" },
+          createElement(Text, { color: color ? "#777c86" : undefined }, gutter),
+          createElement(
+            Text,
+            { color: color ? tint : undefined, backgroundColor: color ? "#282a30" : undefined },
+            part.slice(gutter.length) + fill,
+          ),
+        ),
+      );
+    }
+  }
+  if (prompt.confirm !== undefined) {
+    const option = (label: string, selected: boolean) =>
+      createElement(
+        Text,
+        {
+          color: color ? (selected ? "#82e6ac" : "#777c86") : undefined,
+        },
+        (selected ? "❯ " : "  ") + label,
+      );
+    rows.push(
+      createElement(
+        Text,
+        { key: rows.length, wrap: "hard" },
+        createElement(Text, { color: color ? "#777c86" : undefined }, "│  "),
+        option("(Y)es", prompt.confirm),
+        "  ",
+        option("(N)o", !prompt.confirm),
+      ),
+    );
+  }
+  for (const choice of prompt.choices ?? []) {
+    add(
+      (choice.selected ? "❯ " : "  ") + choice.label + (choice.hint ? " — " + choice.hint : ""),
+      choice.selected ? "#82e6ac" : undefined,
+      "│  ",
+    );
+  }
+  if (prompt.choices?.length === 0)
+    add("  No matches. Keep typing or backspace.", "#929aa9", "│  ");
+  if (prompt.error) add(prompt.error, "yellow", "│  ");
+  add(prompt.help, "#929aa9", "╰─ ");
+  return createElement(Box, { flexDirection: "column" }, rows);
+}
+
+function Activity({
+  store,
+  color,
+  onInterrupt,
+  initialExpanded,
+  initialVerbose = false,
+}: Props): ReactElement {
+  const { columns, rows } = useWindowSize();
+  const width = Math.max(1, columns);
+  const [expanded, setExpanded] = useState<ReadonlySet<Disclosure>>(() => new Set(initialExpanded));
+  const [verbose, setVerbose] = useState(initialVerbose);
+  const [outputs, setOutputs] = useState(true);
+  const [focus, setFocus] = useState<Section>("logs");
+  const [offset, setOffset] = useState(0);
+
+  const { lines, current } = layout(
+    store,
+    width,
+    Math.max(1, rows - 1),
+    expanded,
+    verbose,
+    outputs,
+    focus,
+    offset,
+  );
+  if (offset !== current.start) setOffset(current.start);
+  function select(section: Section) {
+    setFocus(section);
+    setOffset(0);
+  }
+  const { stdin } = useStdin();
+  const { stdout } = useStdout();
+  const handleClick = useEffectEvent((y: number, cursor?: number) => {
+    // The inline frame ends immediately above Ink's cursor. It may start
+    // anywhere in the terminal and move up as the terminal scrolls.
+    const top = cursor === undefined ? 1 : cursor - lines.length;
+    const target = lines[y - top]?.target;
+    if (target === "verbose" || target === "outputs") toggle(target);
+    else if (target !== undefined && target !== "logs") {
+      setExpanded((previous) => {
+        const next = new Set(previous);
+        if (!next.delete(target)) next.add(target);
+        return next;
+      });
+    }
+  });
+  // Ink may split SGR mouse reports into multiple key events.
+  useEffect(() => {
+    let pending = "";
+    let timer: NodeJS.Timeout | undefined;
+    let waiting: number[] = [];
+    function resolveClicks(cursor?: number) {
+      clearTimeout(timer);
+      for (const y of waiting) handleClick(y, cursor);
+      waiting = [];
+    }
+    function mouse(data: string) {
+      const buffer = pending + data;
+      const reports = buffer.split("\x1b");
+      for (const report of reports.slice(1)) {
+        const click = /^\[<0;\d+;(\d+)M/u.exec(report);
+        if (click) {
+          waiting.push(Number(click[1]));
+          if (waiting.length === 1) {
+            timer = setTimeout(resolveClicks, 150);
+            stdout.write("\x1b[6n");
+          }
+        }
+        const position = /^\[(\d+);\d+R/u.exec(report);
+        if (position) resolveClicks(Number(position[1]));
+      }
+      const last = reports.at(-1)!;
+      pending =
+        reports.length > 1 && last.length < 32 && /^(?:\[(?:<?[\d;]*)?)?$/u.test(last)
+          ? "\x1b" + last
+          : "";
+    }
+    stdin.on("data", mouse);
+    return () => {
+      clearTimeout(timer);
+      stdin.off("data", mouse);
+    };
+  }, [stdin, stdout]);
+
+  function toggle(section: "verbose" | "outputs") {
+    if (section === "verbose") {
+      setVerbose(!verbose);
+      select(verbose ? "logs" : "verbose");
+    } else {
+      setOutputs(!outputs);
+      select(outputs ? "logs" : "outputs");
+    }
+  }
+
+  useInput((input, key) => {
+    if (key.ctrl && input === "c") onInterrupt?.();
+    else if (input === "v") toggle("verbose");
+    else if (input === "o") toggle("outputs");
+    else if (key.tab) {
+      if (focus === "logs" && verbose) select("verbose");
+      else if (focus !== "outputs" && outputs) select("outputs");
+      else select("logs");
+    } else if ((key.upArrow || key.pageUp) && current.more) {
+      setOffset(current.start + (key.pageUp ? current.rows.length : 1));
+    } else if (key.downArrow || key.pageDown || key.end) {
+      setOffset(
+        key.end ? 0 : Math.max(0, current.start - (key.pageDown ? current.rows.length : 1)),
+      );
+    }
+  });
+
+  return createElement(
+    Box,
+    { flexDirection: "column" },
+    lines.map(({ text, rail, tint, background, valueStyle }, key) => {
+      const fill =
+        color && background
+          ? " ".repeat(Math.max(0, width - stringWidth(text) - (rail?.length ?? 0)))
+          : "";
+      return createElement(
+        Text,
+        { key, wrap: "truncate-end" },
+        rail && createElement(Text, { color: color ? "#777c86" : undefined }, rail),
+        createElement(
+          Text,
+          {
+            color: color ? tint : undefined,
+            backgroundColor: color && background ? "#18191c" : undefined,
+          },
+          color && valueStyle ? text.slice(0, valueStyle.start) : text + fill || " ",
+          color &&
+            valueStyle &&
+            createElement(Text, { color: valueStyle.color }, text.slice(valueStyle.start)),
+        ),
+      );
+    }),
+  );
+}

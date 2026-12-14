@@ -1,0 +1,125 @@
+interface LogDetails {
+  readonly fields?: Readonly<Record<string, unknown>>;
+  readonly details?: readonly string[];
+}
+interface Message extends LogDetails {
+  readonly type: "message";
+  readonly completed?: boolean;
+  readonly title: string;
+}
+interface Verbose extends LogDetails {
+  readonly type: "verbose";
+  readonly text: string;
+}
+interface Wait {
+  readonly type: "wait";
+  readonly id: object;
+  readonly message: string;
+  readonly frame: number;
+  readonly status: "active" | "done" | "failed";
+}
+interface Command {
+  readonly type: "command";
+  readonly id: object;
+  readonly name: string;
+  readonly invocation: string;
+  readonly status?: "running" | "done" | "failed";
+  readonly details?: readonly string[];
+}
+interface Prompt {
+  readonly confirm?: boolean;
+  readonly context?: readonly string[];
+  readonly title: string;
+  readonly input?: string;
+  readonly placeholder?: string;
+  readonly editing?: boolean;
+  readonly choices?: readonly { label: string; selected: boolean; hint?: string }[];
+  readonly help: string;
+  readonly error?: string;
+}
+export type RunAction =
+  | Wait
+  | Message
+  | Command
+  | { readonly type: "command-end"; readonly id: object; readonly status: "done" | "failed" }
+  | { readonly type: "line"; readonly id?: object; readonly text: string }
+  | Verbose
+  | { readonly type: "output"; readonly text: string }
+  | { readonly type: "prompt"; readonly prompt: Prompt | undefined };
+
+export interface RunStore {
+  readonly entries: readonly (
+    | Message
+    | Wait
+    | Command
+    | { readonly type: "line"; readonly text: string }
+  )[];
+  readonly history: ReadonlyMap<object, readonly string[]>;
+  readonly verbose: readonly Verbose[];
+  readonly outputs: readonly string[];
+  readonly prompt?: Prompt;
+}
+
+// Reduce a whole frame at once so a burst of child output copies each history only once.
+export function reduceRun(previous: RunStore | undefined, actions: readonly RunAction[]): RunStore {
+  const entries = [...(previous?.entries ?? [])];
+  const history = new Map(previous?.history);
+  const verbose = [...(previous?.verbose ?? [])];
+  const outputs = [...(previous?.outputs ?? [])];
+  const changed = new Map<object, string[]>();
+  let prompt = previous?.prompt;
+  for (const action of actions) {
+    switch (action.type) {
+      case "prompt":
+        prompt = action.prompt;
+        break;
+      case "verbose":
+        verbose.push(action);
+        break;
+      case "output":
+        outputs.push(action.text);
+        break;
+      case "message":
+        entries.push(action);
+        break;
+      case "wait": {
+        const index = entries.findLastIndex(
+          (entry) => entry.type === "wait" && entry.id === action.id,
+        );
+        if (index === -1) entries.push(action);
+        else entries[index] = action;
+        break;
+      }
+      case "command":
+        entries.push(action);
+        history.set(action.id, []);
+        break;
+      case "command-end": {
+        const index = entries.findLastIndex(
+          (entry) => entry.type === "command" && entry.id === action.id,
+        );
+        const entry = entries[index];
+        if (entry?.type === "command") entries[index] = { ...entry, status: action.status };
+        break;
+      }
+      case "line": {
+        const { id, text } = action;
+        if (!id || !history.has(id)) {
+          entries.push({ type: "line", text });
+          break;
+        }
+        let lines = changed.get(id);
+        if (!lines) {
+          lines = history.get(id)!.slice(-5);
+          changed.set(id, lines);
+          history.set(id, lines);
+        }
+        lines.push(text);
+        break;
+      }
+    }
+  }
+  // The printer owns complete failure diagnostics. The view shows only five recent lines.
+  for (const [id, lines] of changed) history.set(id, lines.slice(-5));
+  return { entries, history, verbose, outputs, prompt };
+}

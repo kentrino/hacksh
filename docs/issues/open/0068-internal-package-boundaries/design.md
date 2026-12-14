@@ -2,19 +2,20 @@
 
 [Issue 0068](./issue.md) の設計。表の依存先はリポジトリ内の直接依存を示す。Node.js 組み込みや Zod などの外部依存は別に管理する。
 
-| 配置               | 許可する依存先 | 責務                                                            |
-| ------------------ | -------------- | --------------------------------------------------------------- |
-| `packages/schema`  | なし           | Zod スキーマの解釈、オプション名・真偽値の規則                  |
-| `packages/parser`  | schema         | コマンドの宣言と検証、argv の解析、環境変数・設定値の解決と出典 |
-| `packages/printer` | なし           | 出力イベント、整形、pretty、dashboard                           |
-| `packages/runtime` | printer        | 子プロセス、プロンプト、待機、標準入力、端末の排他制御          |
-| `packages/hacksh`  | 上記4つ        | 公開 API、ルーティング、入出力の接続、実行ライフサイクル        |
+| 配置               | 許可する依存先                   | 責務                                                            |
+| ------------------ | -------------------------------- | --------------------------------------------------------------- |
+| `packages/schema`  | なし                             | Zod スキーマの解釈、オプション名・真偽値の規則                  |
+| `packages/parser`  | schema                           | コマンドの宣言と検証、argv の解析、環境変数・設定値の解決と出典 |
+| `packages/ui`      | なし                             | 実行画面、表示状態と更新、単体プレビュー                        |
+| `packages/printer` | ui                               | 出力イベント、整形、pretty、interactive printer                 |
+| `packages/runtime` | printer                          | 子プロセス、プロンプト、待機、標準入力、端末の排他制御          |
+| `packages/hacksh`  | schema、parser、printer、runtime | 公開 API、ルーティング、入出力の接続、実行ライフサイクル        |
 
 ## 配置と公開単位
 
 リポジトリルートは `private: true` とし、開発ツール、共通設定、検査とビルドの実行を管理する。ライブラリの実装をすべて `packages/*` に揃えることで、境界検査はルートを特別扱いせずに同じ規則で各パッケージを調べられる。
 
-npm に公開するのは `packages/hacksh` のみとする。公開用の `package.json` にバージョン、実行時依存、peer dependencies、配布ファイルと公開エントリを集約する。利用者の import 先は `hacksh`、`hacksh/printer`、`hacksh/testing` のままとする。内部4パッケージは `@hacksh/<name>`、`private: true` とし、個別にはリリースしない。
+npm に公開するのは `packages/hacksh` のみとする。公開用の `package.json` にバージョン、実行時依存、peer dependencies、配布ファイルと公開エントリを集約する。利用者の import 先は `hacksh`、`hacksh/printer`、`hacksh/testing` のままとする。内部5パッケージは `@hacksh/<name>`、`private: true` とし、個別にはリリースしない。
 
 ## 依存グラフ
 
@@ -25,7 +26,8 @@ flowchart TD
     H["hacksh（公開）"] --> P[parser]
     H --> S[schema]
     H --> R[runtime]
-    H --> O["printer（pretty・dashboard）"]
+    H --> O["printer（pretty・interactive）"]
+    O --> U["ui（RunView）"]
     P --> S
     R --> O
 ```
@@ -43,8 +45,8 @@ flowchart TD
 
 - `printer.ts` のイベントが参照する `ExecCommand`、`LogRecord`、`UsageSummary`、`HackshErrorSummary` は表示に必要なデータの型として printer に置く。生成側がその型を満たす。実行オプションやコマンド定義をイベント型から参照しない。
 - `formatExecCommand` と表示用のシリアライズを printer に移す。`serialization.ts` が使う `summarizeError` は例外クラスへの依存を確認し、クラス固有の情報が必要なら生成側で要約する。ログのマスキングや循環参照の扱いを維持する。
-- `dashboard.ts` と `dashboard-printer.ts` は printer 内の `dashboard/` にまとめる。dashboard は pretty に prompt と wait の描画を委譲する。通常のエントリから Ink を静的に再エクスポートせず、`run.ts` が起動条件を満たしたときだけ内部サブパス `@hacksh/printer/dashboard` を動的に読み込む。
-- `terminal.ts` の `TerminalLock` と `MouseReports` は runtime に置く。printer は端末の所有者、変更通知、マウス入力の監視を開始する操作だけをインターフェースで要求する。runtime 側で描画開始ごとに新しい `MouseReports` を生成し、ロックに登録して `observe` を渡す。prompt が同じインスタンスから未処理の入力を引き継げるようにする。終了・中断時の購読解除と端末復元は dashboard が担う。
+- `@hacksh/printer/interactive` は対話実行時にだけ動的に読み込む。printer はイベントを表示用のアクションに変換し、端末の復元と出力の再生を担う。`@hacksh/ui` は `reduceRun` で表示状態を更新し、`RunView` で描画する。入力の管理は runtime に残す。
+- `terminal.ts` の `TerminalLock` と `MouseReports` は runtime に置く。printer は端末の所有者、変更通知、マウス入力の監視を開始する操作だけをインターフェースで要求する。runtime 側で描画開始ごとに新しい `MouseReports` を生成し、ロックに登録して `observe` を渡す。prompt が同じインスタンスから未処理の入力を引き継げるようにする。終了・中断時の購読解除と端末復元は interactive printer が担う。
 
 ### エラーと組み立て
 
@@ -56,7 +58,7 @@ flowchart TD
 
 1. **公開パッケージの移設** — `pnpm-workspace.yaml` に `packages/*` を追加し、既存の `src/` を `packages/hacksh/src/` に移す。ルートを非公開にし、ビルド、配布物の検査、リリースの対象を切り替える。内部実装を分割する前に既存の公開 API と配布物を検証する。
 2. **境界検査と schema** — 内部パッケージの入口を `exports` に限定し、境界検査を導入する。まず schema を切り出し、型検査、テスト探索、JS と型宣言への取り込みまでを通す。
-3. **printer** — イベントの型と整形関数を先に分離する。端末との接続を切り出してから pretty と dashboard をまとめて移す。通常出力と PTY の両方を検証する。
+3. **printer** — イベントの型と整形関数を先に分離する。端末との接続を切り出してから pretty と interactive printer をまとめて移す。通常出力と PTY の両方を検証する。
 4. **parser** — 宣言型と組み込みフラグを切り出し、設定・環境の取得と値解決を分ける。ルート引数、サブコマンド、help、出典、公開型のテストを通す。
 5. **runtime** — 端末制御と `exec.ts`、`prompts.ts`、`wait.ts`、`stdin.ts` を移す。実行とテスト用スタブが同じイベント・例外契約を守ることを確認する。
 
@@ -65,13 +67,13 @@ flowchart TD
 ## 境界の検査と配布
 
 - 許可表を固定し、各 manifest の workspace 依存と実際の参照を照合する。許可された内部依存は `workspace:*` で宣言する。`hacksh` の実行時依存に非公開パッケージを残さない。
-- CI の検査では import、再エクスポート、型参照、動的 import の解決先を調べる。相対パスで別パッケージへ抜ける参照や未公開の内部ファイルへの参照も拒否する。`printer → runtime` の型参照、`parser → hacksh` の相対参照を違反例、dashboard の動的 import を許可例として検査自体をテストする。
-- `vp pack` で内部依存を JS と型宣言の両方に取り込む。dashboard の遅延ロード用チャンクも配布物に含める。`scripts/test-packed.sh` で workspace 外の利用側から3エントリを検証し、配布する manifest、JS、型宣言に未解決の内部依存がないことを確認する。
+- CI の検査では import、再エクスポート、型参照、動的 import の解決先を調べる。相対パスで別パッケージへ抜ける参照や未公開の内部ファイルへの参照も拒否する。`printer → runtime` の型参照、`parser → hacksh` の相対参照を違反例、interactive printer の動的 import を許可例として検査自体をテストする。
+- `vp pack` で内部依存を JS と型宣言の両方に取り込む。interactive printer の遅延ロード用チャンクも配布物に含める。`scripts/test-packed.sh` で workspace 外の利用側から3エントリを検証し、配布する manifest、JS、型宣言に未解決の内部依存がないことを確認する。
 
 ## リリースの移行
 
 - `scripts/test-packed.sh` と `.github/workflows/release.yml` は、どちらも `packages/hacksh` を対象に pack・publish する。配布物には README と LICENSE も含める。ルートから実行する `pnpm test:packed` では、ソース用 alias を使わずに tarball を検証する。
-- `release-please-config.json` と `.release-please-manifest.json` は既存のバージョン履歴とタグ形式を引き継ぎ、リリース PR で `packages/hacksh/package.json` とルートの `CHANGELOG.md` を更新する。変更の検出範囲には、配布物に取り込む内部4パッケージも含める。
+- `release-please-config.json` と `.release-please-manifest.json` は既存のバージョン履歴とタグ形式を引き継ぎ、リリース PR で `packages/hacksh/package.json` とルートの `CHANGELOG.md` を更新する。変更の検出範囲には、配布物に取り込む内部5パッケージも含める。
 - 移行時には、たとえば `packages/parser` だけを変更した `fix` コミットでも、`hacksh` のパッチリリースが1件だけ提案されることを確認する。内部パッケージの個別タグや公開処理は作らない。
 
 ## 検証手順
@@ -84,4 +86,4 @@ pnpm run test:packed
 pnpm run test:prompt-pty
 ```
 
-テスト一覧に各パッケージの単体テストと `dashboard-pty.test.ts` が含まれることを確認する。通常出力の読み込み検査は新規プロセスで行い、dashboard では成功・失敗・中断時の出力再生、prompt との切り替え、端末復元を確認する。
+テスト一覧に各パッケージの単体テストと `interactive-pty.test.ts` が含まれることを確認する。通常出力の読み込み検査は新規プロセスで行い、interactive printer では成功・失敗・中断時の出力再生、prompt との切り替え、端末復元を確認する。

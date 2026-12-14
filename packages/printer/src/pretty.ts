@@ -131,6 +131,8 @@ export interface PrettyPrinterOptions {
 }
 
 export interface PrettyPrinterInternalOptions extends PrettyPrinterOptions {
+  readonly frameContext?: () => readonly string[];
+  readonly renderActivePrompt?: (prompt: PromptState) => string;
   readonly summarizeError?: (error: Error) => unknown;
 }
 
@@ -489,6 +491,7 @@ export function createPrettyPrinter(options: PrettyPrinterInternalOptions = {}):
   function render(event: DecoratedEvent): string {
     const color = colors[eventStream(event)];
     if (event.type === "prompt" && event.prompt.status !== "submitted") {
+      if (options.renderActivePrompt) return options.renderActivePrompt(event.prompt);
       if (event.prompt.kind === "autocomplete") return renderAutocomplete(event.prompt, color);
       if (event.prompt.kind === "confirm") return renderConfirm(event.prompt, color);
       if (event.prompt.kind === "select") return renderSelect(event.prompt, color);
@@ -500,13 +503,19 @@ export function createPrettyPrinter(options: PrettyPrinterInternalOptions = {}):
     }
     const mark = eventMark(event);
     const lines = eventLines(event);
+    const completed =
+      options.renderActivePrompt && event.type === "prompt" && event.prompt.status === "submitted";
     const firstPrefix =
       event.type === "wait" && event.wait.frame !== undefined
         ? colorize(color, "cyan", symbols.spinner[event.wait.frame % symbols.spinner.length]!)
         : colorize(color, markStyles[mark], symbols.marks[mark]);
     const barPrefix = colorize(color, "gray", symbols.bar);
     return lines
-      .map((line, index) => `${index === 0 ? firstPrefix : barPrefix}${line ? `  ${line}` : ""}`)
+      .map((line, index) => {
+        const prefix = index === 0 ? firstPrefix : barPrefix;
+        if (!line) return prefix;
+        return prefix + "  " + (completed ? colorize(color, "white", line) : line);
+      })
       .join("\n");
   }
 
@@ -566,6 +575,20 @@ export function createPrettyPrinter(options: PrettyPrinterInternalOptions = {}):
     stderr.write(`${separator}${drawActivePrompt()}`);
   }
 
+  // Keep recent log context inside the erasable frame, not in scrollback.
+  function framePrefix(body: string) {
+    const lines = options.frameContext?.();
+    if (!lines) return "";
+    let remaining = (process.stderr.rows ?? 24) - renderedRows(body, stderr.columns) - 1;
+    let prefix = "";
+    for (const line of lines.toReversed()) {
+      remaining -= renderedRows(line, stderr.columns);
+      if (remaining < 0) break;
+      prefix = line + "\n" + prefix;
+    }
+    return prefix;
+  }
+
   function printWait(event: WaitPrintEvent): void {
     const { wait } = event;
     if (wait.frame === undefined) {
@@ -580,14 +603,18 @@ export function createPrettyPrinter(options: PrettyPrinterInternalOptions = {}):
       if (erase || restore || settled) stderr.write(`${erase}${restore}${settled}`);
       return;
     }
-    const rendered = render(event);
+    const body = render(event);
+    const rendered = framePrefix(body) + body;
     const restore = activePrompt?.cursor ? "\u001b[?25h" : "";
     activePrompt = { kind: "wait", rendered, lines: renderedRows(rendered, stderr.columns) };
     stderr.write(`${erase}${restore}${drawActivePrompt()}`);
   }
 
   function printPrompt(event: PromptPrintEvent): void {
-    const rendered = render(event);
+    const body = render(event);
+    const prefix =
+      event.prompt.status === "active" || event.prompt.status === "error" ? framePrefix(body) : "";
+    const rendered = prefix + body;
     const erase = eraseActivePrompt();
     if (event.prompt.status === "closed") {
       const restore = finishActivePrompt(false);
@@ -609,11 +636,15 @@ export function createPrettyPrinter(options: PrettyPrinterInternalOptions = {}):
     if (event.prompt.kind === "autocomplete" || event.prompt.kind === "text") {
       const { prompt } = event;
       const inputText = prompt.kind === "autocomplete" ? prompt.query : prompt.value;
-      const header =
-        prompt.kind === "autocomplete"
+      const header = options.renderActivePrompt
+        ? "▸ " + prompt.message
+        : prompt.kind === "autocomplete"
           ? `${symbols.marks.prompt}  ${prompt.message}`
           : promptHeaderLines(prompt.message, symbols.bar, (text) => text).join("\n");
-      const cursor = terminalPosition(`${header}\n${symbols.bar}  > ${inputText}`, stderr.columns);
+      const cursor = terminalPosition(
+        `${prefix}${header}\n${symbols.bar}  > ${inputText}`,
+        stderr.columns,
+      );
       // The input's trailing space resolves pending wrap at an exact right edge.
       if (cursor.column === stderr.columns) {
         cursor.row += 1;

@@ -33,9 +33,9 @@ if grep -r -n --include='*.js' --include='*.d.ts' -E "(from|import|require)[[:sp
   echo "Internal package reference in published files" >&2
   exit 1
 fi
-# Non-dashboard bundles must not statically import ink or react.
-if grep -r -n --include='*.js' --exclude='dashboard-*.js' -E "(from|import|require)[[:space:](]*['\"](ink|react)(/|['\"])" node_modules/hacksh/dist/; then
-  echo "Unexpected ink/react import in non-dashboard bundle" >&2
+# Non-interactive bundles must not statically import ink or react.
+if grep -r -n --include='*.js' --exclude='interactive-*.js' -E "(from|import|require)[[:space:](]*['\"](ink|react)(/|['\"])" node_modules/hacksh/dist/; then
+  echo "Unexpected ink/react import in non-interactive bundle" >&2
   exit 1
 fi
 pnpm exec tsc --noEmit
