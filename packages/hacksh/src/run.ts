@@ -1,4 +1,20 @@
 import {
+  assertUniqueConfigKeys,
+  assertUniqueEnvNames,
+  commandEnvPath,
+  commandEnvPrefix,
+  ownedArgv,
+  settleCommandArgs,
+  tokenizeCommandArgs,
+  type CommandExplanation,
+  type LoadedConfig,
+  type ResolvedCandidate,
+  type ResolvedField,
+  type ShadowedValue,
+  type TokenizedCommandArgs,
+  type ValueExplanation,
+} from "@hacksh/parser";
+import {
   createPrintQueue,
   resolveTerminalMode,
   type NonInteractiveReason,
@@ -27,9 +43,8 @@ import {
   type RootCommandDef,
   type ResolvedRootNamedArgs,
 } from "./command.ts";
-import { assertUniqueConfigKeys, loadConfig, type LoadedConfig } from "./config.ts";
+import { loadConfig } from "./config.ts";
 import { resolveAppPaths } from "./paths.ts";
-import { assertUniqueEnvNames, commandEnvPath, commandEnvPrefix } from "./environment.ts";
 import {
   attachUsageCommand,
   HackshError,
@@ -52,13 +67,7 @@ import {
 } from "./log-file.ts";
 import { createLogger, filterLogPrinter, resolveLogLevel } from "./logger.ts";
 import { resolvePackageVersion } from "./package-version.ts";
-import {
-  ownedArgv,
-  parseCommandArgs,
-  settleCommandArgs,
-  tokenizeCommandArgs,
-  type TokenizedCommandArgs,
-} from "./parser.ts";
+import { parseCommandArgs } from "./parser.ts";
 import { PromptController, type Prompter } from "./prompts.ts";
 import { readPipeContract, readPipeRun } from "./pipe.ts";
 import { runPipeCommand } from "./pipe-run.ts";
@@ -66,13 +75,6 @@ import { createStdin } from "./stdin.ts";
 import { MouseReports, TerminalLock } from "./terminal.ts";
 import { createWait } from "./wait.ts";
 import { selectOutputPrinter, type OutputOptions } from "./output.ts";
-import type {
-  CommandExplanation,
-  ResolvedCandidate,
-  ResolvedField,
-  ShadowedValue,
-  ValueExplanation,
-} from "./provenance.ts";
 import { renderUsage, showUsage } from "./usage.ts";
 
 interface RoutedCommand {

@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { inspect, stripVTControlCharacters } from "node:util";
 import { normalizeJson, type Printer, type PrintEvent } from "@hacksh/printer";
 import { summarizeError } from "./errors.ts";
-import { runtimeEnvNames } from "./runtime-env.ts";
+import { runtimeEnvNames } from "@hacksh/parser";
 import { meetsLogLevel, validateLogLevel, type LogLevel, type LogRecord } from "./logger.ts";
 
 export type LogFileFormat = "jsonl" | "text";

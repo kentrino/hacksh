@@ -1,6 +1,6 @@
 import type { LogKind, LogLevel, LogProperties, LogRecord, Printer } from "@hacksh/printer";
+import { runtimeEnvNames } from "@hacksh/parser";
 import type { AnyCommandDef } from "./command.ts";
-import { runtimeEnvNames } from "./runtime-env.ts";
 import { HackshUsageError, summarizeErrors } from "./errors.ts";
 
 export type { LogKind, LogLevel, LogProperties, LogRecord };

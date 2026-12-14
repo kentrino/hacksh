@@ -85,7 +85,7 @@ export type { WaitOptions } from "./wait.ts";
 export type { NonInteractiveReason } from "@hacksh/printer";
 export { parseArgs } from "./parser.ts";
 export type { ParseArgsOptions, ParseArgsResult } from "./parser.ts";
-export { renderExplanation } from "./provenance.ts";
+export { renderExplanation } from "@hacksh/parser";
 export type {
   CommandExplanation,
   CommandSegmentExplanation,
@@ -93,7 +93,7 @@ export type {
   ShadowedValue,
   ValueExplanation,
   ValueSource,
-} from "./provenance.ts";
+} from "@hacksh/parser";
 export { explainCommand, runCommand, runMain } from "./run.ts";
 export type {
   ExitCodeCategory,

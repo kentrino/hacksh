@@ -1,10 +1,10 @@
+import { builtinFlags, commandEnvPath, envEncoding, optionEnvNames } from "@hacksh/parser";
 import {
   assertRootCommandTree,
   resolveCommandPath,
   type AnyCommandDef,
   type RootCommandDef,
 } from "./command.ts";
-import { commandEnvPath, envEncoding, optionEnvNames } from "./environment.ts";
 import { summarizeErrors } from "./errors.ts";
 import {
   aliasList,
@@ -29,7 +29,6 @@ import type {
   UsageOptionSummary,
   UsageSummary,
 } from "@hacksh/printer";
-import { builtinFlags } from "./parser.ts";
 import { createPrettyPrinter } from "./printer-api.ts";
 
 export type {

@@ -1,5 +1,8 @@
-import type { ConfigValueOrigin } from "@hacksh/printer";
-import { formatValidationIssues, type ValidationIssue } from "./errors.ts";
+import {
+  formatValidationIssues,
+  type ConfigValueOrigin,
+  type ValidationIssue,
+} from "./validation.ts";
 
 export type { ConfigValueOrigin };
 

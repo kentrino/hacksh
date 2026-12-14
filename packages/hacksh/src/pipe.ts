@@ -184,7 +184,7 @@ function definePipe(def: Record<string, unknown>): AnyCommandDef {
   const rest: Record<string, unknown> = { ...def };
   delete rest.input;
   delete rest.output;
-  const command = validateCommand({ ...rest, run: runOutsideInvocation });
+  const command = validateCommand<AnyCommandDef>({ ...rest, run: runOutsideInvocation });
   const contract: PipeContract = Object.freeze({
     ...(input === undefined ? {} : { input }),
     ...(output === undefined ? {} : { output }),

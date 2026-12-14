@@ -1,3 +1,8 @@
+import {
+  formatValidationIssues,
+  type ValidationIssue,
+  type ValidationIssueReason,
+} from "@hacksh/parser";
 import type {
   ConfigErrorReason,
   HackshErrorKind,
@@ -10,14 +15,13 @@ import type {
   StdinIssueSummary,
   UsageErrorReason,
   UsageErrorRoute,
-  ValidationIssueReason,
-  ValidationIssueSummary,
 } from "@hacksh/printer";
 import type { $ZodIssue } from "zod/v4/core";
 import type { AnyCommandDef } from "./command.ts";
 import type { ExecFailure } from "./exec.ts";
 import { assertExitCode } from "./exit-code.ts";
 
+export { formatValidationIssues };
 export type {
   ConfigErrorReason,
   HackshErrorKind,
@@ -28,6 +32,7 @@ export type {
   StdinIssueSummary,
   UsageErrorReason,
   UsageErrorRoute,
+  ValidationIssue,
   ValidationIssueReason,
 };
 
@@ -37,12 +42,6 @@ export interface HackshUsageErrorOptions extends ErrorOptions {
   commandPath?: readonly string[];
   token?: string;
   candidates?: readonly string[];
-}
-
-/** One validation failure. */
-export interface ValidationIssue extends ValidationIssueSummary {
-  /** Zod-specific details outside the stable contract. Omitted from error summaries. */
-  readonly zod?: $ZodIssue;
 }
 
 export interface HackshValidationErrorOptions extends Omit<HackshUsageErrorOptions, "reason"> {
@@ -542,9 +541,4 @@ export function summarizeUnexpectedError(error: unknown): HackshErrorSummary {
     name: "Error",
     message: safeString(error, "[Unserializable thrown value]"),
   };
-}
-
-/** @internal Format validation issues as the `Invalid arguments:` block shared by errors and renderers. */
-export function formatValidationIssues(issues: readonly ValidationIssue[]): string {
-  return `Invalid arguments:\n${issues.map(({ arg, message }) => `  ${arg}: ${message}`).join("\n")}`;
 }

@@ -6,7 +6,7 @@ import {
   schemaShape,
   type NamedOptionForm,
 } from "@hacksh/schema";
-import { assertValidCommandName, type AnyCommandDef } from "./command.ts";
+import { assertValidCommandName, type AnyCommandSpec } from "./command.ts";
 import { runtimeEnvNames } from "./runtime-env.ts";
 
 export function commandEnvPath(
@@ -29,7 +29,7 @@ export function commandEnvPrefix(name: string | undefined): string | undefined {
 }
 
 export function optionEnvNames(
-  command: AnyCommandDef,
+  command: AnyCommandSpec,
   path: readonly string[] | undefined,
 ): ReadonlyMap<string, string> {
   const names = new Map<string, string>();
@@ -57,7 +57,7 @@ function envOptionLabel(path: readonly string[] | undefined, key: string): strin
 
 export function assertUniqueEnvNames(
   segments: readonly {
-    command: AnyCommandDef;
+    command: AnyCommandSpec;
     path: readonly string[] | undefined;
   }[],
   options: { readonly reserveRuntimeEnv?: boolean } = {},
