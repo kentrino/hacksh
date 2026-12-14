@@ -9,7 +9,7 @@ import {
   type DefinedCommand,
   type ResolvedRootNamedArgs,
 } from "./command.ts";
-import type { ArgsSchema, EmptyArgs } from "./schema.ts";
+import type { ArgsSchema, EmptyArgs } from "@hacksh/schema";
 
 /** One JSON value on stdin or stdout. */
 export interface PipeJson<S extends $ZodType = $ZodType> {

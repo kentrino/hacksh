@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "vp run hacksh#build",
-    "check": "vp check",
+    "check": "vp check && node scripts/check-boundaries.ts",
     "test": "vp test",
     "test:packed": "bash scripts/test-packed.sh",
     "test:prompt-pty": "node scripts/probe-prompts-pty.mjs",

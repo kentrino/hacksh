@@ -7,9 +7,10 @@ import type { Printer, PrintStream } from "./printer.ts";
 import type { Prompter } from "./prompts.ts";
 import type { WaitOptions } from "./wait.ts";
 import type { Stdin } from "./stdin.ts";
-import { aliasList, kebabCase } from "./options.ts";
 import {
+  aliasList,
   isArrayInput,
+  kebabCase,
   namedOptionForm,
   unsupportedNamedOptionPhrase,
   POSITIONALS_KEY,
@@ -19,7 +20,7 @@ import {
   schemaShape,
   type ArgsSchema,
   type EmptyArgs,
-} from "./schema.ts";
+} from "@hacksh/schema";
 
 /** Unparsed CLI argument tokens. Not standard input (`ctx.stdin`) or prompt input. */
 export interface RawArgs {

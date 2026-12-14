@@ -1,13 +1,13 @@
-import { assertValidCommandName, type AnyCommandDef } from "./command.ts";
-import { kebabCase } from "./options.ts";
-import { runtimeEnvNames } from "./runtime-env.ts";
 import {
+  kebabCase,
   namedOptionForm,
   POSITIONALS_KEY,
   readArgInfo,
   schemaShape,
   type NamedOptionForm,
-} from "./schema.ts";
+} from "@hacksh/schema";
+import { assertValidCommandName, type AnyCommandDef } from "./command.ts";
+import { runtimeEnvNames } from "./runtime-env.ts";
 
 export function commandEnvPath(
   rootName: string | undefined,

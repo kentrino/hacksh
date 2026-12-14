@@ -11,7 +11,7 @@ import {
   type CommandContext,
   type Exec,
 } from "./index.ts";
-import type { EmptyArgs } from "./schema.ts";
+import type { EmptyArgs } from "@hacksh/schema";
 import { createPrettyPrinter } from "./pretty.ts";
 import type { TerminalInput } from "./printer.ts";
 import { createStubExec, createStubStdin, runTestCommand } from "./testing.ts";

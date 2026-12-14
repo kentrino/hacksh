@@ -6,11 +6,10 @@ import {
 } from "./command.ts";
 import { commandEnvPath, envEncoding, optionEnvNames } from "./environment.ts";
 import { summarizeErrors } from "./errors.ts";
-import { aliasList, BOOLEAN_SPELLINGS, kebabCase } from "./options.ts";
-import { builtinFlags } from "./parser.ts";
-import { createPrettyPrinter } from "./pretty.ts";
-import type { Printer, PrintStream } from "./printer.ts";
 import {
+  aliasList,
+  BOOLEAN_SPELLINGS,
+  kebabCase,
   namedOptionForm,
   POSITIONALS_KEY,
   readArgInfo,
@@ -20,7 +19,10 @@ import {
   schemaShape,
   type ArgsSchema,
   type InputValueType,
-} from "./schema.ts";
+} from "@hacksh/schema";
+import { builtinFlags } from "./parser.ts";
+import { createPrettyPrinter } from "./pretty.ts";
+import type { Printer, PrintStream } from "./printer.ts";
 
 export type { InputValueType };
 

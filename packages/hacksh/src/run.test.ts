@@ -24,7 +24,7 @@ import {
   type NamedCommandDef,
 } from "./index.ts";
 import type { RootCommandDef } from "./command.ts";
-import type { EmptyArgs } from "./schema.ts";
+import type { EmptyArgs } from "@hacksh/schema";
 import { runTestCommand } from "./testing.ts";
 import type { PrintEvent, Printer } from "./printer-api.ts";
 

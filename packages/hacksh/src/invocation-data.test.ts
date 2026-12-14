@@ -14,7 +14,7 @@ import {
   type RootCommandDef,
   type DefineCommand,
 } from "./index.ts";
-import type { EmptyArgs } from "./schema.ts";
+import type { EmptyArgs } from "@hacksh/schema";
 
 interface AppData {
   tenant: string;

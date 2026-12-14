@@ -56,7 +56,7 @@ import type {
   SelectOptions,
   WaitOptions,
 } from "./index.ts";
-import type { EmptyArgs } from "./schema.ts";
+import type { EmptyArgs } from "@hacksh/schema";
 import {
   createPrettyPrinter,
   resolveTerminalMode,

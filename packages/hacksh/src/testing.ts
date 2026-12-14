@@ -25,7 +25,7 @@ import type {
   TextOptions,
 } from "./prompts.ts";
 import { runCommandOutcome, type RunCommandOptions } from "./run.ts";
-import type { ArgsSchema, EmptyArgs } from "./schema.ts";
+import type { ArgsSchema, EmptyArgs } from "@hacksh/schema";
 
 const violations = new WeakMap<object, Error>();
 

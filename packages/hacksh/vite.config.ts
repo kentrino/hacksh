@@ -8,5 +8,8 @@ export default defineConfig({
     dts: true,
     sourcemap: true,
     fixedExtension: false,
+    deps: {
+      alwaysBundle: [/^@hacksh\//],
+    },
   },
 });

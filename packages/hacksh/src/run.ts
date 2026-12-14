@@ -1,5 +1,11 @@
+import {
+  POSITIONALS_KEY,
+  readPositionals,
+  schemaShape,
+  type ArgsSchema,
+  type EmptyArgs,
+} from "@hacksh/schema";
 import type { DashboardPrinter } from "./dashboard-printer.ts";
-import type { ArgsSchema, EmptyArgs } from "./schema.ts";
 import {
   assertRootCommandTree,
   assertValidCommandName,
@@ -53,7 +59,6 @@ import {
   type TerminalOutput,
 } from "./printer.ts";
 import { PromptController, type Prompter } from "./prompts.ts";
-import { POSITIONALS_KEY, readPositionals, schemaShape } from "./schema.ts";
 import { readPipeContract, readPipeRun } from "./pipe.ts";
 import { runPipeCommand } from "./pipe-run.ts";
 import { createStdin } from "./stdin.ts";

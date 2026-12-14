@@ -314,6 +314,16 @@ importers:
       zod:
         specifier: ^4.0.0
         version: 4.6.7
+    devDependencies:
+      '@hacksh/schema':
+        specifier: workspace:*
+        version: link:../schema
+
+  packages/schema:
+    dependencies:
+      zod:
+        specifier: ^4.0.0
+        version: 4.6.7
 
 packages:
 

@@ -15,6 +15,6 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["packages/*/src", "packages/*/vite.config.ts", "vite.config.ts"],
+  "include": ["packages/*/src", "packages/*/vite.config.ts", "scripts", "vite.config.ts"],
   "exclude": ["dist", "packages/*/dist", "node_modules"]
 }

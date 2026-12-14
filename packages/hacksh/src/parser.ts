@@ -16,15 +16,14 @@ import {
   type ValidationIssue,
   type ValidationIssueReason,
 } from "./errors.ts";
-import { aliasList, BOOLEAN_SPELLINGS, kebabCase, parseBooleanValue } from "./options.ts";
-
-const booleanMessage = `expects ${BOOLEAN_SPELLINGS.join(", ")}`;
-import type { ResolvedCandidate, ResolvedField, ValueSource } from "./provenance.ts";
-import type { UsageBuiltinFlagSummary } from "./usage.ts";
 import {
+  aliasList,
+  BOOLEAN_SPELLINGS,
+  kebabCase,
   namedOptionForm,
   omitPositionals,
   optionConfigKey,
+  parseBooleanValue,
   POSITIONALS_KEY,
   readArgInfo,
   readPositionals,
@@ -32,7 +31,11 @@ import {
   type ArgsSchema,
   type NamedOptionForm,
   type Positionals,
-} from "./schema.ts";
+} from "@hacksh/schema";
+import type { ResolvedCandidate, ResolvedField, ValueSource } from "./provenance.ts";
+import type { UsageBuiltinFlagSummary } from "./usage.ts";
+
+const booleanMessage = `expects ${BOOLEAN_SPELLINGS.join(", ")}`;
 
 export interface ParsedCommand<S extends ArgsSchema> {
   args: output<S>;

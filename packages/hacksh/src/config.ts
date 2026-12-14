@@ -1,11 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { posix, win32, type PlatformPath } from "node:path";
+import { kebabCase, optionConfigKey, POSITIONALS_KEY, schemaShape } from "@hacksh/schema";
 import type { AnyCommandDef } from "./command.ts";
 import { HackshConfigError } from "./errors.ts";
-import { kebabCase } from "./options.ts";
 import { resolveAppPaths } from "./paths.ts";
-import { optionConfigKey, POSITIONALS_KEY, schemaShape } from "./schema.ts";
 
 export type ConfigScope = "project" | "user";
 

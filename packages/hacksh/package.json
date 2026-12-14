@@ -50,6 +50,9 @@
     "string-width": "catalog:",
     "wrap-ansi": "catalog:"
   },
+  "devDependencies": {
+    "@hacksh/schema": "workspace:*"
+  },
   "peerDependencies": {
     "zod": "^4.0.0"
   },

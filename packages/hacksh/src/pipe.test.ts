@@ -23,7 +23,7 @@ import {
 import type { BaseCommandContext } from "./command.ts";
 import { readPipeContract } from "./pipe.ts";
 import type { TerminalInput, TerminalOutput } from "./printer.ts";
-import type { EmptyArgs } from "./schema.ts";
+import type { EmptyArgs } from "@hacksh/schema";
 import { createStubExec, runTestCommand } from "./testing.ts";
 
 const HookInput = z.object({ tool: z.string() });
