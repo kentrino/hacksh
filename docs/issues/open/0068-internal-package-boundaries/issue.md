@@ -9,11 +9,11 @@ theme: oss-readiness
 
 # Goal
 
-pnpm workspace に `schema`、`parser`、`printer`、`runtime` の4つの非公開パッケージを作る。ルートの `hacksh` が各機能を組み合わせ、既存の npm パッケージとして配布する。責務の配置と移行順は [設計](./design.md) を参照。
+pnpm workspace に `schema`、`parser`、`printer`、`runtime` の4つの非公開パッケージを作る。唯一の公開パッケージ `packages/hacksh` が各機能を組み合わせ、既存の npm パッケージとして配布する。責務の配置と移行順は [設計](./design.md) を参照。
 
 # 完了条件
 
-- [ ] 内部パッケージ間で許可する直接依存は `parser → schema` と `runtime → printer` のみ。ルートへの逆参照も禁止し、型参照を含めて CI で検査する。
+- [ ] 内部パッケージ間で許可する直接依存は `parser → schema` と `runtime → printer` のみ。内部パッケージから `hacksh` への逆参照も禁止し、型参照を含めて CI で検査する。
 - [ ] コマンドの宣言と入力の解決を、実行コンテキストや端末、設定ファイルの読み込みから独立してテストできる。
 - [ ] pretty と dashboard は同じ printer パッケージに置く。通常出力では Ink と React を読み込まず、dashboard の端末復元と終了時の出力を維持する。
 - [ ] `hacksh`、`hacksh/printer`、`hacksh/testing` の公開 API、型推論、エラーのクラス同一性、実行時の挙動を維持する。
