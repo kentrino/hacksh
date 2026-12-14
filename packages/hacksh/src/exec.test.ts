@@ -4,8 +4,8 @@ import { getEventListeners } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { createExec, TerminalLock, type ExecContext } from "@hacksh/runtime";
 import { summarizeError } from "./errors.ts";
-import { createExec, type ExecContext } from "./exec.ts";
 import {
   defineCommand,
   HackshExecError,
@@ -14,7 +14,6 @@ import {
   type HackshError,
 } from "./index.ts";
 import type { ExecPrintEvent } from "./printer-api.ts";
-import { TerminalLock } from "./terminal.ts";
 
 const node = process.execPath;
 
@@ -25,6 +24,7 @@ function createTestExec(env?: ExecContext["env"]): ReturnType<typeof createExec>
     print: () => undefined,
     terminal: new TerminalLock(),
     signal: new AbortController().signal,
+    createError: (message, options) => new HackshExecError(message, options),
   });
 }
 
@@ -501,6 +501,7 @@ describe("exec dry-run", () => {
       print: (event) => void (event.type === "exec" && options?.events?.push(event)),
       terminal: new TerminalLock(),
       signal: options?.signal ?? new AbortController().signal,
+      createError: (message, errorOptions) => new HackshExecError(message, errorOptions),
     });
   }
 

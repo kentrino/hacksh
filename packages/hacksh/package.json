@@ -53,6 +53,7 @@
   "devDependencies": {
     "@hacksh/parser": "workspace:*",
     "@hacksh/printer": "workspace:*",
+    "@hacksh/runtime": "workspace:*",
     "@hacksh/schema": "workspace:*"
   },
   "peerDependencies": {

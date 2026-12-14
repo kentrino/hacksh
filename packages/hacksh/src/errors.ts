@@ -16,12 +16,11 @@ import type {
   UsageErrorReason,
   UsageErrorRoute,
 } from "@hacksh/printer";
-import type { $ZodIssue } from "zod/v4/core";
+import { issuesFromZod, type ExecFailure, type StdinIssue } from "@hacksh/runtime";
 import type { AnyCommandDef } from "./command.ts";
-import type { ExecFailure } from "./exec.ts";
 import { assertExitCode } from "./exit-code.ts";
 
-export { formatValidationIssues };
+export { formatValidationIssues, issuesFromZod };
 export type {
   ConfigErrorReason,
   HackshErrorKind,
@@ -29,6 +28,7 @@ export type {
   PromptErrorReason,
   PromptKind,
   StdinErrorReason,
+  StdinIssue,
   StdinIssueSummary,
   UsageErrorReason,
   UsageErrorRoute,
@@ -105,22 +105,6 @@ export interface HackshPromptErrorOptions extends ErrorOptions {
   prompt: PromptErrorDetails;
   /** Why the terminal is not interactive. Set only when `reason` is "non-interactive". */
   nonInteractiveReason?: NonInteractiveReason;
-}
-
-/** One schema failure from `stdin.readJson` or `stdin.readJsonLines`. */
-export interface StdinIssue {
-  message: string;
-  path?: readonly PropertyKey[];
-  code?: string;
-}
-
-/** Convert Zod issues to `StdinIssue`s, dropping Zod-specific fields. */
-export function issuesFromZod(issues: readonly $ZodIssue[]): StdinIssue[] {
-  return issues.map((issue) => ({
-    message: issue.message,
-    path: [...issue.path],
-    ...(typeof issue.code === "string" ? { code: issue.code } : {}),
-  }));
 }
 
 export interface HackshStdinErrorOptions extends ErrorOptions {

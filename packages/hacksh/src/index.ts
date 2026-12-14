@@ -39,6 +39,8 @@ export {
   type ValidationIssueReason,
 } from "./errors.ts";
 export type {
+  AutocompleteOptions,
+  ConfirmOptions,
   Exec,
   ExecCommand,
   ExecFailure,
@@ -48,7 +50,14 @@ export type {
   ExecReturn,
   ExecSkipped,
   ExecSuccess,
-} from "./exec.ts";
+  Prompter,
+  SelectOption,
+  SelectOptions,
+  Stdin,
+  StdinReadOptions,
+  TextOptions,
+  WaitOptions,
+} from "@hacksh/runtime";
 export { definePipeCommand, definePipeCommandWith, pipe } from "./pipe.ts";
 export { checkPipe } from "./pipe-check.ts";
 export type {
@@ -59,7 +68,6 @@ export type {
   PipeJson,
   PipeJsonLines,
 } from "./pipe.ts";
-export type { Stdin, StdinReadOptions } from "./stdin.ts";
 export { loadConfig } from "./config.ts";
 export type { ConfigLayer, ConfigScope, LoadConfigOptions, LoadedConfig } from "./config.ts";
 export { resolveAppPaths } from "./paths.ts";
@@ -73,15 +81,6 @@ export type {
   LogRunInfo,
 } from "./log-file.ts";
 export type { Logger, LogLevel } from "./logger.ts";
-export type {
-  AutocompleteOptions,
-  ConfirmOptions,
-  Prompter,
-  SelectOption,
-  SelectOptions,
-  TextOptions,
-} from "./prompts.ts";
-export type { WaitOptions } from "./wait.ts";
 export type { NonInteractiveReason } from "@hacksh/printer";
 export { parseArgs } from "./parser.ts";
 export type { ParseArgsOptions, ParseArgsResult } from "./parser.ts";

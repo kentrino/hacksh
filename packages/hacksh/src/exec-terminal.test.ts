@@ -4,11 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it } from "vite-plus/test";
+import { createExec, TerminalLock } from "@hacksh/runtime";
 import { summarizeError } from "./errors.ts";
-import { createExec } from "./exec.ts";
 import { defineCommand, HackshExecError, runCommand, type HackshError } from "./index.ts";
 import type { PrintEvent } from "./printer-api.ts";
-import { TerminalLock } from "./terminal.ts";
 
 const node = process.execPath;
 const temporaryDirectories: string[] = [];
@@ -108,6 +107,7 @@ describe("exec display", () => {
       mode: { interactive: false },
       terminal: new TerminalLock(),
       signal: new AbortController().signal,
+      createError: (message, options) => new HackshExecError(message, options),
       print: async (event) => {
         events.push(event);
         expect(existsSync(marker)).toBe(false);
@@ -606,6 +606,7 @@ describe("exec dry-run display", () => {
       print: () => undefined,
       terminal,
       signal: new AbortController().signal,
+      createError: (message, options) => new HackshExecError(message, options),
     });
     await expect(
       bound(node, markerScript(marker), {

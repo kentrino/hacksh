@@ -5,25 +5,23 @@ import {
   createExecWithRunner,
   formatExecCommand,
   parsePlan,
+  type AutocompleteOptions,
+  type ConfirmOptions,
   type Exec,
   type ExecCommand,
   type ExecOptions,
   type ExecResult,
-} from "./exec.ts";
+  type Prompter,
+  type SelectOption,
+  type SelectOptions,
+  type TextOptions,
+} from "@hacksh/runtime";
 import {
   type PrintEvent,
   type Printer,
   type TerminalInput,
   type TerminalOutput,
 } from "@hacksh/printer";
-import type {
-  AutocompleteOptions,
-  ConfirmOptions,
-  Prompter,
-  SelectOption,
-  SelectOptions,
-  TextOptions,
-} from "./prompts.ts";
 import { runCommandOutcome, type RunCommandOptions } from "./run.ts";
 import type { ArgsSchema, EmptyArgs } from "@hacksh/schema";
 

@@ -3,13 +3,26 @@ import { PassThrough } from "node:stream";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { describe, expect, expectTypeOf, it } from "vite-plus/test";
-import { HackshPromptError, summarizeError, type HackshError } from "./errors.ts";
-import { PromptController } from "./prompts.ts";
 import { createPrintQueue } from "@hacksh/printer";
+import {
+  PromptController as RuntimePromptController,
+  TerminalLock,
+  type PromptControllerOptions,
+} from "@hacksh/runtime";
+import { HackshPromptError, summarizeError, type HackshError } from "./errors.ts";
 import type { PrintEvent } from "./printer-api.ts";
-import { TerminalLock } from "./terminal.ts";
 import { defineCommand } from "./command.ts";
 import { runCommand } from "./run.ts";
+
+class PromptController extends RuntimePromptController {
+  constructor(options: PromptControllerOptions) {
+    super({
+      createError: (message, errorOptions) => new HackshPromptError(message, errorOptions),
+      isPromptError: (error) => error instanceof HackshPromptError,
+      ...options,
+    });
+  }
+}
 
 /** Run with `onError` and reject with the reported `HackshError`, so assertions can read it. */
 async function reported(

@@ -1,12 +1,11 @@
 import { getEventListeners } from "node:events";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
+import { createWait, PromptController, TerminalLock, type WaitOptions } from "@hacksh/runtime";
 import { defineCommand } from "./command.ts";
+import { HackshPromptError } from "./errors.ts";
 import type { PrintEvent, Printer } from "./printer-api.ts";
-import { PromptController } from "./prompts.ts";
 import { runCommand } from "./run.ts";
-import { TerminalLock } from "./terminal.ts";
-import { createWait, type WaitOptions } from "./wait.ts";
 
 function createHarness(
   options: { interactive?: boolean; print?: Printer["print"]; signal?: AbortSignal } = {},
@@ -20,7 +19,15 @@ function createHarness(
     await options.print?.(event);
   };
   const interactive = options.interactive ?? true;
-  const prompt = new PromptController({ interactive, input, terminal, signal, print });
+  const prompt = new PromptController({
+    interactive,
+    input,
+    terminal,
+    signal,
+    print,
+    createError: (message, errorOptions) => new HackshPromptError(message, errorOptions),
+    isPromptError: (error) => error instanceof HackshPromptError,
+  });
   const wait = createWait({ interactive, terminal, signal, print });
   return { prompt, wait, events, input, terminal, signal };
 }

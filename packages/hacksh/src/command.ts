@@ -10,14 +10,11 @@ import {
   type ResolvedRootNamedArgs,
 } from "@hacksh/parser";
 import type { Printer, PrintStream } from "@hacksh/printer";
+import type { Exec, Prompter, Stdin, WaitOptions } from "@hacksh/runtime";
 import type { ArgsSchema, EmptyArgs } from "@hacksh/schema";
 import type { Output } from "./command-output.ts";
-import type { Exec } from "./exec.ts";
 import type { Logger } from "./logger.ts";
 import type { AppPaths } from "./paths.ts";
-import type { Prompter } from "./prompts.ts";
-import type { Stdin } from "./stdin.ts";
-import type { WaitOptions } from "./wait.ts";
 
 export {
   assertRootCommandTree,

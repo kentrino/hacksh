@@ -25,6 +25,18 @@ import {
 } from "@hacksh/printer";
 import type { DashboardPrinter, DashboardTerminal } from "@hacksh/printer/dashboard";
 import {
+  createExec,
+  createStdin,
+  createWait,
+  MouseReports,
+  PromptController,
+  runWithExecContext,
+  TerminalLock,
+  type Exec,
+  type ExecContext,
+  type Prompter,
+} from "@hacksh/runtime";
+import {
   POSITIONALS_KEY,
   readPositionals,
   schemaShape,
@@ -48,7 +60,10 @@ import { resolveAppPaths } from "./paths.ts";
 import {
   attachUsageCommand,
   HackshError,
+  HackshExecError,
   HackshPipeError,
+  HackshPromptError,
+  HackshStdinError,
   HackshUsageError,
   summarizeError,
   summarizeErrors,
@@ -58,7 +73,6 @@ import {
 import { commandErrorExitCode, reportCommandError } from "./command-error.ts";
 import { createOutput } from "./command-output.ts";
 import { assertExitCode, isExitCode } from "./exit-code.ts";
-import { createExec, runWithExecContext, type Exec, type ExecContext } from "./exec.ts";
 import {
   combinePrinters,
   createFileLogPrinter,
@@ -68,12 +82,8 @@ import {
 import { createLogger, filterLogPrinter, resolveLogLevel } from "./logger.ts";
 import { resolvePackageVersion } from "./package-version.ts";
 import { parseCommandArgs } from "./parser.ts";
-import { PromptController, type Prompter } from "./prompts.ts";
 import { readPipeContract, readPipeRun } from "./pipe.ts";
 import { runPipeCommand } from "./pipe-run.ts";
-import { createStdin } from "./stdin.ts";
-import { MouseReports, TerminalLock } from "./terminal.ts";
-import { createWait } from "./wait.ts";
 import { selectOutputPrinter, type OutputOptions } from "./output.ts";
 import { renderUsage, showUsage } from "./usage.ts";
 
@@ -370,7 +380,9 @@ async function executeCommand<Data>(
   // A pipe command without declared input never touches stdin.
   const stdin =
     contract === undefined || contract.input !== undefined
-      ? createStdin(output.input, output.terminal, commandSignal)
+      ? createStdin(output.input, output.terminal, commandSignal, {
+          createError: (message, options) => new HackshStdinError(message, options),
+        })
       : undefined;
   const execContext: ExecContext = {
     env,
@@ -380,6 +392,7 @@ async function executeCommand<Data>(
     ...(stdin === undefined ? {} : { blocksInheritedStdin: () => stdin.blocksInheritedStdin }),
     ...(contract?.output === undefined ? {} : { blocksInheritedStdout: () => true }),
     signal: commandSignal,
+    createError: (message, options) => new HackshExecError(message, options),
   };
   const base = createBaseContext({
     root,
@@ -423,6 +436,8 @@ async function executeCommand<Data>(
           print: (event) => output.printChecked(event),
           terminal: output.terminal,
           signal,
+          createError: (message, options) => new HackshPromptError(message, options),
+          isPromptError: (error) => error instanceof HackshPromptError,
         }),
       stdin: stdin!,
     });

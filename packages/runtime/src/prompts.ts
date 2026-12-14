@@ -1,17 +1,18 @@
 import { emitKeypressEvents } from "node:readline";
 import { PassThrough } from "node:stream";
-import type { PromptErrorReason, PromptErrorDetails, PromptKind } from "./errors.ts";
-import { HackshPromptError } from "./errors.ts";
 import type {
   AutocompletePromptState,
   ConfirmPromptState,
+  NonInteractiveReason,
   Printer,
+  PromptErrorDetails,
+  PromptErrorReason,
+  PromptKind,
   PromptState,
   PromptStatus,
   SelectPromptState,
   TerminalInput,
   TextPromptState,
-  NonInteractiveReason,
 } from "@hacksh/printer";
 import { terminalInUseMessage, type TerminalLock } from "./terminal.ts";
 
@@ -74,7 +75,16 @@ interface Key {
   sequence?: string;
 }
 
-interface PromptControllerOptions {
+export interface PromptErrorOptions extends ErrorOptions {
+  reason: PromptErrorReason;
+  prompt: PromptErrorDetails;
+  /** Why the terminal is not interactive. Set only when `reason` is "non-interactive". */
+  nonInteractiveReason?: NonInteractiveReason;
+}
+
+export type PromptErrorFactory = (message: string, options: PromptErrorOptions) => Error;
+
+export interface PromptControllerOptions {
   interactive: boolean;
   /** Why the terminal is not interactive, from `TerminalMode`. */
   nonInteractiveReason?: NonInteractiveReason;
@@ -82,6 +92,8 @@ interface PromptControllerOptions {
   print(event: Parameters<Printer["print"]>[0]): Promise<void>;
   terminal: TerminalLock;
   signal: AbortSignal;
+  createError?: PromptErrorFactory;
+  isPromptError?: (error: unknown) => boolean;
 }
 
 interface BufferedKeypress {
@@ -113,22 +125,25 @@ const nonInteractiveMessages: Record<NonInteractiveReason, string> = {
   "stderr-not-tty": "standard error is not a terminal",
 };
 
-function promptError(
+type MakePromptError = (
   reason: PromptErrorReason,
   prompt: PromptErrorDetails,
   message: string,
   cause?: unknown,
-): HackshPromptError {
-  return new HackshPromptError(message, {
-    reason,
-    prompt,
-    ...(cause === undefined ? {} : { cause }),
-  });
+) => Error;
+
+function defaultPromptError(message: string, options: PromptErrorOptions): Error {
+  return new Error(message, options.cause === undefined ? undefined : { cause: options.cause });
 }
 
-function validateMessage(kind: PromptKind, message: unknown, choices?: readonly string[]): void {
+function validateMessage(
+  kind: PromptKind,
+  message: unknown,
+  makeError: MakePromptError,
+  choices?: readonly string[],
+): void {
   if (typeof message !== "string" || message.length === 0) {
-    throw promptError(
+    throw makeError(
       "invalid-options",
       details(kind, message, choices),
       `Invalid ${kind} prompt: message must be a non-empty string`,
@@ -139,6 +154,7 @@ function validateMessage(kind: PromptKind, message: unknown, choices?: readonly 
 function validateChoices<TItem extends SelectOption<string>>(
   kind: "select" | "autocomplete",
   options: ChoiceOptions<TItem>,
+  makeError: MakePromptError,
 ): PromptErrorDetails {
   const choices = Array.isArray(options?.options)
     ? options.options.map((option) =>
@@ -148,9 +164,9 @@ function validateChoices<TItem extends SelectOption<string>>(
       )
     : [];
   const prompt = details(kind, options?.message, choices);
-  validateMessage(kind, options?.message, choices);
+  validateMessage(kind, options?.message, makeError, choices);
   if (!Array.isArray(options.options) || options.options.length === 0) {
-    throw promptError("invalid-options", prompt, `A ${kind} prompt requires at least one choice`);
+    throw makeError("invalid-options", prompt, `A ${kind} prompt requires at least one choice`);
   }
   const seen = new Set<string>();
   for (const option of options.options) {
@@ -162,14 +178,14 @@ function validateChoices<TItem extends SelectOption<string>>(
       (option.label !== undefined && typeof option.label !== "string") ||
       (option.hint !== undefined && typeof option.hint !== "string")
     ) {
-      throw promptError(
+      throw makeError(
         "invalid-options",
         prompt,
         `${kind === "select" ? "Select" : "Autocomplete"} choices must have valid string values`,
       );
     }
     if (seen.has(option.value)) {
-      throw promptError("invalid-options", prompt, `Duplicate ${kind} choice: ${option.value}`);
+      throw makeError("invalid-options", prompt, `Duplicate ${kind} choice: ${option.value}`);
     }
     seen.add(option.value);
   }
@@ -179,11 +195,12 @@ function validateChoices<TItem extends SelectOption<string>>(
 function sortedChoices<TItem extends SelectOption<string>>(
   options: ChoiceOptions<TItem>,
   prompt: PromptErrorDetails,
+  makeError: MakePromptError,
 ): readonly TItem[] {
   const { sortBy } = options;
   if (sortBy === undefined) return options.options;
   if (typeof sortBy !== "function") {
-    throw promptError("invalid-options", prompt, "sortBy must be a function");
+    throw makeError("invalid-options", prompt, "sortBy must be a function");
   }
   let keyType: "string" | "number" | undefined;
   const keyed = options.options.map((item) => {
@@ -191,18 +208,14 @@ function sortedChoices<TItem extends SelectOption<string>>(
     try {
       key = sortBy(item);
     } catch (cause) {
-      throw promptError("input-error", prompt, "Choice sort key could not be computed", cause);
+      throw makeError("input-error", prompt, "Choice sort key could not be computed", cause);
     }
     if (typeof key !== "string" && (typeof key !== "number" || Number.isNaN(key))) {
-      throw promptError(
-        "invalid-options",
-        prompt,
-        "sortBy must return a string or a non-NaN number",
-      );
+      throw makeError("invalid-options", prompt, "sortBy must return a string or a non-NaN number");
     }
     const type = typeof key as "string" | "number";
     if (keyType !== undefined && keyType !== type) {
-      throw promptError("invalid-options", prompt, "sortBy keys must all have the same type");
+      throw makeError("invalid-options", prompt, "sortBy keys must all have the same type");
     }
     keyType = type;
     return { item, key };
@@ -214,7 +227,11 @@ function sortedChoices<TItem extends SelectOption<string>>(
 
 const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-function asInput(value: TerminalInput, prompt: PromptErrorDetails): TerminalInput {
+function asInput(
+  value: TerminalInput,
+  prompt: PromptErrorDetails,
+  makeError: MakePromptError,
+): TerminalInput {
   if (
     typeof value !== "object" ||
     value === null ||
@@ -223,7 +240,7 @@ function asInput(value: TerminalInput, prompt: PromptErrorDetails): TerminalInpu
     typeof Reflect.get(value, "resume") !== "function" ||
     typeof Reflect.get(value, "pause") !== "function"
   ) {
-    throw promptError("input-error", prompt, "Interactive input is not a readable stream");
+    throw makeError("input-error", prompt, "Interactive input is not a readable stream");
   }
   return value;
 }
@@ -236,6 +253,9 @@ export class PromptController implements Prompter {
   readonly #bufferedKeys: BufferedKeypress[] = [];
   readonly #terminal: TerminalLock;
   readonly #signal: AbortSignal;
+  readonly #createError: PromptErrorFactory;
+  readonly #isPromptError: ((error: unknown) => boolean) | undefined;
+  readonly #createdErrors = new WeakSet<Error>();
 
   constructor(options: PromptControllerOptions) {
     this.#interactive = options.interactive;
@@ -244,13 +264,33 @@ export class PromptController implements Prompter {
     this.#printEvent = (event) => options.print(event);
     this.#terminal = options.terminal;
     this.#signal = options.signal;
+    this.#createError = options.createError ?? defaultPromptError;
+    this.#isPromptError = options.isPromptError;
+  }
+
+  #createPromptError(message: string, options: PromptErrorOptions): Error {
+    const error = this.#createError(message, options);
+    this.#createdErrors.add(error);
+    return error;
+  }
+
+  readonly #promptError: MakePromptError = (reason, prompt, message, cause) =>
+    this.#createPromptError(message, {
+      reason,
+      prompt,
+      ...(cause === undefined ? {} : { cause }),
+    });
+
+  #isKnownPromptError(error: unknown): boolean {
+    if (error instanceof Error && this.#createdErrors.has(error)) return true;
+    return this.#isPromptError?.(error) ?? false;
   }
 
   async #print(state: PromptState, prompt: PromptErrorDetails): Promise<void> {
     try {
       await this.#printEvent({ type: "prompt", prompt: state });
     } catch (cause) {
-      throw promptError("printer-error", prompt, "The prompt could not be displayed", cause);
+      throw this.#promptError("printer-error", prompt, "The prompt could not be displayed", cause);
     }
   }
 
@@ -269,7 +309,7 @@ export class PromptController implements Prompter {
         reason === undefined
           ? "in non-interactive mode"
           : `because ${nonInteractiveMessages[reason]}`;
-      throw new HackshPromptError(
+      throw this.#createPromptError(
         `Cannot request ${prompt.kind} input ${cause}: ${prompt.message}`,
         {
           reason: "non-interactive",
@@ -279,11 +319,11 @@ export class PromptController implements Prompter {
       );
     }
     if (this.#signal.aborted) {
-      throw promptError("aborted", prompt, "Prompt aborted", this.#signal.reason);
+      throw this.#promptError("aborted", prompt, "Prompt aborted", this.#signal.reason);
     }
-    const input = asInput(this.#inputValue, prompt);
+    const input = asInput(this.#inputValue, prompt, this.#promptError);
     if (!this.#terminal.acquire("prompt")) {
-      throw promptError("overlapping", prompt, terminalInUseMessage(this.#terminal.owner));
+      throw this.#promptError("overlapping", prompt, terminalInUseMessage(this.#terminal.owner));
     }
     let originallyFlowing = false;
     let rawChanged = false;
@@ -317,7 +357,7 @@ export class PromptController implements Prompter {
           finalize();
         };
         const fail = (reason: PromptErrorReason, message: string, cause?: unknown): void => {
-          finish(() => reject(promptError(reason, prompt, message, cause)));
+          finish(() => reject(this.#promptError(reason, prompt, message, cause)));
         };
         const handleKeypress = async (
           character: string | undefined,
@@ -341,7 +381,7 @@ export class PromptController implements Prompter {
             const state = update(character ?? "", key);
             if (state) await this.#print(state, prompt);
           } catch (cause) {
-            if (cause instanceof HackshPromptError) finish(() => reject(cause));
+            if (this.#isKnownPromptError(cause)) finish(() => reject(cause));
             else fail("input-error", "Prompt input could not be processed", cause);
           }
         };
@@ -415,19 +455,23 @@ export class PromptController implements Prompter {
     } catch (cause) {
       outcome = {
         ok: false,
-        error:
-          cause instanceof HackshPromptError
-            ? cause
-            : promptError("input-error", prompt, "Prompt input could not be initialized", cause),
+        error: this.#isKnownPromptError(cause)
+          ? cause
+          : this.#promptError(
+              "input-error",
+              prompt,
+              "Prompt input could not be initialized",
+              cause,
+            ),
       };
     }
 
-    let restoreError: HackshPromptError | undefined;
+    let restoreError: Error | undefined;
     try {
       if (rawChanged) input.setRawMode?.(false);
       if (!originallyFlowing) input.pause();
     } catch (cause) {
-      restoreError = promptError(
+      restoreError = this.#promptError(
         "input-error",
         prompt,
         "Prompt input could not be restored",
@@ -464,14 +508,14 @@ export class PromptController implements Prompter {
   async select<const TItem extends SelectOption<string>>(
     options: SelectOptions<TItem>,
   ): Promise<TItem["value"]> {
-    const prompt = validateChoices("select", options);
-    const choices = sortedChoices(options, prompt);
+    const prompt = validateChoices("select", options, this.#promptError);
+    const choices = sortedChoices(options, prompt, this.#promptError);
     let selected =
       options.initialValue === undefined
         ? 0
         : choices.findIndex(({ value }) => value === options.initialValue);
     if (selected < 0) {
-      throw promptError(
+      throw this.#promptError(
         "invalid-options",
         prompt,
         `Unknown initial select value: ${String(options.initialValue)}`,
@@ -508,11 +552,15 @@ export class PromptController implements Prompter {
   async autocomplete<const TItem extends SelectOption<string>>(
     options: AutocompleteOptions<TItem>,
   ): Promise<TItem["value"]> {
-    const prompt = validateChoices("autocomplete", options);
+    const prompt = validateChoices("autocomplete", options, this.#promptError);
     if (options.placeholder !== undefined && typeof options.placeholder !== "string") {
-      throw promptError("invalid-options", prompt, "Autocomplete placeholder must be a string");
+      throw this.#promptError(
+        "invalid-options",
+        prompt,
+        "Autocomplete placeholder must be a string",
+      );
     }
-    const choices = sortedChoices(options, prompt);
+    const choices = sortedChoices(options, prompt, this.#promptError);
     let query = "";
     let selected = -1;
     let filtered = choices;
@@ -573,9 +621,9 @@ export class PromptController implements Prompter {
 
   async confirm(options: ConfirmOptions): Promise<boolean> {
     const prompt = details("confirm", options?.message);
-    validateMessage("confirm", options?.message);
+    validateMessage("confirm", options?.message, this.#promptError);
     if (options.initialValue !== undefined && typeof options.initialValue !== "boolean") {
-      throw promptError("invalid-options", prompt, "Confirm initialValue must be a boolean");
+      throw this.#promptError("invalid-options", prompt, "Confirm initialValue must be a boolean");
     }
     let value = options.initialValue ?? false;
     const state = (result: boolean, status: PromptStatus = "active"): ConfirmPromptState => ({
@@ -607,12 +655,12 @@ export class PromptController implements Prompter {
 
   async text(options: TextOptions): Promise<string> {
     const prompt = details("text", options?.message);
-    validateMessage("text", options?.message);
+    validateMessage("text", options?.message, this.#promptError);
     if (options.placeholder !== undefined && typeof options.placeholder !== "string") {
-      throw promptError("invalid-options", prompt, "Text placeholder must be a string");
+      throw this.#promptError("invalid-options", prompt, "Text placeholder must be a string");
     }
     if (options.validate !== undefined && typeof options.validate !== "function") {
-      throw promptError("invalid-options", prompt, "Text validate must be a function");
+      throw this.#promptError("invalid-options", prompt, "Text validate must be a function");
     }
     let value = "";
     let validationError: string | undefined;
@@ -635,10 +683,10 @@ export class PromptController implements Prompter {
         try {
           error = options.validate?.(value);
         } catch (cause) {
-          throw promptError("input-error", prompt, "Text validation failed", cause);
+          throw this.#promptError("input-error", prompt, "Text validation failed", cause);
         }
         if (error !== undefined && typeof error !== "string") {
-          throw promptError(
+          throw this.#promptError(
             "input-error",
             prompt,
             "Text validation must return a string or undefined",

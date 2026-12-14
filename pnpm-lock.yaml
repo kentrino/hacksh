@@ -321,6 +321,9 @@ importers:
       '@hacksh/printer':
         specifier: workspace:*
         version: link:../printer
+      '@hacksh/runtime':
+        specifier: workspace:*
+        version: link:../runtime
       '@hacksh/schema':
         specifier: workspace:*
         version: link:../schema
@@ -348,6 +351,15 @@ importers:
       wrap-ansi:
         specifier: 'catalog:'
         version: 10.0.2
+
+  packages/runtime:
+    dependencies:
+      '@hacksh/printer':
+        specifier: workspace:*
+        version: link:../printer
+      zod:
+        specifier: ^4.0.0
+        version: 4.6.7
 
   packages/schema:
     dependencies:

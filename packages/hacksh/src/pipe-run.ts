@@ -5,7 +5,7 @@ import type { PipeContract, PipeEnd, readPipeRun } from "./pipe.ts";
 import { createPipeSink, type PipeSink } from "./pipe-sink.ts";
 import type { OutputWriter } from "@hacksh/printer";
 import type { ArgsSchema } from "@hacksh/schema";
-import type { Stdin } from "./stdin.ts";
+import type { Stdin } from "@hacksh/runtime";
 import { stringifyStrictJson } from "./strict-json.ts";
 
 export interface PipeInvocation {

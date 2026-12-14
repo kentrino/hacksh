@@ -3,10 +3,16 @@ import { readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
-import { HackshExecError } from "./errors.ts";
-import { createExec, type ExecContext } from "./exec.ts";
-import type { ExecOutputPrintEvent, PrintEvent } from "./printer-api.ts";
-import { TerminalLock } from "./terminal.ts";
+import type { ExecOutputPrintEvent, PrintEvent } from "@hacksh/printer";
+import { createExec, TerminalLock, type ExecContext, type ExecFailure } from "./index.ts";
+
+class TestExecError extends Error {
+  readonly result: ExecFailure;
+  constructor(message: string, options: { result: ExecFailure; cause?: unknown }) {
+    super(message, options);
+    this.result = options.result;
+  }
+}
 
 const node = process.execPath;
 
@@ -19,6 +25,7 @@ function harness(print?: ExecContext["print"]) {
     print: print ?? ((event) => void events.push(event)),
     terminal,
     signal: new AbortController().signal,
+    createError: (message, options) => new TestExecError(message, options),
   });
   const lines = () =>
     events
@@ -122,7 +129,7 @@ describe("exec stream mode print", () => {
     const error = await exec(node, run(`console.log("before"); process.exit(3)`), {
       stdout: "print",
     }).catch((caught: unknown) => caught);
-    expect(error).toBeInstanceOf(HackshExecError);
+    expect(error).toBeInstanceOf(TestExecError);
     expect(lines()).toEqual(["stdout:before"]);
   });
 

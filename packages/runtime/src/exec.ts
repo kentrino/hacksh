@@ -8,7 +8,6 @@ import {
   type ExecOutputPrintEvent,
   type ExecPrintEvent,
 } from "@hacksh/printer";
-import { HackshExecError } from "./errors.ts";
 import { TerminalLock } from "./terminal.ts";
 
 export { formatExecCommand, type ExecCommand };
@@ -114,6 +113,12 @@ export type Exec = <const O extends ExecOptions = {}>(
   options?: O & { [K in Exclude<keyof O, keyof ExecOptions>]: never } & RejectInheritedInput<O>,
 ) => Promise<ExecReturn<O>>;
 
+export interface ExecErrorOptions extends ErrorOptions {
+  result: ExecFailure;
+}
+
+export type ExecErrorFactory = (message: string, options: ExecErrorOptions) => Error;
+
 export interface ExecContext {
   env: Environment | undefined;
   mode: { readonly interactive: boolean };
@@ -124,6 +129,7 @@ export interface ExecContext {
   /** True when stdout carries machine-readable records that a child must not write to. */
   blocksInheritedStdout?: () => boolean;
   signal: AbortSignal;
+  createError?: ExecErrorFactory;
 }
 
 const OPTION_KEYS: ReadonlySet<string> = new Set([
@@ -668,9 +674,14 @@ function stripResultStreams(result: ExecResult): ExecResult {
   };
 }
 
-function complete(plan: ExecPlan, result: ExecResult): ExecResult {
+function defaultExecError(message: string, options: ExecErrorOptions): Error {
+  return new Error(message, options.cause === undefined ? undefined : { cause: options.cause });
+}
+
+function complete(plan: ExecPlan, result: ExecResult, context: ExecContext): ExecResult {
   if (result.status === "failed" && plan.reject) {
-    throw new HackshExecError(failureMessage(plan, result), {
+    const createError = context.createError ?? defaultExecError;
+    throw createError(failureMessage(plan, result), {
       result,
       ...(result.reason === "spawn" ? { cause: result.error } : {}),
     });
@@ -691,7 +702,7 @@ async function execute(
   runner: (plan: ExecPlan) => Promise<ExecResult>,
 ): Promise<ExecResult | ExecSkipped> {
   const plan = parsePlan(file, args, options, context);
-  if (plan.signal.aborted) return complete(plan, emptyFailure(plan, "aborted"));
+  if (plan.signal.aborted) return complete(plan, emptyFailure(plan, "aborted"), context);
   if (plan.dryRun) {
     if (plan.display) await context.print(execEvent(plan, "skip"));
     return { status: "skipped", command: plan.reported };
@@ -699,22 +710,22 @@ async function execute(
 
   const stdio = commandStdio(plan);
   const blocked = blockedReason(plan, context);
-  if (blocked) return complete(plan, emptyFailure(plan, blocked));
+  if (blocked) return complete(plan, emptyFailure(plan, blocked), context);
 
   if (stdio.stdin === "inherit" && context.blocksInheritedStdin?.()) {
-    return complete(plan, emptyFailure(plan, "overlapping"));
+    return complete(plan, emptyFailure(plan, "overlapping"), context);
   }
   if (stdio.stdout === "inherit" && context.blocksInheritedStdout?.()) {
-    return complete(plan, emptyFailure(plan, "overlapping"));
+    return complete(plan, emptyFailure(plan, "overlapping"), context);
   }
 
   const holdTerminal = usesTerminal(plan, stdio);
   if (holdTerminal && !context.terminal.acquire("exec")) {
-    return complete(plan, emptyFailure(plan, "overlapping"));
+    return complete(plan, emptyFailure(plan, "overlapping"), context);
   }
   try {
     if (plan.display) await context.print(execEvent(plan, "start"));
-    return complete(plan, stripResultStreams(await runner(plan)));
+    return complete(plan, stripResultStreams(await runner(plan)), context);
   } finally {
     if (holdTerminal) context.terminal.release();
   }
