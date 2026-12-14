@@ -6,7 +6,7 @@ import { eventStream, type PrintEvent, type PrintStream } from "./printer-api.ts
 it("exports each public name from at most one of hacksh and hacksh/printer, except shared ones", () => {
   const root = fileURLToPath(new URL("./index.ts", import.meta.url));
   const printer = fileURLToPath(new URL("./printer-api.ts", import.meta.url));
-  const config = fileURLToPath(new URL("../tsconfig.json", import.meta.url));
+  const config = fileURLToPath(new URL("../../../tsconfig.json", import.meta.url));
   const api = new API();
   try {
     using snapshot = api.updateSnapshot({ openProjects: [config] });

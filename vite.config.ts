@@ -7,7 +7,7 @@ export default defineConfig({
   },
   fmt: {
     ignorePatterns: [
-      "dist/**",
+      "**/dist/**",
       "coverage/**",
       "pnpm-lock.yaml",
       "CHANGELOG.md",
@@ -16,7 +16,7 @@ export default defineConfig({
   },
   lint: {
     ignorePatterns: [
-      "dist/**",
+      "**/dist/**",
       "coverage/**",
       ".cursor/skills/**",
       ".agents/skills/verify-hacksh/templates/**",
@@ -25,29 +25,26 @@ export default defineConfig({
     rules: { "vite-plus/prefer-vite-plus-imports": "error" },
     options: { typeAware: true, typeCheck: true },
   },
-  pack: {
-    entry: ["src/index.ts", "src/printer-api.ts", "src/testing.ts"],
-    format: ["esm"],
-    platform: "node",
-    dts: true,
-    sourcemap: true,
-    fixedExtension: false,
-  },
   run: {
     cache: true,
   },
   test: {
     environment: "node",
-    include: ["src/**/*.test.ts", "examples/src/**/*.test.ts"],
+    include: ["packages/*/src/**/*.test.ts", "examples/src/**/*.test.ts"],
     alias: [
-      { find: /^hacksh$/, replacement: fileURLToPath(new URL("./src/index.ts", import.meta.url)) },
+      {
+        find: /^hacksh$/,
+        replacement: fileURLToPath(new URL("./packages/hacksh/src/index.ts", import.meta.url)),
+      },
       {
         find: /^hacksh\/printer$/,
-        replacement: fileURLToPath(new URL("./src/printer-api.ts", import.meta.url)),
+        replacement: fileURLToPath(
+          new URL("./packages/hacksh/src/printer-api.ts", import.meta.url),
+        ),
       },
       {
         find: /^hacksh\/testing$/,
-        replacement: fileURLToPath(new URL("./src/testing.ts", import.meta.url)),
+        replacement: fileURLToPath(new URL("./packages/hacksh/src/testing.ts", import.meta.url)),
       },
     ],
   },

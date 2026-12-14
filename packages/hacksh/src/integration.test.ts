@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { PassThrough } from "node:stream";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
 import * as mini from "zod/mini";
@@ -298,15 +299,17 @@ interface PipeFixtureRun {
   stderr: string;
 }
 
+const pipeFixture = fileURLToPath(new URL("./fixtures/pipe-cli.ts", import.meta.url));
+
 /**
- * Run `src/fixtures/pipe-cli.ts` with piped stdio. `close` decides when this side stops reading
+ * Run `fixtures/pipe-cli.ts` with piped stdio. `close` decides when this side stops reading
  * stdout: before the child writes, after the first line, or never while it sends SIGINT.
  */
 async function runPipeFixture(
   args: readonly string[],
   options: { close: "start" | "first-line" | "interrupt"; stdin?: string; env?: NodeJS.ProcessEnv },
 ): Promise<PipeFixtureRun> {
-  const child = spawn(process.execPath, ["src/fixtures/pipe-cli.ts", ...args], {
+  const child = spawn(process.execPath, [pipeFixture, ...args], {
     env: { ...process.env, ...options.env },
   });
   let stdout = "";

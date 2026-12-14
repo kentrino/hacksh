@@ -42,8 +42,15 @@
   ],
   "packages": {
     ".": {
-      "release-type": "node",
-      "package-name": ""
+      "release-type": "simple",
+      "package-name": "",
+      "extra-files": [
+        {
+          "type": "json",
+          "path": "packages/hacksh/package.json",
+          "jsonpath": "$.version"
+        }
+      ]
     }
   }
 }

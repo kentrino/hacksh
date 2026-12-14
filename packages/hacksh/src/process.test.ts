@@ -1,11 +1,15 @@
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vite-plus/test";
+
+const exitFixture = fileURLToPath(new URL("./fixtures/exit-cli.ts", import.meta.url));
+const signalFixturePath = fileURLToPath(new URL("./fixtures/signal-cli.ts", import.meta.url));
 
 describe("real process behavior", () => {
   it("exits zero after a successful command", () => {
-    const result = spawnSync(process.execPath, ["src/fixtures/exit-cli.ts", "--count", "3"], {
+    const result = spawnSync(process.execPath, [exitFixture, "--count", "3"], {
       encoding: "utf8",
     });
     expect(result.status).toBe(0);
@@ -16,7 +20,7 @@ describe("real process behavior", () => {
   it.each([0, 7, 255])("uses the returned exit status %i without error reporting", (code) => {
     const result = spawnSync(
       process.execPath,
-      ["src/fixtures/exit-cli.ts", "--count", "3", "--exit-code", String(code)],
+      [exitFixture, "--count", "3", "--exit-code", String(code)],
       { encoding: "utf8" },
     );
     expect(result.status).toBe(code);
@@ -30,7 +34,7 @@ describe("real process behavior", () => {
   ])("allows pending work to finish naturally for %s 0", (option, stdout) => {
     const result = spawnSync(
       process.execPath,
-      ["src/fixtures/exit-cli.ts", "--count", "3", option, "0", "--deferred-output"],
+      [exitFixture, "--count", "3", option, "0", "--deferred-output"],
       { encoding: "utf8" },
     );
     expect(result.status).toBe(0);
@@ -39,11 +43,9 @@ describe("real process behavior", () => {
   });
 
   it("reports HackshError and exits one", () => {
-    const result = spawnSync(
-      process.execPath,
-      ["src/fixtures/exit-cli.ts", "--count", "3", "--fail"],
-      { encoding: "utf8" },
-    );
+    const result = spawnSync(process.execPath, [exitFixture, "--count", "3", "--fail"], {
+      encoding: "utf8",
+    });
     expect(result.status).toBe(1);
     expect(result.stdout).toBe("");
     expect(result.stderr).toContain("fixture failed");
@@ -53,7 +55,7 @@ describe("real process behavior", () => {
   it.each([0, 9])("preserves explicit HackshExitError status %i without a message", (code) => {
     const result = spawnSync(
       process.execPath,
-      ["src/fixtures/exit-cli.ts", "--count", "3", "--throw-exit-code", String(code)],
+      [exitFixture, "--count", "3", "--throw-exit-code", String(code)],
       { encoding: "utf8" },
     );
     expect(result.status).toBe(code);
@@ -62,7 +64,7 @@ describe("real process behavior", () => {
   });
 
   it("reports an invalid returned exit status and exits with 1", () => {
-    const argv = ["src/fixtures/exit-cli.ts", "--count", "3", "--exit-code", "1.5"];
+    const argv = [exitFixture, "--count", "3", "--exit-code", "1.5"];
     const result = spawnSync(process.execPath, argv, { encoding: "utf8" });
     expect(result.status).toBe(1);
     expect(result.stdout).toBe("3\n");
@@ -81,7 +83,7 @@ describe("real process behavior", () => {
   });
 
   it("prints help to stdout and exits zero", () => {
-    const result = spawnSync(process.execPath, ["src/fixtures/exit-cli.ts", "--help"], {
+    const result = spawnSync(process.execPath, [exitFixture, "--help"], {
       encoding: "utf8",
     });
     expect(result.status).toBe(0);
@@ -90,7 +92,7 @@ describe("real process behavior", () => {
   });
 
   it("exits two and prints validation details plus usage", () => {
-    const result = spawnSync(process.execPath, ["src/fixtures/exit-cli.ts", "--count", "bad"], {
+    const result = spawnSync(process.execPath, [exitFixture, "--count", "bad"], {
       encoding: "utf8",
     });
     expect(result.status).toBe(2);
@@ -101,7 +103,7 @@ describe("real process behavior", () => {
   });
 
   it("prints uncolored help under CI without an NDJSON envelope", () => {
-    const result = spawnSync(process.execPath, ["src/fixtures/exit-cli.ts", "--help"], {
+    const result = spawnSync(process.execPath, [exitFixture, "--help"], {
       encoding: "utf8",
       env: { ...process.env, CI: "1" },
     });
@@ -113,7 +115,7 @@ describe("real process behavior", () => {
   });
 
   async function signalFixture(args: string[], signals: NodeJS.Signals[]): Promise<number | null> {
-    const child = spawn(process.execPath, ["src/fixtures/signal-cli.ts", ...args], {
+    const child = spawn(process.execPath, [signalFixturePath, ...args], {
       stdio: ["ignore", "pipe", "pipe"],
     });
     const exited = once(child, "exit");

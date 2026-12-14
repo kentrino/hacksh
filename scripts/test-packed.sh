@@ -5,20 +5,29 @@ project=$(mktemp -d)
 trap 'rm -rf "$project"' EXIT
 
 pnpm build
-pnpm pack --pack-destination "$project"
+pnpm --filter hacksh pack --pack-destination "$project"
 mv "$project"/hacksh-*.tgz "$project/hacksh.tgz"
 
 # Keep catalog versions and compiler settings, but resolve hacksh from the tarball.
 cp pnpm-workspace.yaml "$project/"
 mkdir "$project/examples"
 # examples/tsconfig.json aliases hacksh to source, bypassing the installed declarations.
-cp tsconfig.json "$project/examples/"
+node --input-type=module -e '
+  import { readFileSync, writeFileSync } from "node:fs";
+  const root = JSON.parse(readFileSync("tsconfig.json", "utf8"));
+  writeFileSync(
+    process.argv[1],
+    JSON.stringify({ compilerOptions: root.compilerOptions, include: ["src"], exclude: ["node_modules"] }, null, 2) + "\n",
+  );
+' "$project/examples/tsconfig.json"
 cp -R examples/{package.json,src,cli-options.config.json} "$project/examples/"
 cd "$project/examples"
 npm pkg set 'dependencies.hacksh=file:../hacksh.tgz'
-# Resolve like a new consumer. The repository lockfile links hacksh to the workspace root.
+# Resolve like a new consumer. The repository lockfile links hacksh to the workspace package.
 pnpm install --no-frozen-lockfile
 test -d node_modules/hacksh/dist
+test -f node_modules/hacksh/README.md
+test -f node_modules/hacksh/LICENSE
 # skipLibCheck can hide unresolved internal imports in bundled declarations.
 if grep -r -n --include='*.js' --include='*.d.ts' -E "(from|import|require)[[:space:](]*['\"]@hacksh/" node_modules/hacksh/dist/; then
   echo "Internal package reference in published files" >&2

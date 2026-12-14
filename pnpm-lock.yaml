@@ -249,19 +249,6 @@ overrides:
 importers:
 
   .:
-    dependencies:
-      ink:
-        specifier: 'catalog:'
-        version: 8.0.0(@types/react@19.3.3)(react@19.3.1)
-      react:
-        specifier: 'catalog:'
-        version: 19.3.1
-      string-width:
-        specifier: 'catalog:'
-        version: 8.3.0
-      wrap-ansi:
-        specifier: 'catalog:'
-        version: 10.0.2
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -295,7 +282,7 @@ importers:
     dependencies:
       hacksh:
         specifier: workspace:*
-        version: link:..
+        version: link:../packages/hacksh
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -309,6 +296,24 @@ importers:
       vite-plus:
         specifier: 'catalog:'
         version: 0.2.8(@types/node@24.19.2)(@vitest/coverage-v8@4.1.10)(@voidzero-dev/vite-plus-core@0.2.8(@types/node@24.19.2)(typescript@7.0.2))(typescript@7.0.2)
+
+  packages/hacksh:
+    dependencies:
+      ink:
+        specifier: 'catalog:'
+        version: 8.0.0(@types/react@19.3.3)(react@19.3.1)
+      react:
+        specifier: 'catalog:'
+        version: 19.3.1
+      string-width:
+        specifier: 'catalog:'
+        version: 8.3.0
+      wrap-ansi:
+        specifier: 'catalog:'
+        version: 10.0.2
+      zod:
+        specifier: ^4.0.0
+        version: 4.6.7
 
 packages:
 

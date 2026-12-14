@@ -1,4 +1,5 @@
 import { defineCommand, runMain } from "../index.ts";
+import { createPrettyPrinter } from "../printer-api.ts";
 
 const mode = process.argv[2];
 const baseline = {
@@ -48,5 +49,9 @@ await runMain(
       );
     },
   }),
-  { argv: process.argv.slice(3), env: { NO_COLOR: "1" } },
+  {
+    argv: process.argv.slice(3),
+    env: { NO_COLOR: "1" },
+    printer: createPrettyPrinter({ color: false }),
+  },
 );

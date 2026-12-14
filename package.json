@@ -1,56 +1,15 @@
 {
-  "name": "hacksh",
-  "version": "0.34.0",
-  "description": "Type-safe command-line interfaces powered by Zod 4 schemas.",
-  "keywords": [
-    "cli",
-    "command-line",
-    "typescript",
-    "zod"
-  ],
-  "homepage": "https://github.com/kentrino/hacksh#readme",
-  "bugs": {
-    "url": "https://github.com/kentrino/hacksh/issues"
-  },
-  "license": "MIT",
-  "author": "Kento Haneda",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/kentrino/hacksh.git"
-  },
-  "files": [
-    "dist"
-  ],
+  "name": "hacksh-workspace",
+  "private": true,
   "type": "module",
-  "types": "./dist/index.d.ts",
-  "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
-    },
-    "./printer": {
-      "types": "./dist/printer-api.d.ts",
-      "default": "./dist/printer-api.js"
-    },
-    "./testing": {
-      "types": "./dist/testing.d.ts",
-      "default": "./dist/testing.js"
-    }
-  },
   "scripts": {
-    "build": "vp pack",
+    "build": "vp run hacksh#build",
     "check": "vp check",
     "test": "vp test",
     "test:packed": "bash scripts/test-packed.sh",
     "test:prompt-pty": "node scripts/probe-prompts-pty.mjs",
     "ready": "vp run check && vp run test && vp run build",
     "prepare": "vp config"
-  },
-  "dependencies": {
-    "ink": "catalog:",
-    "react": "catalog:",
-    "string-width": "catalog:",
-    "wrap-ansi": "catalog:"
   },
   "devDependencies": {
     "@types/node": "catalog:",
@@ -62,9 +21,6 @@
     "vite": "catalog:",
     "vite-plus": "catalog:",
     "zod": "catalog:"
-  },
-  "peerDependencies": {
-    "zod": "^4.0.0"
   },
   "devEngines": {
     "packageManager": {

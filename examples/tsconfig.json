@@ -2,9 +2,9 @@
   "extends": "../tsconfig.json",
   "compilerOptions": {
     "paths": {
-      "hacksh": ["../src/index.ts"],
-      "hacksh/printer": ["../src/printer-api.ts"],
-      "hacksh/testing": ["../src/testing.ts"]
+      "hacksh": ["../packages/hacksh/src/index.ts"],
+      "hacksh/printer": ["../packages/hacksh/src/printer-api.ts"],
+      "hacksh/testing": ["../packages/hacksh/src/testing.ts"]
     }
   },
   "include": ["src"],
