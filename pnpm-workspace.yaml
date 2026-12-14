@@ -5,10 +5,12 @@ packages:
 catalogMode: prefer
 
 catalog:
+  "@types/culori": ^4.0.1
   "@types/node": ^24
   "@types/react": ^19.3.3
   "@vitest/coverage-v8": 4.1.10
   "@xterm/headless": ^6.0.0
+  culori: ^4.0.2
   ink: ^8.0.0
   # 1.1.0 ships a non-executable macOS spawn-helper; build 1.0.0 from source.
   node-pty: 1.0.0

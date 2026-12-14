@@ -1,10 +1,11 @@
+import { useTheme } from "./theme.ts";
 import { Box, Text, useCursor, useInput, useStdin, useStdout, useWindowSize } from "ink";
 import { type ReactElement, createElement, useEffect, useEffectEvent, useState } from "react";
 import wrapAnsi from "wrap-ansi";
 import stringWidth from "string-width";
 
 import type { RunStore } from "./store.ts";
-import { completedText, layout, railEnd, type Section, type Disclosure } from "./layout.ts";
+import { layout, railEnd, type Section, type Disclosure } from "./layout.ts";
 
 interface Props {
   store: RunStore;
@@ -27,6 +28,7 @@ function PromptView({
   prompt: NonNullable<RunStore["prompt"]>;
   color: boolean;
 }): ReactElement {
+  const theme = useTheme();
   const { setCursorPosition } = useCursor();
   const { columns } = useWindowSize();
   const header = "▸ " + prompt.title;
@@ -49,7 +51,7 @@ function PromptView({
     setCursorPosition({ x: Math.max(0, stringWidth(lines.at(-1)!) - 1), y: lines.length - 1 });
   } else setCursorPosition(undefined);
   const rows: ReactElement[] = [];
-  function add(text: string, tint?: string, prefix = "", prefixTint = "#777c86") {
+  function add(text: string, tint?: string, prefix = "", prefixTint = theme.gray) {
     rows.push(
       createElement(
         Text,
@@ -59,11 +61,11 @@ function PromptView({
       ),
     );
   }
-  for (const line of context) add(line, completedText, "✓ ", "#82e6ac");
-  add(header, "#62dbe7");
+  for (const line of context) add(line, theme.strongGray, "✓ ", theme.strongGreen);
+  add(header, theme.strongCyan);
   if (prompt.input !== undefined) {
     const input = marker + (prompt.input || prompt.placeholder || "") + " ";
-    const tint = prompt.input ? "#e2e5ed" : "#929aa9";
+    const tint = prompt.input ? theme.foreground : theme.gray;
     const parts = wrapAnsi(rail + input, Math.max(1, columns), {
       hard: true,
       trim: false,
@@ -78,10 +80,13 @@ function PromptView({
         createElement(
           Text,
           { key: rows.length, wrap: "hard" },
-          createElement(Text, { color: color ? "#777c86" : undefined }, gutter),
+          createElement(Text, { color: color ? theme.gray : undefined }, gutter),
           createElement(
             Text,
-            { color: color ? tint : undefined, backgroundColor: color ? "#282a30" : undefined },
+            {
+              color: color ? tint : undefined,
+              backgroundColor: color ? theme.elevatedSurface : undefined,
+            },
             part.slice(gutter.length) + fill,
           ),
         ),
@@ -93,7 +98,7 @@ function PromptView({
       createElement(
         Text,
         {
-          color: color ? (selected ? "#82e6ac" : "#777c86") : undefined,
+          color: color ? (selected ? theme.strongGreen : theme.gray) : undefined,
         },
         (selected ? "❯ " : "  ") + label,
       );
@@ -101,7 +106,7 @@ function PromptView({
       createElement(
         Text,
         { key: rows.length, wrap: "hard" },
-        createElement(Text, { color: color ? "#777c86" : undefined }, rail),
+        createElement(Text, { color: color ? theme.gray : undefined }, rail),
         option("(Y)es", prompt.confirm),
         "  ",
         option("(N)o", !prompt.confirm),
@@ -111,13 +116,14 @@ function PromptView({
   for (const choice of prompt.choices ?? []) {
     add(
       (choice.selected ? "❯ " : "  ") + choice.label + (choice.hint ? " — " + choice.hint : ""),
-      choice.selected ? "#82e6ac" : undefined,
+      choice.selected ? theme.strongGreen : undefined,
       rail,
     );
   }
-  if (prompt.choices?.length === 0) add("  No matches. Keep typing or backspace.", "#929aa9", rail);
-  if (prompt.error) add(prompt.error, "yellow", rail);
-  add(prompt.help, "#929aa9", "╰ ");
+  if (prompt.choices?.length === 0)
+    add("  No matches. Keep typing or backspace.", theme.gray, rail);
+  if (prompt.error) add(prompt.error, theme.strongRed, rail);
+  add(prompt.help, theme.gray, "╰ ");
   return createElement(Box, { flexDirection: "column" }, rows);
 }
 
@@ -128,6 +134,7 @@ function Activity({
   initialExpanded,
   initialVerbose = false,
 }: Props): ReactElement {
+  const theme = useTheme();
   const { columns, rows } = useWindowSize();
   const width = Math.max(1, columns);
   const [expanded, setExpanded] = useState<ReadonlySet<Disclosure>>(() => new Set(initialExpanded));
@@ -247,28 +254,28 @@ function Activity({
         rail && color && rail.endsWith(railEnd)
           ? createElement(
               Text,
-              { color: "#777c86" },
+              { color: theme.gray },
               rail.slice(0, -2),
-              createElement(Text, { color: "#5e636e" }, "─"),
-              createElement(Text, { color: "#454952" }, "╴"),
+              createElement(Text, { color: theme.railFade }, "─"),
+              createElement(Text, { color: theme.subtleGray }, "╴"),
             )
-          : rail && createElement(Text, { color: color ? "#777c86" : undefined }, rail),
-        tree && createElement(Text, { color: color ? "#454952" : undefined }, tree),
+          : rail && createElement(Text, { color: color ? theme.gray : undefined }, rail),
+        tree && createElement(Text, { color: color ? theme.subtleGray : undefined }, tree),
         createElement(
           Text,
           {
-            color: color ? tint : undefined,
-            backgroundColor: color && background ? "#18191c" : undefined,
+            color: color && tint ? theme[tint] : undefined,
+            backgroundColor: color && background ? theme.surface : undefined,
           },
           color && valueStyle
             ? body.slice(0, valueStyle.start)
             : body + fill || (countStyle ? "" : " "),
           color &&
             valueStyle &&
-            createElement(Text, { color: valueStyle.color }, body.slice(valueStyle.start)),
+            createElement(Text, { color: theme[valueStyle.color] }, body.slice(valueStyle.start)),
           color &&
             countStyle &&
-            createElement(Text, { color: countStyle.color }, text.slice(countStyle.start)),
+            createElement(Text, { color: theme[countStyle.color] }, text.slice(countStyle.start)),
         ),
       );
     }),

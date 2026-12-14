@@ -6,8 +6,9 @@ import { parseSync } from "vite-plus";
 export const ALLOWED_INTERNAL_DEPS: Readonly<Record<string, readonly string[]>> = {
   "@hacksh/schema": [],
   "@hacksh/parser": ["@hacksh/schema"],
-  "@hacksh/ui": [],
-  "@hacksh/printer": ["@hacksh/ui"],
+  "@hacksh/theme": [],
+  "@hacksh/ui": ["@hacksh/theme"],
+  "@hacksh/printer": ["@hacksh/theme", "@hacksh/ui"],
   "@hacksh/runtime": ["@hacksh/printer"],
   hacksh: ["@hacksh/schema", "@hacksh/parser", "@hacksh/printer", "@hacksh/runtime"],
 };

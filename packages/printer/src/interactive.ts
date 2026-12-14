@@ -1,9 +1,10 @@
+import { createTheme, type Theme } from "@hacksh/theme";
 import { PassThrough } from "node:stream";
 import { render, renderToString, type Instance } from "ink";
 import { createElement } from "react";
 import { basename } from "node:path";
 import { stripVTControlCharacters } from "node:util";
-import { RunView, reduceRun, type RunAction, type RunStore } from "@hacksh/ui";
+import { ThemeProvider, RunView, reduceRun, type RunAction, type RunStore } from "@hacksh/ui";
 import { normalizeJson } from "./serialization.ts";
 import { execGroup } from "./exec-group.ts";
 import type { PromptState, PromptPrintEvent, WaitPrintEvent } from "./printer.ts";
@@ -27,16 +28,19 @@ function detailText(line: string) {
   return stripVTControlCharacters(line).replace(/^│  /u, "");
 }
 
-function promptFrame(state: PromptState, color: boolean) {
+function promptFrame(state: PromptState, color: boolean, theme: Theme) {
   const prompt: NonNullable<RunStore["prompt"]> = {
     title: state.message,
     error: state.error,
     ...promptBody(state),
   };
   const store = reduceRun(undefined, [{ type: "prompt", prompt }]);
-  return renderToString(createElement(RunView, { store, color }), {
-    columns: process.stderr.columns,
-  });
+  return renderToString(
+    createElement(ThemeProvider, { theme }, createElement(RunView, { store, color })),
+    {
+      columns: process.stderr.columns,
+    },
+  );
 }
 
 function promptBody(state: PromptState) {
@@ -96,13 +100,23 @@ function interactiveInput(observe: MouseReportObserver) {
   return input;
 }
 
+// Avoid terminal queries that would race with prompt input.
+export function terminalBackground(env: Readonly<Record<string, string | undefined>>) {
+  const explicit = env.HACKSH_BACKGROUND;
+  if (explicit && /^#[a-f\d]{6}$/iu.test(explicit)) return explicit;
+  const index = env.COLORFGBG?.split(";").at(-1);
+  return index === "7" || index === "15" ? "#ffffff" : undefined;
+}
+
 export function createInteractivePrinter(
   terminal: InteractiveTerminal,
   signal: AbortSignal,
   color: boolean,
   defaultLevel: boolean,
   summarizeError?: (error: Error) => unknown,
+  env: Readonly<Record<string, string | undefined>> = process.env,
 ): InteractivePrinter {
+  const theme = createTheme({ background: terminalBackground(env) });
   const logs: string[] = [];
   let store = reduceRun(undefined, []);
   const actions: RunAction[] = [];
@@ -111,7 +125,7 @@ export function createInteractivePrinter(
     color,
     stdout: process.stdout,
     frameContext: () => logs.slice(-3),
-    renderActivePrompt: (prompt) => promptFrame(prompt, color),
+    renderActivePrompt: (prompt) => promptFrame(prompt, color, theme),
     stderr: process.stderr,
     summarizeError,
   });
@@ -137,11 +151,15 @@ export function createInteractivePrinter(
     if (finished || signal.aborted || terminal.owner) return;
     store = reduceRun(store, actions);
     actions.length = 0;
-    const screen = createElement(RunView, {
-      store,
-      color,
-      onInterrupt: () => process.kill(process.pid, "SIGINT"),
-    });
+    const screen = createElement(
+      ThemeProvider,
+      { theme },
+      createElement(RunView, {
+        store,
+        color,
+        onInterrupt: () => process.kill(process.pid, "SIGINT"),
+      }),
+    );
     if (instance) instance.rerender(screen);
     else {
       input = interactiveInput(terminal.startMouseObservation());

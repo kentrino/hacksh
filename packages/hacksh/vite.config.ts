@@ -9,7 +9,7 @@ export default defineConfig({
     sourcemap: true,
     fixedExtension: false,
     deps: {
-      alwaysBundle: [/^@hacksh\//],
+      alwaysBundle: [/^@hacksh\//, /^culori(\/|$)/],
     },
   },
 });

@@ -1,3 +1,4 @@
+import type { Theme } from "@hacksh/theme";
 import { stripVTControlCharacters } from "node:util";
 import wrap from "wrap-ansi";
 import type { RunStore } from "./store.ts";
@@ -9,15 +10,14 @@ export interface Row {
   target?: Disclosure | Section;
   rail?: string;
   tree?: string;
-  countStyle?: { start: number; color: string };
-  tint?: string;
-  valueStyle?: { start: number; color: string };
+  countStyle?: { start: number; color: keyof Theme };
+  tint?: keyof Theme;
+  valueStyle?: { start: number; color: keyof Theme };
   background?: boolean;
 }
-export const completedText = "#c9cbd0";
+
 const spinner = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
-const quiet = "#777c86";
-const grey = "#92969e";
+
 const options = { hard: true, trim: false, wordWrap: false };
 export const railEnd = "╰─╴";
 function closingRail(target: Row["target"]): Row {
@@ -38,19 +38,19 @@ function branches(
   }));
 }
 
-function fieldColor(value: unknown, open: boolean): string {
-  if (open) return quiet;
-  if (value === null) return "#969ba6";
-  if (Array.isArray(value)) return "#c1a2f7";
+function fieldColor(value: unknown, open: boolean): keyof Theme {
+  if (open) return "gray";
+  if (value === null) return "gray";
+  if (Array.isArray(value)) return "magenta";
   switch (typeof value) {
     case "string":
-      return "#90d7ac";
+      return "green";
     case "number":
-      return "#efba79";
+      return "yellow";
     case "boolean":
-      return "#ef9fba";
+      return "red";
     default:
-      return "#75c7e5";
+      return "blue";
   }
 }
 
@@ -95,7 +95,7 @@ function fieldRows(
       const rail = (prefix && j === 0 && last ? prefix + "╰ " : next) + indent;
       rows.push({
         text: part,
-        tint: "#b2b8c2",
+        tint: "strongGray",
         valueStyle: { start: Math.min(remaining, part.length), color },
         rail: "│  ",
         tree: rail.slice(Math.max(0, rail.length - cap)),
@@ -119,7 +119,7 @@ function entryRows(
   if (entry.type === "line") {
     return wrap("│  " + entry.text, width, options)
       .split("\n")
-      .map((text) => ({ text, background: true, tint: grey }));
+      .map((text) => ({ text, background: true, tint: "logText" }));
   }
   if (entry.type === "wait") {
     const active = entry.status === "active";
@@ -129,8 +129,8 @@ function entryRows(
       .split("\n")
       .map((text, i) => ({
         text,
-        tint: active ? "#62dbe7" : success ? "#82e6ac" : "#ef9fba",
-        valueStyle: { start: i === 0 ? 1 : 0, color: active ? "#e2e5ed" : completedText },
+        tint: active ? "strongCyan" : success ? "strongGreen" : "strongRed",
+        valueStyle: { start: i === 0 ? 1 : 0, color: active ? "foreground" : "strongGray" },
       }));
   }
   const command = entry.type === "command";
@@ -152,12 +152,12 @@ function entryRows(
       target,
       tint:
         command && entry.status === "failed"
-          ? "#ef9fba"
+          ? "strongRed"
           : command || completed
-            ? "#82e6ac"
+            ? "strongGreen"
             : undefined,
       valueStyle: completed
-        ? { start: i === 0 ? mark.length + 1 : 0, color: completedText }
+        ? { start: i === 0 ? mark.length + 1 : 0, color: "strongGray" }
         : undefined,
     }));
   if (fields && badge) {
@@ -172,7 +172,7 @@ function entryRows(
   }
   if (command) {
     const rail = expanded ? "│  " : "   ";
-    rows.push({ text: entry.invocation, rail, target, tint: quiet });
+    rows.push({ text: entry.invocation, rail, target, tint: "gray" });
     const history = store.history.get(entry.id)!;
     const tail = expanded ? history.slice(-5) : completed ? [] : history.slice(-1);
     tail.forEach((text, i) => {
@@ -181,7 +181,7 @@ function entryRows(
         text: stripVTControlCharacters(text),
         target,
         background: true,
-        tint: last ? grey : quiet,
+        tint: last ? "logText" : "gray",
         rail,
       });
     });
@@ -270,7 +270,7 @@ export function layout(
     lines.push({
       target,
       text: `${open ? "▾" : "▸"} ${label} (${count})`,
-      tint: target === "outputs" ? "#62dbe7" : grey,
+      tint: target === "outputs" ? "strongCyan" : "gray",
     });
   }
   if (height >= 2) header("verbose", verbose, "Verbose", store.verbose.length);

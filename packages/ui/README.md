@@ -1,6 +1,6 @@
 # @hacksh/ui
 
-Private Ink views for a single command run. The package has no internal workspace dependencies.
+Private Ink views for a single command run. The view reads colors from the nearest `ThemeProvider` and defaults to the Ghostty Default Style Dark palette in `@hacksh/theme`. Set `HACKSH_BACKGROUND` to a six-digit hex color to preview another terminal background.
 
 Run `pnpm --filter @hacksh/ui preview` from the repository root. The first screen shows an expanded structured log. Explore its fields at your own pace, then press **Enter** to continue. Choose a
 palette, filter cities by name or country, then enter a scene name. Use the arrow

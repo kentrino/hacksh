@@ -1,8 +1,9 @@
+import { createTheme } from "@hacksh/theme";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { Box, Text, render, useInput } from "ink";
 import { createElement, useEffect, useState, type ReactElement } from "react";
-import { reduceRun, RunView, type RunAction, type RunStore } from "./index.ts";
+import { ThemeProvider, reduceRun, RunView, type RunAction, type RunStore } from "./index.ts";
 
 const palettes = ["Jade & indigo", "Rose & amber", "Glacier blue"];
 const cities = [
@@ -14,6 +15,7 @@ const cities = [
   "Inari, Finland",
 ];
 const labels = ["Color palette", "Location", "Scene name", "Render scene?"];
+const theme = createTheme({ background: process.env.HACKSH_BACKGROUND });
 const color = !process.env.NO_COLOR;
 const id = {};
 const paletteWait = {};
@@ -160,7 +162,7 @@ function Preview(): ReactElement {
       { flexDirection: "column" },
       createElement(
         Text,
-        { color: color ? "#929aa9" : undefined },
+        { color: color ? theme.gray : undefined },
         "Click fields · Enter continue · f preview failure · q quit",
       ),
       createElement(RunView, { store: introStore, color, initialExpanded: [0] }),
@@ -240,7 +242,7 @@ function Preview(): ReactElement {
     { flexDirection: "column" },
     createElement(
       Text,
-      { color: color ? "#929aa9" : undefined },
+      { color: color ? theme.gray : undefined },
       status !== "running"
         ? "v verbose · o outputs · r restart · Enter / q finish"
         : "v verbose · o outputs · r restart · q quit",
@@ -251,7 +253,9 @@ function Preview(): ReactElement {
 if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error("Run the preview in a terminal");
 let result = "";
 let failure = "";
-const app = render(createElement(Preview), { incrementalRendering: true });
+const app = render(createElement(ThemeProvider, { theme }, createElement(Preview)), {
+  incrementalRendering: true,
+});
 await app.waitUntilExit();
 if (result) process.stdout.write(result);
 if (failure) process.stderr.write(failure);

@@ -815,6 +815,7 @@ function prepareOutput(
             mode.color.stderr,
             logLevel === undefined,
             summarizeError,
+            env,
           );
           primary = filterLogPrinter(interactivePrinter, logLevel ?? "trace");
         }

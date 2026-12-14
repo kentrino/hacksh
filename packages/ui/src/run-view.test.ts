@@ -35,11 +35,11 @@ it("keeps the invocation muted and highlights only the latest line until expande
   ];
   const closed = frame(actions);
   expect(closed[0]?.text).toBe("▸ Running node");
-  expect(closed[1]).toMatchObject({ text: "$ node render.mjs", tint: "#777c86" });
+  expect(closed[1]).toMatchObject({ text: "$ node render.mjs", tint: "gray" });
   expect(closed.filter((row) => row.background).map((row) => row.text)).toEqual(["Frame 6"]);
   const open = frame(actions, [0]);
   expect(open.filter((row) => row.background)).toHaveLength(5);
-  expect(open[6]).toMatchObject({ rail: "│  ", text: "Frame 6", tint: "#92969e" });
+  expect(open[6]).toMatchObject({ rail: "│  ", text: "Frame 6", tint: "logText" });
   expect(open[7]).toEqual({ rail: "╰─╴", text: "", target: 0 });
   const finished: RunAction[] = [...actions, { type: "command-end", id, status: "done" }];
   expect(
@@ -137,4 +137,64 @@ it("updates a wait in its original position without modifying previous snapshots
   expect(titles(start)).toEqual(["⠋ Loading", "Details"]);
   expect(titles(progress)).toEqual(["⠸ Blending 60%", "Details"]);
   expect(titles(done)).toEqual(["✓ Ready", "Details"]);
+});
+
+it("aligns sibling keys and keeps the outer rail through the final expanded property", () => {
+  const store = reduceRun(undefined, [
+    {
+      type: "message",
+      title: "Scene",
+      fields: { seed: 42, canvas: { name: "空", size: { width: 960 } } },
+    },
+  ]);
+  const rows = layout(
+    store,
+    60,
+    24,
+    new Set<Disclosure>([0, "field:0/1", "field:0/1/1"]),
+    false,
+    false,
+    "logs",
+    0,
+  ).lines;
+  expect(
+    rows
+      .filter((row) => row.target === 0 || row.tree !== undefined)
+      .map((row) => (row.rail ?? "") + (row.tree ?? "") + row.text),
+  ).toEqual([
+    "▾ Scene {2}",
+    "│    seed: 42",
+    "│  ▾ canvas: {2}",
+    "│    │   name: 空",
+    "│    ╰ ▾ size: {1}",
+    "│      ╰   width: 960",
+    "╰─╴",
+  ]);
+});
+
+it("dims only the count when a structured title wraps across rows", () => {
+  const action = { type: "message", title: "Scene", fields: { seed: 42 } } as const;
+  for (const open of [false, true]) {
+    const rows = frame([action], open ? [0] : [], 9).filter((row) => row.countStyle);
+    expect(rows.map((row) => row.text.slice(row.countStyle!.start)).join("")).toBe("{1}");
+    expect(rows.map((row) => row.countStyle!.color)).toEqual(Array(2).fill(open ? "gray" : "blue"));
+  }
+});
+
+it("closes verbose and output sections with standalone rails independent of keyboard focus", () => {
+  const store = reduceRun(undefined, [
+    { type: "verbose", text: "trace" },
+    { type: "output", text: "result\n" },
+  ]);
+  for (const focus of ["verbose", "outputs"] as const) {
+    const { lines } = layout(store, 40, 12, new Set(), true, true, focus, 0);
+    expect(lines.map((row) => (row.rail ?? "") + row.text)).toEqual([
+      "▾ Verbose (1)",
+      "│  trace",
+      "╰─╴",
+      "▾ Outputs (1)",
+      "│  result",
+      "╰─╴",
+    ]);
+  }
 });

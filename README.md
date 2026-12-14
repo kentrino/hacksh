@@ -1334,12 +1334,16 @@ children can be expanded independently, including in Verbose. Click a command to
 expand its latest line into up to five recent lines. The invocation stays muted
 and printed child output has a gray background when color is enabled.
 
+Set `HACKSH_BACKGROUND='#ffffff'` for a white terminal, or supply your terminal's
+actual background as `#RRGGBB`. This adjusts the interactive colors without changing
+the terminal background. Without an override, the printer assumes white for
+`COLORFGBG` background indices 7 and 15 and a dark background otherwise.
+
 - Click **Verbose** or press **v** to reveal debug and trace lines. An explicit log level
   puts the matching records in the main log instead.
 - Click **Outputs** or press **o** to hide or show the results. The count tracks stdout
   events, including partial writes. The panel starts open.
-- Press **Tab** to cycle between the log and open panels. A triangle marks the selected
-  panel. Scroll with the arrow keys or Page Up and Page Down. Press End to return to the
+- Press **Tab** to cycle between the log and open panels. Scroll with the arrow keys or Page Up and Page Down. Press End to return to the
   latest lines.
 
 When the command succeeds, the view clears its own lines and writes the stdout results. Warnings and error logs are transient too.
