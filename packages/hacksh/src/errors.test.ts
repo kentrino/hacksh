@@ -40,7 +40,7 @@ import {
   type ValidationIssueReason,
   type ValueSource,
 } from "./index.ts";
-import { createPrettyPrinter } from "./pretty.ts";
+import { createPrettyPrinter } from "@hacksh/printer";
 import type { HackshErrorSummary } from "./printer-api.ts";
 
 const printer = { print: () => undefined };

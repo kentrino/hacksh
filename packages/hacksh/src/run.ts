@@ -1,11 +1,20 @@
 import {
+  createPrintQueue,
+  resolveTerminalMode,
+  type NonInteractiveReason,
+  type Printer,
+  type PrintQueue,
+  type TerminalInput,
+  type TerminalOutput,
+} from "@hacksh/printer";
+import type { DashboardPrinter, DashboardTerminal } from "@hacksh/printer/dashboard";
+import {
   POSITIONALS_KEY,
   readPositionals,
   schemaShape,
   type ArgsSchema,
   type EmptyArgs,
 } from "@hacksh/schema";
-import type { DashboardPrinter } from "./dashboard-printer.ts";
 import {
   assertRootCommandTree,
   assertValidCommandName,
@@ -49,20 +58,11 @@ import {
   tokenizeCommandArgs,
   type TokenizedCommandArgs,
 } from "./parser.ts";
-import {
-  createPrintQueue,
-  resolveTerminalMode,
-  type Printer,
-  type NonInteractiveReason,
-  type PrintQueue,
-  type TerminalInput,
-  type TerminalOutput,
-} from "./printer.ts";
 import { PromptController, type Prompter } from "./prompts.ts";
 import { readPipeContract, readPipeRun } from "./pipe.ts";
 import { runPipeCommand } from "./pipe-run.ts";
 import { createStdin } from "./stdin.ts";
-import { TerminalLock } from "./terminal.ts";
+import { MouseReports, TerminalLock } from "./terminal.ts";
 import { createWait } from "./wait.ts";
 import { selectOutputPrinter, type OutputOptions } from "./output.ts";
 import type {
@@ -770,10 +770,26 @@ function prepareOutput(
     terminal,
     startDashboard: eligible
       ? async (signal) => {
-          const { createDashboardPrinter } = await import("./dashboard-printer.ts");
+          const { createDashboardPrinter } = await import("@hacksh/printer/dashboard");
           signal.throwIfAborted();
+          const dashboardTerminal: DashboardTerminal = {
+            get owner() {
+              return terminal.owner;
+            },
+            get onChange() {
+              return terminal.onChange;
+            },
+            set onChange(listener) {
+              terminal.onChange = listener;
+            },
+            startMouseObservation() {
+              const mouse = new MouseReports();
+              terminal.mouseReports = mouse;
+              return mouse.observe;
+            },
+          };
           dashboard = createDashboardPrinter(
-            terminal,
+            dashboardTerminal,
             signal,
             mode.color.stderr,
             logLevel === undefined,

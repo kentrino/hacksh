@@ -1,12 +1,7 @@
-import type { ConfigScope } from "./config.ts";
+import type { ConfigValueOrigin } from "@hacksh/printer";
 import { formatValidationIssues, type ValidationIssue } from "./errors.ts";
 
-/** Config file and key that supplied an option value. */
-export interface ConfigValueOrigin {
-  readonly scope: ConfigScope;
-  readonly file: string;
-  readonly keyPath: readonly string[];
-}
+export type { ConfigValueOrigin };
 
 export type ValueSource =
   | { readonly kind: "option"; readonly flag: string; readonly count?: number }

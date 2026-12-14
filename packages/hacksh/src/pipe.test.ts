@@ -22,7 +22,7 @@ import {
 } from "./index.ts";
 import type { BaseCommandContext } from "./command.ts";
 import { readPipeContract } from "./pipe.ts";
-import type { TerminalInput, TerminalOutput } from "./printer.ts";
+import type { TerminalInput, TerminalOutput } from "@hacksh/printer";
 import type { EmptyArgs } from "@hacksh/schema";
 import { createStubExec, runTestCommand } from "./testing.ts";
 

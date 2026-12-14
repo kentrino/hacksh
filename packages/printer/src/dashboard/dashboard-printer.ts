@@ -2,9 +2,16 @@ import { PassThrough } from "node:stream";
 import { render, useInput, type Instance } from "ink";
 import { createElement } from "react";
 import { Dashboard, type DashboardProps } from "./dashboard.ts";
-import { createPrettyPrinter } from "./pretty.ts";
-import { eventStream, type Printer } from "./printer.ts";
-import { MouseReports, type TerminalLock } from "./terminal.ts";
+import { createPrettyPrinter } from "../pretty.ts";
+import { eventStream, type Printer } from "../printer.ts";
+
+export type MouseReportObserver = (chunk: Uint8Array | string) => void;
+
+export interface DashboardTerminal {
+  readonly owner: string | undefined;
+  onChange?: () => void;
+  startMouseObservation(): MouseReportObserver;
+}
 
 export interface DashboardPrinter extends Printer {
   finish(success: boolean): Promise<void>;
@@ -19,7 +26,7 @@ function Screen(props: DashboardProps) {
 
 // Ink sets a UTF-8 decoder on its input. Keep the command's stdin byte-oriented
 // and detach synchronously before the next terminal owner sets its raw mode.
-function dashboardInput(mouse: MouseReports) {
+function dashboardInput(observe: MouseReportObserver) {
   const raw = process.stdin.isRaw;
   const flowing = process.stdin.readableFlowing;
   let active = false;
@@ -31,10 +38,10 @@ function dashboardInput(mouse: MouseReports) {
       process.stdin.setRawMode(enabled || raw);
       process.stderr.write(enabled ? "\x1b[?1000h\x1b[?1006h" : "\x1b[?1006l\x1b[?1000l");
       if (enabled) {
-        process.stdin.on("data", mouse.observe);
+        process.stdin.on("data", observe);
         process.stdin.pipe(input, { end: false });
       } else {
-        process.stdin.off("data", mouse.observe);
+        process.stdin.off("data", observe);
         process.stdin.unpipe(input);
         if (flowing) process.stdin.resume();
         else process.stdin.pause();
@@ -45,7 +52,7 @@ function dashboardInput(mouse: MouseReports) {
 }
 
 export function createDashboardPrinter(
-  terminal: TerminalLock,
+  terminal: DashboardTerminal,
   signal: AbortSignal,
   color: boolean,
   defaultLevel: boolean,
@@ -79,8 +86,7 @@ export function createDashboardPrinter(
     });
     if (instance) instance.rerender(screen);
     else {
-      terminal.mouseReports = new MouseReports();
-      input = dashboardInput(terminal.mouseReports);
+      input = dashboardInput(terminal.startMouseObservation());
       instance = render(screen, {
         stdout: process.stderr,
         stdin: input,

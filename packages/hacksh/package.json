@@ -51,6 +51,7 @@
     "wrap-ansi": "catalog:"
   },
   "devDependencies": {
+    "@hacksh/printer": "workspace:*",
     "@hacksh/schema": "workspace:*"
   },
   "peerDependencies": {

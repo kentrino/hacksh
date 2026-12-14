@@ -1,12 +1,13 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { posix, win32, type PlatformPath } from "node:path";
+import type { ConfigScope } from "@hacksh/printer";
 import { kebabCase, optionConfigKey, POSITIONALS_KEY, schemaShape } from "@hacksh/schema";
 import type { AnyCommandDef } from "./command.ts";
 import { HackshConfigError } from "./errors.ts";
 import { resolveAppPaths } from "./paths.ts";
 
-export type ConfigScope = "project" | "user";
+export type { ConfigScope };
 
 export interface ConfigLayer {
   readonly scope: ConfigScope;

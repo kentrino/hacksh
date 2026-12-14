@@ -1,5 +1,5 @@
 import { HackshPipeError } from "./errors.ts";
-import type { OutputWriter } from "./printer.ts";
+import type { OutputWriter } from "@hacksh/printer";
 
 export interface PipeSinkOptions {
   /** Called with each line after it was written successfully. */

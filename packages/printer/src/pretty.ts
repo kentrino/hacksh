@@ -1,14 +1,14 @@
 import { inspect, stripVTControlCharacters, styleText } from "node:util";
-import type { HackshErrorSummary } from "./errors.ts";
-import { formatExecCommand } from "./exec.ts";
-import type { LogLevel, LogRecord } from "./logger.ts";
 import {
   eventStream,
   resolveTerminalMode,
   type AutocompletePromptState,
   type ConfirmPromptState,
-  type OutputPrintEvent,
   type ExecOutputPrintEvent,
+  type HackshErrorSummary,
+  type LogLevel,
+  type LogRecord,
+  type OutputPrintEvent,
   type OutputWriter,
   type Printer,
   type PrintEvent,
@@ -21,7 +21,7 @@ import {
   type WaitPrintEvent,
   type WaitState,
 } from "./printer.ts";
-import { normalizeJson } from "./serialization.ts";
+import { formatExecCommand, normalizeJson } from "./serialization.ts";
 
 type DecoratedEvent = Exclude<PrintEvent, OutputPrintEvent>;
 /** Events drawn with a mark and the generic line layout; child output has its own renderer. */

@@ -15,7 +15,7 @@ import {
   type Printer,
   type TerminalInput,
   type TerminalOutput,
-} from "./printer.ts";
+} from "@hacksh/printer";
 import type {
   AutocompleteOptions,
   ConfirmOptions,

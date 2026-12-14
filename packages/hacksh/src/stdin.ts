@@ -1,6 +1,6 @@
 import { safeParseAsync, type $ZodType as ZodType, type output } from "zod/v4/core";
 import { HackshStdinError, issuesFromZod } from "./errors.ts";
-import type { TerminalInput } from "./printer.ts";
+import type { TerminalInput } from "@hacksh/printer";
 import type { TerminalLock } from "./terminal.ts";
 
 export interface StdinReadOptions {

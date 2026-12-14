@@ -1,4 +1,5 @@
-import type { Printer } from "./printer.ts";
+import type { Printer } from "@hacksh/printer";
+import { summarizeErrors } from "./errors.ts";
 
 /** Writes a command's results to stdout, separately from logs. */
 export interface Output {
@@ -18,6 +19,7 @@ export function createOutput(printer: Printer): Output {
   return {
     print,
     println: (text = "") => print(`${text}\n`),
-    json: (data) => void printer.print({ type: "output", kind: "json", data }),
+    json: (data) =>
+      void printer.print({ type: "output", kind: "json", data: summarizeErrors(data) }),
   };
 }

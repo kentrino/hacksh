@@ -82,7 +82,7 @@ export type {
   TextOptions,
 } from "./prompts.ts";
 export type { WaitOptions } from "./wait.ts";
-export type { NonInteractiveReason } from "./printer.ts";
+export type { NonInteractiveReason } from "@hacksh/printer";
 export { parseArgs } from "./parser.ts";
 export type { ParseArgsOptions, ParseArgsResult } from "./parser.ts";
 export { renderExplanation } from "./provenance.ts";

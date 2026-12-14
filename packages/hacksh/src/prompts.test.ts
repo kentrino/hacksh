@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, expectTypeOf, it } from "vite-plus/test";
 import { HackshPromptError, summarizeError, type HackshError } from "./errors.ts";
 import { PromptController } from "./prompts.ts";
-import { createPrintQueue } from "./printer.ts";
+import { createPrintQueue } from "@hacksh/printer";
 import type { PrintEvent } from "./printer-api.ts";
 import { TerminalLock } from "./terminal.ts";
 import { defineCommand } from "./command.ts";

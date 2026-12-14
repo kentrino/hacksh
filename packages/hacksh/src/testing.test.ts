@@ -15,7 +15,7 @@ import {
   type RunCommandOptions,
   type RunMainOptions,
 } from "./index.ts";
-import type { PrintEvent } from "./printer.ts";
+import type { PrintEvent } from "@hacksh/printer";
 import {
   createStubExec,
   createStubPrompter,

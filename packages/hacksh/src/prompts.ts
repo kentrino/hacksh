@@ -12,7 +12,7 @@ import type {
   TerminalInput,
   TextPromptState,
   NonInteractiveReason,
-} from "./printer.ts";
+} from "@hacksh/printer";
 import { terminalInUseMessage, type TerminalLock } from "./terminal.ts";
 
 export interface SelectOption<T extends string> {

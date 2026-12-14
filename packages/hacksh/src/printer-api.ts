@@ -1,5 +1,4 @@
-export { eventStream, resolveTerminalMode } from "./printer.ts";
-export { createPrettyPrinter } from "./pretty.ts";
+export { createPrettyPrinter, eventStream, resolveTerminalMode } from "@hacksh/printer";
 export { filterLogPrinter } from "./logger.ts";
 export {
   combinePrinters,
@@ -8,27 +7,31 @@ export {
   formatLogRecordText,
 } from "./log-file.ts";
 export type { FileLogPrinter, FileLogPrinterOptions } from "./log-file.ts";
-export type { PrettyPrinterOptions, SymbolSet } from "./pretty.ts";
 export type {
   AutocompletePromptState,
+  ConfirmPromptState,
   ErrorPrintEvent,
   ExecOutputPrintEvent,
   ExecPrintEvent,
+  LogKind,
   LogPrintEvent,
+  LogProperties,
+  LogRecord,
   NonInteractiveReason,
   OutputPrintEvent,
   OutputWriter,
+  PrettyPrinterOptions,
   Printer,
-  ConfirmPromptState,
+  PrintEvent,
+  PrintStream,
   PromptChoiceState,
   PromptPrintEvent,
   PromptState,
   PromptStatus,
-  SelectPromptState,
-  PrintEvent,
-  PrintStream,
   ResolveTerminalModeOptions,
+  SelectPromptState,
   StreamColors,
+  SymbolSet,
   TerminalInput,
   TerminalMode,
   TerminalOutput,
@@ -38,6 +41,5 @@ export type {
   WaitEnd,
   WaitPrintEvent,
   WaitState,
-} from "./printer.ts";
-export type { LogKind, LogProperties, LogRecord } from "./logger.ts";
+} from "@hacksh/printer";
 export type { HackshErrorKind, HackshErrorSummary } from "./errors.ts";

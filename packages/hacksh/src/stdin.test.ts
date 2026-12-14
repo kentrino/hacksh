@@ -12,8 +12,7 @@ import {
   type Exec,
 } from "./index.ts";
 import type { EmptyArgs } from "@hacksh/schema";
-import { createPrettyPrinter } from "./pretty.ts";
-import type { TerminalInput } from "./printer.ts";
+import { createPrettyPrinter, type TerminalInput } from "@hacksh/printer";
 import { createStubExec, createStubStdin, runTestCommand } from "./testing.ts";
 
 const quiet = { isTTY: false, write: () => undefined };

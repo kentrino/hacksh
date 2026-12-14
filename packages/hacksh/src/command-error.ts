@@ -9,7 +9,7 @@ import {
   summarizeError,
   type HackshError,
 } from "./errors.ts";
-import type { Printer } from "./printer.ts";
+import type { Printer } from "@hacksh/printer";
 import type { ExitCodeOverrides } from "./run.ts";
 import { showUsage } from "./usage.ts";
 

@@ -1,11 +1,18 @@
+import type { LogKind, LogLevel, LogProperties, LogRecord, Printer } from "@hacksh/printer";
 import type { AnyCommandDef } from "./command.ts";
-import type { Printer } from "./printer.ts";
 import { runtimeEnvNames } from "./runtime-env.ts";
 import { HackshUsageError, summarizeErrors } from "./errors.ts";
 
-export const LOG_LEVELS = ["trace", "debug", "info", "warning", "error", "fatal"] as const;
+export type { LogKind, LogLevel, LogProperties, LogRecord };
 
-export type LogLevel = (typeof LOG_LEVELS)[number];
+export const LOG_LEVELS = [
+  "trace",
+  "debug",
+  "info",
+  "warning",
+  "error",
+  "fatal",
+] as const satisfies readonly LogLevel[];
 
 const LOG_LEVEL_RANK: Readonly<Record<LogLevel, number>> = {
   trace: 0,
@@ -97,21 +104,6 @@ export function filterLogPrinter(printer: Printer, minLevel: LogLevel): Printer 
       return printer.print(event);
     },
   };
-}
-
-export type LogKind = "message" | "step" | "success";
-
-export type LogProperties = Record<string, unknown>;
-
-/** A structured message emitted by a command's logger. */
-export interface LogRecord {
-  level: LogLevel;
-  kind: LogKind;
-  category: readonly string[];
-  message: string;
-  rawMessage: string;
-  properties: LogProperties;
-  timestamp: number;
 }
 
 export interface Logger {

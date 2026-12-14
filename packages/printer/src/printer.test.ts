@@ -7,7 +7,7 @@ import {
   type AutocompletePromptState,
   type PrintEvent,
   type WaitState,
-} from "./printer-api.ts";
+} from "./index.ts";
 
 function memoryWriters() {
   const stdout: string[] = [];

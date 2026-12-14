@@ -20,11 +20,26 @@ import {
   type ArgsSchema,
   type InputValueType,
 } from "@hacksh/schema";
+import {
+  createPrettyPrinter,
+  type Printer,
+  type PrintStream,
+  type UsageArgumentSummary,
+  type UsageBuiltinFlagSummary,
+  type UsageCommandSummary,
+  type UsageOptionSummary,
+  type UsageSummary,
+} from "@hacksh/printer";
 import { builtinFlags } from "./parser.ts";
-import { createPrettyPrinter } from "./pretty.ts";
-import type { Printer, PrintStream } from "./printer.ts";
 
-export type { InputValueType };
+export type {
+  InputValueType,
+  UsageArgumentSummary,
+  UsageBuiltinFlagSummary,
+  UsageCommandSummary,
+  UsageOptionSummary,
+  UsageSummary,
+};
 
 function details(
   description: string | undefined,
@@ -69,74 +84,6 @@ function formatDefault(value: unknown): string {
   } catch {
     return "[Unserializable]";
   }
-}
-
-export interface UsageArgumentSummary {
-  name: string;
-  required: boolean;
-  variadic: boolean;
-  /** CLI input hint after unwrapping optional, default, prefault, nullable, readonly, and pipe input. */
-  valueType?: InputValueType;
-  /** True when the schema adds a check, refinement, or transform that the other fields do not express. */
-  opaque: boolean;
-  description?: string;
-  choices?: readonly string[];
-  defaultValue?: unknown;
-  secret: boolean;
-}
-
-export interface UsageOptionSummary {
-  name: string;
-  flags: readonly string[];
-  takesValue: boolean;
-  /** Whether the long flag also accepts a `--no-` prefixed form. */
-  negatable: boolean;
-  valueName?: string;
-  /** CLI input hint after unwrapping optional, default, prefault, nullable, readonly, and pipe input. */
-  valueType?: InputValueType;
-  /** True when the schema adds a check, refinement, or transform that the other fields do not express. */
-  opaque: boolean;
-  required: boolean;
-  /** True when each occurrence adds a scalar array element. Omission leaves the key absent. */
-  repeatable: boolean;
-  description?: string;
-  choices?: readonly string[];
-  defaultValue?: unknown;
-  env?: string;
-  secret: boolean;
-}
-
-/** A flag the parser handles itself instead of passing it to the command. */
-export interface UsageBuiltinFlagSummary {
-  name: "help" | "version";
-  /** Flags the parser accepts, short form first. `-h` / `-v` are omitted when a user option claims that alias. */
-  flags: readonly string[];
-  description: string;
-}
-
-export interface UsageCommandSummary {
-  name: string;
-  description?: string;
-}
-
-/** A schema-free description of the useful help metadata for a command. */
-export interface UsageSummary {
-  name: string;
-  heading?: string;
-  version?: string;
-  description?: string;
-  synopsis: string;
-  arguments: readonly UsageArgumentSummary[];
-  options: readonly UsageOptionSummary[];
-  /**
-   * Named options of the root command.
-   * Empty when `commandPath` is omitted or empty.
-   * `describeCommandTree` does not copy this field.
-   */
-  rootOptions: readonly UsageOptionSummary[];
-  commands: readonly UsageCommandSummary[];
-  /** Built-in flags the parser accepts for this command, such as `--help`. */
-  builtins: readonly UsageBuiltinFlagSummary[];
 }
 
 /**

@@ -1,15 +1,35 @@
+import type {
+  ConfigErrorReason,
+  HackshErrorKind,
+  HackshErrorSummary as PrinterHackshErrorSummary,
+  NonInteractiveReason,
+  PromptErrorDetails,
+  PromptErrorReason,
+  PromptKind,
+  StdinErrorReason,
+  StdinIssueSummary,
+  UsageErrorReason,
+  UsageErrorRoute,
+  ValidationIssueReason,
+  ValidationIssueSummary,
+} from "@hacksh/printer";
 import type { $ZodIssue } from "zod/v4/core";
 import type { AnyCommandDef } from "./command.ts";
-import type { ExecFailure, ExecFailureReason } from "./exec.ts";
+import type { ExecFailure } from "./exec.ts";
 import { assertExitCode } from "./exit-code.ts";
-import type { NonInteractiveReason } from "./printer.ts";
-import type { ConfigValueOrigin } from "./provenance.ts";
 
-export type UsageErrorReason =
-  | "unknown-command"
-  | "missing-command"
-  | "invalid-arguments"
-  | "invalid-environment";
+export type {
+  ConfigErrorReason,
+  HackshErrorKind,
+  PromptErrorDetails,
+  PromptErrorReason,
+  PromptKind,
+  StdinErrorReason,
+  StdinIssueSummary,
+  UsageErrorReason,
+  UsageErrorRoute,
+  ValidationIssueReason,
+};
 
 export interface HackshUsageErrorOptions extends ErrorOptions {
   command?: AnyCommandDef;
@@ -19,44 +39,8 @@ export interface HackshUsageErrorOptions extends ErrorOptions {
   candidates?: readonly string[];
 }
 
-/**
- * Where a usage failure happened.
- * hacksh sets these fields. They do not include the command object.
- */
-export interface UsageErrorRoute {
-  commandPath: readonly string[];
-  /** Unknown command token. Set for `unknown-command` only. */
-  token?: string;
-  /** Visible subcommand keys. Hidden commands are omitted. */
-  candidates?: readonly string[];
-}
-
-export type ValidationIssueReason =
-  | "missing-value"
-  | "unexpected-value"
-  | "invalid-boolean"
-  | "unexpected-argument"
-  | "missing-argument"
-  | "invalid-value"
-  | "invalid-json"
-  | "duplicate-option";
-
 /** One validation failure. */
-export interface ValidationIssue {
-  /** Human-readable label. Use the structured fields to identify the target and origin. */
-  readonly arg: string;
-  readonly message: string;
-  readonly reason: ValidationIssueReason;
-  /** Kebab-case option name. Matches `options[].name` from `summarizeUsage`. */
-  readonly option?: string;
-  /** 1-based position of the argument slot in `summarizeUsage().arguments`. */
-  readonly positional?: number;
-  /** Environment variable that supplied the value. */
-  readonly env?: string;
-  /** Config file and key that supplied the value. */
-  readonly config?: ConfigValueOrigin;
-  /** 1-based index of the invalid element in a repeated option. */
-  readonly index?: number;
+export interface ValidationIssue extends ValidationIssueSummary {
   /** Zod-specific details outside the stable contract. Omitted from error summaries. */
   readonly zod?: $ZodIssue;
 }
@@ -117,40 +101,12 @@ export function attachUsageCommand(
   Object.assign(error, { route: { commandPath: [...commandPath] } });
 }
 
-export type PromptKind = "select" | "autocomplete" | "confirm" | "text";
-
-export type PromptErrorReason =
-  | "non-interactive"
-  | "cancelled"
-  | "aborted"
-  | "eof"
-  | "overlapping"
-  | "invalid-options"
-  | "input-error"
-  | "printer-error";
-
-export interface PromptErrorDetails {
-  kind: PromptKind;
-  message: string;
-  choices?: readonly string[];
-}
-
 export interface HackshPromptErrorOptions extends ErrorOptions {
   reason: PromptErrorReason;
   prompt: PromptErrorDetails;
   /** Why the terminal is not interactive. Set only when `reason` is "non-interactive". */
   nonInteractiveReason?: NonInteractiveReason;
 }
-
-export type StdinErrorReason =
-  | "tty"
-  | "empty"
-  | "invalid-json"
-  | "invalid-value"
-  | "consumed"
-  | "overlapping"
-  | "aborted"
-  | "input-error";
 
 /** One schema failure from `stdin.readJson` or `stdin.readJsonLines`. */
 export interface StdinIssue {
@@ -168,20 +124,12 @@ export function issuesFromZod(issues: readonly $ZodIssue[]): StdinIssue[] {
   }));
 }
 
-export interface StdinIssueSummary {
-  readonly message: string;
-  readonly path?: readonly (string | number)[];
-  readonly code?: string;
-}
-
 export interface HackshStdinErrorOptions extends ErrorOptions {
   reason: StdinErrorReason;
   /** 1-based line number for a JSON Lines failure. */
   line?: number;
   issues?: readonly StdinIssue[];
 }
-
-export type ConfigErrorReason = "read" | "parse" | "invalid-shape";
 
 export interface HackshConfigErrorOptions extends ErrorOptions {
   file: string;
@@ -299,18 +247,6 @@ export class HackshExitError extends HackshError {
   }
 }
 
-export type HackshErrorKind =
-  | "error"
-  | "config"
-  | "exec"
-  | "exit"
-  | "prompt"
-  | "stdin"
-  | "usage"
-  | "validation"
-  | "thrown"
-  | "unexpected";
-
 interface ErrorSummaryBase {
   name: string;
   message: string;
@@ -323,47 +259,7 @@ interface ErrorSummaryBase {
  * Schema-free description of a thrown value. Narrow on `kind` to read the fields of each error class.
  * The same property names on any other error, including a `cause`, stay in `properties`.
  */
-export type HackshErrorSummary =
-  | (ErrorSummaryBase & { readonly kind: "error" })
-  | (ErrorSummaryBase & {
-      readonly kind: "usage";
-      reason?: UsageErrorReason | (string & {});
-      readonly route?: UsageErrorRoute;
-    })
-  | (ErrorSummaryBase & {
-      readonly kind: "validation";
-      reason: "invalid-arguments";
-      readonly route?: UsageErrorRoute;
-      readonly issues: readonly ValidationIssue[];
-    })
-  | (ErrorSummaryBase & {
-      readonly kind: "config";
-      reason: ConfigErrorReason;
-      /** Config file path. */
-      file: string;
-      /** 1-based line, when the failure names a line. */
-      line?: number;
-      /** 1-based column, when the failure names a column. */
-      column?: number;
-    })
-  | (ErrorSummaryBase & {
-      readonly kind: "prompt";
-      reason: PromptErrorReason;
-      prompt: PromptErrorDetails;
-      /** Present only when `reason` is "non-interactive" and the cause is known. */
-      nonInteractiveReason?: NonInteractiveReason;
-    })
-  | (ErrorSummaryBase & {
-      readonly kind: "stdin";
-      reason: StdinErrorReason;
-      /** 1-based line, when the failure names a line. */
-      line?: number;
-      readonly issues?: readonly StdinIssueSummary[];
-    })
-  | (ErrorSummaryBase & { readonly kind: "exec"; reason: ExecFailureReason })
-  | (ErrorSummaryBase & { readonly kind: "exit"; exitCode: number })
-  | (ErrorSummaryBase & { readonly kind: "thrown"; value: unknown })
-  | (ErrorSummaryBase & { readonly kind: "unexpected" });
+export type HackshErrorSummary = PrinterHackshErrorSummary<ValidationIssue>;
 
 function safeString(value: unknown, fallback: string): string {
   try {

@@ -3,7 +3,7 @@ import type { BaseCommandContext } from "./command.ts";
 import { HackshExecError, HackshPipeError, issuesFromZod } from "./errors.ts";
 import type { PipeContract, PipeEnd, readPipeRun } from "./pipe.ts";
 import { createPipeSink, type PipeSink } from "./pipe-sink.ts";
-import type { OutputWriter } from "./printer.ts";
+import type { OutputWriter } from "@hacksh/printer";
 import type { ArgsSchema } from "@hacksh/schema";
 import type { Stdin } from "./stdin.ts";
 import { stringifyStrictJson } from "./strict-json.ts";

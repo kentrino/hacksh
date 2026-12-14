@@ -3,7 +3,7 @@ import type { Output } from "./command-output.ts";
 import type { Exec } from "./exec.ts";
 import type { Logger } from "./logger.ts";
 import type { AppPaths } from "./paths.ts";
-import type { Printer, PrintStream } from "./printer.ts";
+import type { Printer, PrintStream } from "@hacksh/printer";
 import type { Prompter } from "./prompts.ts";
 import type { WaitOptions } from "./wait.ts";
 import type { Stdin } from "./stdin.ts";

@@ -2,9 +2,16 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn, type ChildProcess } from "node:child_process";
 import type { Readable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
+import {
+  formatExecCommand,
+  type ExecCommand,
+  type ExecOutputPrintEvent,
+  type ExecPrintEvent,
+} from "@hacksh/printer";
 import { HackshExecError } from "./errors.ts";
-import type { ExecOutputPrintEvent, ExecPrintEvent } from "./printer.ts";
 import { TerminalLock } from "./terminal.ts";
+
+export { formatExecCommand, type ExecCommand };
 
 type Environment = Readonly<Record<string, string | undefined>>;
 
@@ -33,12 +40,6 @@ export interface ExecOptions {
    */
   redact?: readonly string[];
   dryRun?: boolean;
-}
-
-export interface ExecCommand {
-  file: string;
-  args: readonly string[];
-  cwd: string | undefined;
 }
 
 export interface ExecSuccess {
@@ -630,14 +631,6 @@ function runPlan(plan: ExecPlan, context: ExecContext): Promise<ExecResult> {
       child.stdin.end(plan.input);
     }
   });
-}
-
-function formatArgument(value: string): string {
-  return value === "" || /[\s"'\\$`;|&<>*?()[\]{}~#!]/.test(value) ? JSON.stringify(value) : value;
-}
-
-export function formatExecCommand(command: Pick<ExecCommand, "file" | "args">): string {
-  return [command.file, ...command.args].map(formatArgument).join(" ");
 }
 
 function failureMessage(plan: ExecPlan, result: ExecFailure): string {
