@@ -66,7 +66,7 @@ export function resolveLogLevel(
   configured: LogLevel | undefined,
   env: Readonly<Record<string, string | undefined>>,
   envPrefix?: string,
-): LogLevel {
+): LogLevel | undefined {
   const validatedConfigured = validateLogLevel(configured, "logLevel");
   if (envPrefix !== undefined) {
     const name = runtimeEnvNames(envPrefix).logLevel;
@@ -85,7 +85,7 @@ export function resolveLogLevel(
       return parsed;
     }
   }
-  return validatedConfigured ?? "info";
+  return validatedConfigured;
 }
 
 /** Wrap a printer so only log events at or above `minLevel` are forwarded; non-log events always pass through. */

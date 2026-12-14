@@ -1,3 +1,4 @@
+import type { DashboardPrinter } from "./dashboard-printer.ts";
 import type { ArgsSchema, EmptyArgs } from "./schema.ts";
 import {
   assertRootCommandTree,
@@ -350,6 +351,10 @@ async function executeCommand<Data>(
   const category = [...(root.name === undefined ? [] : [root.name]), ...commandPath];
   output.setCategory(category);
   const contract = readPipeContract(resolved.command);
+  if (contract === undefined && output.startDashboard) {
+    await output.startDashboard(signal);
+    signal.throwIfAborted();
+  }
   // Aborted by the pipe sink when the downstream reader goes away.
   const brokenPipe = new AbortController();
   const commandSignal =
@@ -674,6 +679,8 @@ async function invocationConfig(
 }
 
 interface PreparedOutput extends PrintQueue {
+  startDashboard?: (signal: AbortSignal) => Promise<void>;
+  finish(success: boolean): Promise<void>;
   interactive: boolean;
   nonInteractiveReason?: NonInteractiveReason;
   input: TerminalInput;
@@ -703,11 +710,25 @@ function prepareOutput(
     startedAt: new Date(),
     pid: process.pid,
   };
-  const primary = filterLogPrinter(selectOutputPrinter(options, options.printer, mode), logLevel);
+  const terminal = new TerminalLock();
+  const eligible =
+    mode.interactive &&
+    !options.printer &&
+    input === process.stdin &&
+    stdout === process.stdout &&
+    stdout.isTTY &&
+    (options.stderr ?? process.stderr) === process.stderr;
+  let dashboard: DashboardPrinter | undefined;
+  let primary = filterLogPrinter(
+    selectOutputPrinter(options, options.printer, mode),
+    logLevel ?? "info",
+  );
   const filePrinters = logDestinations.map((destination) =>
     createFileLogPrinter(destination, { runInfo: () => runInfo }),
   );
-  const queue = createPrintQueue(combinePrinters([primary, ...filePrinters]));
+  const queue = createPrintQueue(
+    combinePrinters([{ print: (event) => primary.print(event) }, ...filePrinters]),
+  );
   return {
     printer: queue.printer,
     printChecked: (event) => queue.printChecked(event),
@@ -741,7 +762,23 @@ function prepareOutput(
       : { nonInteractiveReason: mode.nonInteractiveReason }),
     input,
     stdout,
-    terminal: new TerminalLock(),
+    terminal,
+    startDashboard: eligible
+      ? async (signal) => {
+          const { createDashboardPrinter } = await import("./dashboard-printer.ts");
+          signal.throwIfAborted();
+          dashboard = createDashboardPrinter(
+            terminal,
+            signal,
+            mode.color.stderr,
+            logLevel === undefined,
+          );
+          primary = filterLogPrinter(dashboard, logLevel ?? "trace");
+        }
+      : undefined,
+    async finish(success) {
+      await dashboard?.finish(success);
+    },
     setCategory(category) {
       runInfo = { ...runInfo, category };
     },
@@ -913,10 +950,19 @@ async function invokeWithOutput<Data>(
       invocation.exitCodes,
     );
   }
+  let success = false;
   try {
-    return await invokeCommand(root, argv, output, invocation);
+    const outcome = await invokeCommand(root, argv, output, invocation);
+    success = outcome.exitCode === 0 && !outcome.error && !invocation.signal.aborted;
+    return outcome;
   } finally {
-    await output.drain();
+    let drained = false;
+    try {
+      await output.drain();
+      drained = true;
+    } finally {
+      await output.finish(success && drained);
+    }
   }
 }
 

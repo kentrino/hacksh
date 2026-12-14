@@ -46,8 +46,13 @@
     "ready": "vp run check && vp run test && vp run build",
     "prepare": "vp config"
   },
+  "dependencies": {
+    "ink": "catalog:",
+    "react": "catalog:"
+  },
   "devDependencies": {
     "@types/node": "catalog:",
+    "@types/react": "catalog:",
     "@vitest/coverage-v8": "catalog:",
     "@xterm/headless": "catalog:",
     "node-pty": "catalog:",

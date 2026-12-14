@@ -1,6 +1,7 @@
 export type TerminalOwner = "prompt" | "exec" | "stdin";
 
 export class TerminalLock {
+  onChange?: () => void;
   #owner: TerminalOwner | undefined;
 
   get owner(): TerminalOwner | undefined {
@@ -10,11 +11,13 @@ export class TerminalLock {
   acquire(owner: TerminalOwner): boolean {
     if (this.#owner !== undefined) return false;
     this.#owner = owner;
+    this.onChange?.();
     return true;
   }
 
   release(): void {
     this.#owner = undefined;
+    this.onChange?.();
   }
 }
 
