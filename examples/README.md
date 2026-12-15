@@ -18,7 +18,7 @@ Run `vp pack` from the repository root before that or before invoking an individ
 | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [`src/cli-options.ts`](./src/cli-options.ts)             | Root options (`rootArgs`), `version`, `subCommands`, `hidden: true`, `defineCommandWith`, argument types (`types`), metadata (`meta`), `config` + `explainCommand` + `describeCommandTree` (`explain`), `exec` (`exec`), `logger` + `output` + `paths` (`log-output`), and error/exit handling (`errors`) |
 | [`cli-options.config.json`](./cli-options.config.json)   | Config fixture loaded by `src/cli-options.ts` (`profile`, `meta.derived`, `auth.token`)                                                                                                                                                                                                                   |
-| [`src/prompts-cli.ts`](./src/prompts-cli.ts)             | `prompt.autocomplete`, `prompt.select`, `prompt.text`, `prompt.confirm`, `ctx.wait` (`end: "vanish"`), and `createPrettyPrinter({ symbols: "ascii" })`                                                                                                                                                    |
+| [`src/prompts-cli.ts`](./src/prompts-cli.ts)             | `prompt.autocomplete`, `prompt.select`, `prompt.text`, `prompt.confirm`, `ctx.wait` (`end: "vanish"`), `exec` with inherited stdio, and `createPrettyPrinter({ symbols: "ascii" })`                                                                                                                       |
 | [`src/stdin-forward-cli.ts`](./src/stdin-forward-cli.ts) | `stdin.readText`, `stdin.readLines`, `stdin.readJson`, `stdin.readJsonLines`, `allowUnknownArgs: true`, `rawArgs.unknown`, `rawArgs.passthrough` (`--`), and custom `Printer` + `eventStream`                                                                                                             |
 | [`src/examples.test.ts`](./src/examples.test.ts)         | Testing commands with `runTestCommand`, `createStubExec`, `createStubPrompter`, and `createStubStdin`                                                                                                                                                                                                     |
 
@@ -73,6 +73,7 @@ node examples/src/cli-options.ts hidden
 node examples/src/prompts-cli.ts --help
 node examples/src/prompts-cli.ts --ascii wait --duration-ms 150
 node examples/src/prompts-cli.ts all
+node examples/src/prompts-cli.ts release
 
 # 3. Stdin readers, unknown/passthrough forwarding, and custom Printer events
 printf '{"name":"alpha","count":1}\n{"name":"beta"}\n' | node examples/src/stdin-forward-cli.ts read-json-lines

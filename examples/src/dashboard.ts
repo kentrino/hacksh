@@ -37,7 +37,7 @@ const dashboard = defineCommand({
       process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY && !process.env.CI;
     const color = interactive && !process.env.NO_COLOR && process.stdout.hasColors(256);
 
-    logger.info("Preparing a synthetic aurora");
+    logger.info("Preparing a synthetic aurora", { columns: 64, rows: 15 });
     await wait(() => delay(interactive ? 800 : 0, undefined, { signal }), {
       message: "Preparing the sampling grid",
     });

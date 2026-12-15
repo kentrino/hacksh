@@ -50,3 +50,41 @@ it("uses the selected ASCII printer for prompts and output", async () => {
   expect(result).toContain("+  Choose a runtime: Deno");
   expect(result).toContain('"framework": "deno"');
 });
+
+function release() {
+  return openTerminal(new URL("./prompts-cli.ts", import.meta.url), {
+    preload: new URL("./register-source.ts", import.meta.url),
+    args: ["release"],
+    env: { NO_COLOR: "1" },
+  });
+}
+
+it("shows context around waits and prompts and yields to inherited stdio", async () => {
+  const term = release();
+  await term.waitFor("Release title");
+  expect(term.screen()).toContain("Running checks");
+  expect(term.screen()).toContain("Collecting changes");
+  term.send("Aurora" + key.enter);
+  await term.waitFor("Publish the release?");
+  term.send("y" + key.enter);
+  const screen = await term.finish(0);
+  expect(screen).toContain("Published by the child process");
+  expect(screen).toContain('"title": "Aurora"');
+  expect(term.terminal.modes.mouseTrackingMode).toBe("none");
+});
+
+it("filters split mouse reports across the run view, wait and prompts while preserving keys", async () => {
+  const term = release();
+  await term.waitFor("Running checks");
+  term.send("\x1b[<0;");
+  await term.waitFor("Preparing release notes");
+  term.send("3;7M\x1b[<0;3;7m");
+  await term.waitFor("Release title");
+  term.send("日\x1b[<64;");
+  await term.waitFor("日");
+  term.send("3;7M本" + key.enter);
+  await term.waitFor("Publish the release?");
+  term.send("\x1b[<0;3;7my" + key.enter);
+  expect(await term.finish(0)).toContain('"title": "日本"');
+  expect(term.terminal.modes.mouseTrackingMode).toBe("none");
+});

@@ -108,6 +108,37 @@ export const promptsCli = defineCommand({
         output.json({ prepared, finished });
       },
     }),
+    release: defineCommand({
+      description: "Hand the terminal between child processes, ctx.wait, and prompts",
+      args: z.object({
+        durationMs: z.coerce
+          .number()
+          .int()
+          .min(0)
+          .default(250)
+          .meta({ valueName: "MS", description: "Simulated duration of each step" }),
+      }),
+      async run({ args, exec, logger, prompt, wait, signal, output }) {
+        logger.info("Running checks");
+        await exec(process.execPath, ["-e", `setTimeout(() => {}, ${args.durationMs})`], {
+          display: false,
+        });
+        await wait(
+          async () => {
+            logger.info("Collecting changes");
+            await delay(args.durationMs, undefined, { signal });
+          },
+          { message: "Preparing release notes" },
+        );
+        const title = await prompt.text({ message: "Release title" });
+        const confirmed = await prompt.confirm({ message: "Publish the release?" });
+        if (!confirmed) return 1;
+        await exec(process.execPath, ["-e", "console.log('Published by the child process')"], {
+          stdout: "inherit",
+        });
+        output.json({ title });
+      },
+    }),
     all: defineCommand({
       description: "Run all prompt kinds in sequence",
       async run({ prompt, wait, signal, logger, output }) {
