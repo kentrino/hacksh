@@ -9,7 +9,7 @@ theme: oss-readiness
 
 # 内部設計
 
-[0068](../../closed/0068-internal-package-boundaries/issue.md) の hacksh 内で分割する。次は通常経路の抜粋。例外処理と後始末も含めて `withPreparedOutput` に移す。
+[0068](../0068-internal-package-boundaries/issue.md) の hacksh 内で分割する。次は通常経路の抜粋。例外処理と後始末も含めて `withPreparedOutput` に移す。
 
 ```ts
 // Before — invokeWithOutput
@@ -34,9 +34,9 @@ return withPreparedOutput(root, options, invocation, (output) =>
 
 ## 移行順と完了条件
 
-- [ ] 先に route と explain を抽出する。親子のオプション、`--`、未知の引数、help/version の早期終了、設定値の出典を既存テストで比較する。
-- [ ] 出力の準備失敗時は fallback に一度だけ報告する。準備後は例外時も `drain` → `finish` の順に各一度呼ぶ。排出失敗・中断・エラー・非ゼロ終了では `finish(false)` にする。
-- [ ] 実行処理を移し、`onError` 自体の例外、pipe 切断、テスト用の記録、シグナル解除を確認する。エラー分類は [0069](../../closed/0069-unified-error-model/issue.md) と重複実装しない。
-- [ ] `pnpm run ready`、`pnpm run test:prompt-pty`、`pnpm run test:packed` で公開型、通常出力の遅延ロード、端末復元を確認する。
+- [x] 先に route と explain を抽出する。親子のオプション、`--`、未知の引数、help/version の早期終了、設定値の出典を既存テストで比較する。
+- [x] 出力の準備失敗時は fallback に一度だけ報告する。準備後は例外時も `drain` → `finish` の順に各一度呼ぶ。排出失敗・中断・エラー・非ゼロ終了では `finish(false)` にする。
+- [x] 実行処理を移し、`onError` 自体の例外、pipe 切断、テスト用の記録、シグナル解除を確認する。エラー分類は [0069](../0069-unified-error-model/issue.md) と重複実装しない。
+- [x] `pnpm run ready`、`pnpm run test:prompt-pty`、`pnpm run test:packed` で公開型、通常出力の遅延ロード、端末復元を確認する。
 
 `runCommand` は引き続き終了コードを返す。内部の `runCommandOutcome` は記録収集用の引数も持つため、そのまま公開しない。

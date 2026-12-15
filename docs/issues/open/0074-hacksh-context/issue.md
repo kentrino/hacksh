@@ -60,7 +60,7 @@ export function withContext<T>(patch: Partial<HackshContext>, fn: () => T): T {
 }
 ```
 
-[0070](../0070-invocation-lifecycle/issue.md) のハンドラ呼び出し箇所で、コマンドに渡す値をそのまま設定する。既存の exec 用ストアは独立して維持する。
+[0070](../../closed/0070-invocation-lifecycle/issue.md) のハンドラ呼び出し箇所で、コマンドに渡す値をそのまま設定する。既存の exec 用ストアは独立して維持する。
 
 ```ts
 const { logger, signal } = commandContext;

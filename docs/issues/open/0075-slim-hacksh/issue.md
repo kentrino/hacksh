@@ -19,4 +19,4 @@ theme: oss-readiness
 - [ ] 実行と explain が parser の同じ経路解決を使う。help の宣言情報は parser、文字列への整形は printer が所有し、両者は互いを import しない。
 - [ ] 既存の公開エントリ、型推論、ログ形式、help の内容、pipe の出力順と終了処理を維持する。配布物の利用側で非公開パッケージのインストールを要求しない。
 
-例外 API の変更は [0069](../../closed/0069-unified-error-model/issue.md)、本体内の実行処理の分割は [0070](../0070-invocation-lifecycle/issue.md)、オプション解釈の共通化は [0071](../0071-option-model/issue.md) が扱う。各変更を重複して実装しない。
+例外 API の変更は [0069](../../closed/0069-unified-error-model/issue.md)、本体内の実行処理の分割は [0070](../../closed/0070-invocation-lifecycle/issue.md)、オプション解釈の共通化は [0071](../0071-option-model/issue.md) が扱う。各変更を重複して実装しない。

@@ -24,4 +24,4 @@ pnpm workspace に `schema`、`parser`、`theme`、`ui`、`printer`、`runtime` 
 ## 関連する変更
 
 - [0069](../0069-unified-error-model/issue.md) で errors への依存を追加する。派生クラスの廃止はそちらで扱う。
-- [0070](../../open/0070-invocation-lifecycle/issue.md) は hacksh 内の実行処理、[0071](../../open/0071-option-model/issue.md) は parser と help が共有するオプション定義を扱う。どちらも公開エントリを増やさない。
+- [0070](../0070-invocation-lifecycle/issue.md) は hacksh 内の実行処理、[0071](../../open/0071-option-model/issue.md) は parser と help が共有するオプション定義を扱う。どちらも公開エントリを増やさない。
