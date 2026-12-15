@@ -6,8 +6,9 @@
 | ------------------ | -------------------------------- | --------------------------------------------------------------- |
 | `packages/schema`  | なし                             | Zod スキーマの解釈、オプション名・真偽値の規則                  |
 | `packages/parser`  | schema                           | コマンドの宣言と検証、argv の解析、環境変数・設定値の解決と出典 |
-| `packages/ui`      | なし                             | 実行画面、表示状態と更新、単体プレビュー                        |
-| `packages/printer` | ui                               | 出力イベント、整形、pretty、interactive printer                 |
+| `packages/theme`   | なし                             | 端末表示に使う色とパレットの定義                                |
+| `packages/ui`      | theme                            | 実行画面、表示状態と更新、単体プレビュー                        |
+| `packages/printer` | theme、ui                        | 出力イベント、整形、pretty、interactive printer                 |
 | `packages/runtime` | printer                          | 子プロセス、プロンプト、待機、標準入力、端末の排他制御          |
 | `packages/hacksh`  | schema、parser、printer、runtime | 公開 API、ルーティング、入出力の接続、実行ライフサイクル        |
 
@@ -15,7 +16,7 @@
 
 リポジトリルートは `private: true` とし、開発ツール、共通設定、検査とビルドの実行を管理する。ライブラリの実装をすべて `packages/*` に揃えることで、境界検査はルートを特別扱いせずに同じ規則で各パッケージを調べられる。
 
-npm に公開するのは `packages/hacksh` のみとする。公開用の `package.json` にバージョン、実行時依存、peer dependencies、配布ファイルと公開エントリを集約する。利用者の import 先は `hacksh`、`hacksh/printer`、`hacksh/testing` のままとする。内部5パッケージは `@hacksh/<name>`、`private: true` とし、個別にはリリースしない。
+npm に公開するのは `packages/hacksh` のみとする。公開用の `package.json` にバージョン、実行時依存、peer dependencies、配布ファイルと公開エントリを集約する。利用者の import 先は `hacksh`、`hacksh/printer`、`hacksh/testing` のままとする。内部6パッケージは `@hacksh/<name>`、`private: true` とし、個別にはリリースしない。
 
 ## 依存グラフ
 
@@ -28,8 +29,17 @@ flowchart TD
     H --> R[runtime]
     H --> O["printer（pretty・interactive）"]
     O --> U["ui（RunView）"]
+    O --> T[theme]
+    U --> T
     P --> S
     R --> O
+```
+
+`scripts/check-boundaries.ts` の許可表も同じ方向に揃える。例えば、色を共有するために通常出力が画面描画を経由すると、Ink を遅延ロードする境界が崩れる。以下は依存経路の例。
+
+```text
+Before   pretty → ui → パレット
+After    pretty → theme ← ui
 ```
 
 ## 境界をまたぐデータ
@@ -58,7 +68,7 @@ flowchart TD
 
 1. **公開パッケージの移設** — `pnpm-workspace.yaml` に `packages/*` を追加し、既存の `src/` を `packages/hacksh/src/` に移す。ルートを非公開にし、ビルド、配布物の検査、リリースの対象を切り替える。内部実装を分割する前に既存の公開 API と配布物を検証する。
 2. **境界検査と schema** — 内部パッケージの入口を `exports` に限定し、境界検査を導入する。まず schema を切り出し、型検査、テスト探索、JS と型宣言への取り込みまでを通す。
-3. **printer** — イベントの型と整形関数を先に分離する。端末との接続を切り出してから pretty と interactive printer をまとめて移す。通常出力と PTY の両方を検証する。
+3. **printer** — 共通パレットを theme、表示状態と描画を ui に切り出し、printer にイベントの型と整形関数を置く。端末との接続を切り出してから pretty と interactive printer をまとめて移す。通常出力と PTY の両方を検証する。
 4. **parser** — 宣言型と組み込みフラグを切り出し、設定・環境の取得と値解決を分ける。ルート引数、サブコマンド、help、出典、公開型のテストを通す。
 5. **runtime** — 端末制御と `exec.ts`、`prompts.ts`、`wait.ts`、`stdin.ts` を移す。実行とテスト用スタブが同じイベント・例外契約を守ることを確認する。
 
@@ -73,7 +83,7 @@ flowchart TD
 ## リリースの移行
 
 - `scripts/test-packed.sh` と `.github/workflows/release.yml` は、どちらも `packages/hacksh` を対象に pack・publish する。配布物には README と LICENSE も含める。ルートから実行する `pnpm test:packed` では、ソース用 alias を使わずに tarball を検証する。
-- `release-please-config.json` と `.release-please-manifest.json` は既存のバージョン履歴とタグ形式を引き継ぎ、リリース PR で `packages/hacksh/package.json` とルートの `CHANGELOG.md` を更新する。変更の検出範囲には、配布物に取り込む内部5パッケージも含める。
+- `release-please-config.json` と `.release-please-manifest.json` は既存のバージョン履歴とタグ形式を引き継ぎ、リリース PR で `packages/hacksh/package.json` とルートの `CHANGELOG.md` を更新する。変更の検出範囲には、配布物に取り込む内部6パッケージも含める。
 - 移行時には、たとえば `packages/parser` だけを変更した `fix` コミットでも、`hacksh` のパッチリリースが1件だけ提案されることを確認する。内部パッケージの個別タグや公開処理は作らない。
 
 ## 検証手順

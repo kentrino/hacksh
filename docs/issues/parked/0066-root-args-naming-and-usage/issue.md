@@ -30,7 +30,23 @@ Two small naming and discoverability gaps exist around root options in subcomman
 
 # Related Files
 
-- `src/command.ts` — `ResolvedRootNamedArgs`, `CommandContext`
-- `src/run.ts` — root option parsing and resolution
-- `src/usage.ts` — synopsis and `ROOT OPTIONS` section
+- `packages/hacksh/src/command.ts` — `ResolvedRootNamedArgs`, `CommandContext`
+- `packages/hacksh/src/run.ts` — root option parsing and resolution
+- `packages/hacksh/src/usage.ts` — synopsis and `ROOT OPTIONS` section
 - `docs/issues/closed/0035-parent-command-options/issue.md`
+
+## Bind the root schema once
+
+Four children in `examples/src/cli-options.ts` repeat the root schema. Omitting it leaves the child without a concrete type for `ctx.rootArgs`. Consider an optional factory overload independently of the naming decision.
+
+```ts
+// Before
+const defineAppCommand = defineCommandWith<AppData>();
+defineAppCommand({ ...deploy, rootArgs: rootArgsSchema });
+
+// After (proposal)
+const defineChild = defineCommandWith<AppData>().withRoot(rootArgsSchema);
+defineChild(deploy);
+```
+
+Reuse the existing child definition path and preserve schema identity. Keep standalone definitions and explicit `rootArgs` working. Test inference of transformed root values, exclusion of positionals, rejection of a conflicting root schema, and the existing restriction on running a child as a root. Check the same contract for pipe children before adopting the overload.

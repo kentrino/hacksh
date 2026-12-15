@@ -101,6 +101,28 @@ flowchart TD
 - pipe は `kind: "pipe"` と reason を出す。issues を含める場合は stdin と同じ要約処理を通す。循環参照、ネストした cause、任意のログプロパティでも同じ保護を適用する。
 - 通常の Error、Error 以外の throw、予期しない失敗の簡略表示は従来の `error`、`thrown`、`unexpected` として処理する。後二者は要約専用とし、外部例外を HackshError に変換しない。`hacksh/printer` の既存の `HackshErrorKind` は引き続き要約の全 kind を表すよう `HackshErrorSummary["kind"]` から導出する。
 
+### Pipe の要約を受け取る Printer
+
+`invalid-value` の例。要約の共通フィールドは省略する。現状は `reason` が追加プロパティに入り、予約キーの `issues` が消える。
+
+```ts
+// Before
+const before = { kind: "error", properties: { reason: "invalid-value" } };
+
+// After
+const after = { kind: "pipe", reason: "invalid-value", issues: safeIssues };
+```
+
+外部 Printer の `switch (summary.kind)` に次の分岐を足す。既存の `never` 検査は残す。
+
+```ts
+case "pipe":
+  return formatPipeFailure(summary.reason, summary.issues);
+```
+
+- `errors.test.ts` で issues あり・なしを比較し、入力値を含む元オブジェクトをそのまま転記しないことを確認する。ログ内の cause に入れた場合も検査する。
+- `disconnected` は明示的に要約すれば pipe だが、実行時の自動報告と `onError` は抑止する。切断を理由に後続の別エラーを捨てない。
+
 ## 移行順と検証
 
 1. 現行の `command-error.ts`、`run.ts`、`pipe-run.ts` の挙動をテストで固定する。usage と validation は既定値 2、invalid-environment は usage 表示なし、prompt のキャンセルは 130、空メッセージの exit は出力なし。stdin の tty、終了コード上書き、pipe 切断後の別の失敗も確認する。
