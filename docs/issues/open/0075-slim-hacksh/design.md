@@ -4,7 +4,7 @@
 
 ## 依存グラフ
 
-矢印は許可する直接依存を表す。[0069](../0069-unified-error-model/design.md) の errors 導入後を想定する。既存の theme と ui への依存も示す。
+矢印は許可する直接依存を表す。[0069](../../closed/0069-unified-error-model/design.md) の errors 導入後を想定する。既存の theme と ui への依存も示す。
 
 ```mermaid
 flowchart TD
