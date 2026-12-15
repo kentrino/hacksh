@@ -85,15 +85,15 @@ export async function explainCommand(
   for (const [index, segment] of resolved.segments.entries()) {
     const commandPath = resolved.commandPath.slice(0, index);
     const isTerminal = index === resolved.segments.length - 1;
-    const settled = await settleCommandArgs(
-      segment.command,
-      segment.tokenized,
-      env,
-      commandEnvPath(root.name, commandPath),
-      loadedConfig,
-      segment.allowUnknownArgs,
-      isTerminal,
-    );
+    const settled = await settleCommandArgs(segment.command, segment.tokenized, {
+      sources: {
+        env,
+        envPath: commandEnvPath(root.name, commandPath),
+        config: loadedConfig,
+      },
+      allowUnknownArgs: segment.allowUnknownArgs,
+      includePositionals: isTerminal,
+    });
     segments.push({
       commandPath,
       values: settled.fields.map(publishField),

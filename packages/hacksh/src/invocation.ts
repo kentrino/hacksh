@@ -216,17 +216,17 @@ async function executeCommand<Data>(
     path: readonly string[],
     includePositionals = true,
   ): ReturnType<typeof parseCommandArgs> =>
-    parseCommandArgs(
-      segment.command,
-      segment.rawArgs,
-      segment.tokenized,
-      argEnv,
-      commandEnvPath(root.name, path),
-      path,
-      loadedConfig,
-      segment.allowUnknownArgs,
+    parseCommandArgs(segment.command, segment.rawArgs, {
+      tokenized: segment.tokenized,
+      sources: {
+        env: argEnv,
+        envPath: commandEnvPath(root.name, path),
+        config: loadedConfig,
+      },
+      commandPath: path,
+      allowUnknownArgs: segment.allowUnknownArgs,
       includePositionals,
-    );
+    });
   const rootSegment = resolved.parents[0];
   let rootArgs: Record<string, unknown>;
   let parsed: Awaited<ReturnType<typeof parseCommandArgs>>;

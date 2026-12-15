@@ -1,4 +1,4 @@
-import type { output } from "zod/v4/core";
+import type { $ZodType, output } from "zod/v4/core";
 import {
   aliasList,
   isArrayInput,
@@ -10,8 +10,10 @@ import {
   schemaCarriesConstraint,
   schemaShape,
   unsupportedNamedOptionPhrase,
+  type ArgInfo,
   type ArgsSchema,
   type EmptyArgs,
+  type NamedOptionForm,
 } from "@hacksh/schema";
 
 /** Unparsed CLI argument tokens. Not standard input (`ctx.stdin`) or prompt input. */
@@ -223,17 +225,53 @@ function commandLabel(path: readonly string[], command: AnyCommandSpec): string 
   return command.name ?? "command";
 }
 
-function optionFlags(command: AnyCommandSpec): readonly string[] {
+export interface OptionDescriptor {
+  readonly key: string;
+  readonly kebabName: string;
+  readonly aliases: readonly string[];
+  readonly acceptedNames: readonly string[];
+  readonly takesValue: boolean;
+  readonly form: NamedOptionForm;
+  readonly schema: $ZodType;
+  readonly info: ArgInfo;
+}
+
+/** Describe a command's named options in declaration order, excluding positionals. */
+export function describeOptions(command: AnyCommandSpec): readonly OptionDescriptor[] {
   if (!command.args) return [];
-  const flags: string[] = [];
+  const options: OptionDescriptor[] = [];
   for (const [key, schema] of Object.entries(schemaShape(command.args))) {
     if (key === POSITIONALS_KEY) continue;
-    const name = kebabCase(key);
     const info = readArgInfo(schema);
-    flags.push(`--${name}`);
-    if (!info.takesValue) flags.push(`--no-${name}`);
-    if (info.alias !== undefined) {
-      for (const short of aliasList(info.alias)) flags.push(`-${short}`);
+    const kebabName = kebabCase(key);
+    const aliases = info.alias === undefined ? [] : [...aliasList(info.alias)];
+    const acceptedNames = [...new Set([kebabName, key, ...aliases])];
+    options.push({
+      key,
+      kebabName,
+      aliases,
+      acceptedNames,
+      takesValue: info.takesValue,
+      form: namedOptionForm(schema) ?? "single",
+      schema,
+      info,
+    });
+  }
+  return options;
+}
+
+function optionFlags(command: AnyCommandSpec): readonly string[] {
+  const flags: string[] = [];
+  for (const option of describeOptions(command)) {
+    const aliasSet = new Set(option.aliases);
+    for (const name of option.acceptedNames) {
+      if (name === option.kebabName || name === option.key) {
+        flags.push(`--${name}`);
+        if (!option.takesValue) flags.push(`--no-${name}`);
+      }
+      if (aliasSet.has(name)) {
+        flags.push(`-${name}`);
+      }
     }
   }
   return flags;

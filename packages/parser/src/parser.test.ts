@@ -9,6 +9,7 @@ import {
   builtinFlags,
   commandEnvPath,
   commandEnvPrefix,
+  describeOptions,
   envEncoding,
   findSubcommand,
   formatValidationIssues,
@@ -207,42 +208,30 @@ describe("@hacksh/parser layer precedence, env, config, and validation", () => {
   it("applies CLI > env > project config > user config > default precedence", async () => {
     const envPath = commandEnvPath("demo", []);
 
-    const fromDefault = await settleCommandArgs(
-      command,
-      tokenizeCommandArgs(command, []),
-      {},
-      envPath,
-      undefined,
-    );
+    const fromDefault = await settleCommandArgs(command, tokenizeCommandArgs(command, []), {
+      sources: { env: {}, envPath },
+    });
     expect(fromDefault.issues).toEqual([]);
     expect(fromDefault.args).toMatchObject({ profile: "default-profile", dryRun: false });
 
-    const fromProject = await settleCommandArgs(
-      command,
-      tokenizeCommandArgs(command, []),
-      {},
-      envPath,
-      config,
-    );
+    const fromProject = await settleCommandArgs(command, tokenizeCommandArgs(command, []), {
+      sources: { env: {}, envPath, config },
+    });
     expect(fromProject.issues).toEqual([]);
     expect(fromProject.args).toMatchObject({ profile: "project-profile", note: "from-project" });
 
-    const fromEnv = await settleCommandArgs(
-      command,
-      tokenizeCommandArgs(command, []),
-      { DEMO_PROFILE: "env-profile", DEMO_DRY_RUN: "true" },
-      envPath,
-      config,
-    );
+    const fromEnv = await settleCommandArgs(command, tokenizeCommandArgs(command, []), {
+      sources: { env: { DEMO_PROFILE: "env-profile", DEMO_DRY_RUN: "true" }, envPath, config },
+    });
     expect(fromEnv.issues).toEqual([]);
     expect(fromEnv.args).toMatchObject({ profile: "env-profile", dryRun: true });
 
     const fromCli = await settleCommandArgs(
       command,
       tokenizeCommandArgs(command, ["--profile", "cli-profile", "--no-dry-run"]),
-      { DEMO_PROFILE: "env-profile", DEMO_DRY_RUN: "true" },
-      envPath,
-      config,
+      {
+        sources: { env: { DEMO_PROFILE: "env-profile", DEMO_DRY_RUN: "true" }, envPath, config },
+      },
     );
     expect(fromCli.issues).toEqual([]);
     expect(fromCli.args).toMatchObject({ profile: "cli-profile", dryRun: false });
@@ -252,37 +241,25 @@ describe("@hacksh/parser layer precedence, env, config, and validation", () => {
     const envPath = commandEnvPath("demo", []);
 
     // Empty env var falls back to config
-    const emptyEnv = await settleCommandArgs(
-      command,
-      tokenizeCommandArgs(command, []),
-      { DEMO_NOTE: "" },
-      envPath,
-      config,
-    );
+    const emptyEnv = await settleCommandArgs(command, tokenizeCommandArgs(command, []), {
+      sources: { env: { DEMO_NOTE: "" }, envPath, config },
+    });
     expect(emptyEnv.issues).toEqual([]);
     expect(emptyEnv.args).toMatchObject({ note: "from-project" });
 
     // Explicit empty CLI value overrides env and config
-    const emptyCli = await settleCommandArgs(
-      command,
-      tokenizeCommandArgs(command, ["--note="]),
-      { DEMO_NOTE: "from-env" },
-      envPath,
-      config,
-    );
+    const emptyCli = await settleCommandArgs(command, tokenizeCommandArgs(command, ["--note="]), {
+      sources: { env: { DEMO_NOTE: "from-env" }, envPath, config },
+    });
     expect(emptyCli.issues).toEqual([]);
     expect(emptyCli.args).toMatchObject({ note: "" });
   });
 
   it("returns structured validation issues and formats them", async () => {
     const envPath = commandEnvPath("demo", []);
-    const badEnv = await settleCommandArgs(
-      command,
-      tokenizeCommandArgs(command, []),
-      { DEMO_DRY_RUN: "maybe" },
-      envPath,
-      undefined,
-    );
+    const badEnv = await settleCommandArgs(command, tokenizeCommandArgs(command, []), {
+      sources: { env: { DEMO_DRY_RUN: "maybe" }, envPath },
+    });
     expect(badEnv.issues).toEqual([
       {
         arg: "DEMO_DRY_RUN",
@@ -296,14 +273,10 @@ describe("@hacksh/parser layer precedence, env, config, and validation", () => {
       "Invalid arguments:\n  DEMO_DRY_RUN: expects true, false, 1, 0",
     );
 
-    const unknown = resolveArgLayers(
-      command,
-      tokenizeCommandArgs(command, ["--unknown"]),
-      undefined,
-      envPath,
-      undefined,
-      false,
-    );
+    const unknown = resolveArgLayers(command, tokenizeCommandArgs(command, ["--unknown"]), {
+      sources: { envPath },
+      allowUnknownArgs: false,
+    });
     expect(unknown.unexpectedIssues).toEqual([
       { arg: "--unknown", message: "unexpected argument", reason: "unexpected-argument" },
     ]);
@@ -428,5 +401,73 @@ describe("@hacksh/parser provenance rendering", () => {
     expect(rendered).toContain("project /repo/app.config.json token  [REDACTED]");
     expect(rendered).toContain("--region  (unset)");
     expect(rendered).toContain("Invalid arguments:\n  --region: Required");
+  });
+});
+
+describe("@hacksh/parser describeOptions", () => {
+  it("describes named options in declaration order and excludes positionals", () => {
+    const spec: CommandSpec = {
+      name: "demo",
+      args: z.object({
+        positionals: z.tuple([z.string()]),
+        dryRun: z
+          .boolean()
+          .default(false)
+          .meta({ alias: ["d", "D"], description: "Dry run" }),
+        "log-format": z.enum(["text", "json"]).default("text").meta({ alias: "f" }),
+        tag: z.array(z.string()).optional().meta({ alias: "t" }),
+        payload: z.object({ a: z.number() }).optional(),
+      }),
+    };
+
+    const described = describeOptions(spec);
+    expect(
+      described.map(({ key, kebabName, aliases, acceptedNames, takesValue, form, info }) => ({
+        key,
+        kebabName,
+        aliases,
+        acceptedNames,
+        takesValue,
+        form,
+        description: info.description,
+      })),
+    ).toEqual([
+      {
+        key: "dryRun",
+        kebabName: "dry-run",
+        aliases: ["d", "D"],
+        acceptedNames: ["dry-run", "dryRun", "d", "D"],
+        takesValue: false,
+        form: "single",
+        description: "Dry run",
+      },
+      {
+        key: "log-format",
+        kebabName: "log-format",
+        aliases: ["f"],
+        acceptedNames: ["log-format", "f"],
+        takesValue: true,
+        form: "single",
+        description: undefined,
+      },
+      {
+        key: "tag",
+        kebabName: "tag",
+        aliases: ["t"],
+        acceptedNames: ["tag", "t"],
+        takesValue: true,
+        form: "repeatable",
+        description: undefined,
+      },
+      {
+        key: "payload",
+        kebabName: "payload",
+        aliases: [],
+        acceptedNames: ["payload"],
+        takesValue: true,
+        form: "json",
+        description: undefined,
+      },
+    ]);
   });
 });

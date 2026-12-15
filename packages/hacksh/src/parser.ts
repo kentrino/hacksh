@@ -6,10 +6,10 @@ import {
   formatValidationIssues,
   settleCommandArgs,
   tokenizeCommandArgs,
-  type LoadedConfig,
   type ParseArgsOptions,
   type ParseArgsResult,
   type ParsedCommand,
+  type ResolveArgLayersOptions,
   type TokenizedCommandArgs,
   type ValidationIssue,
 } from "@hacksh/parser";
@@ -35,27 +35,25 @@ function invalidArguments(
   );
 }
 
+export interface ParseCommandArgsOptions extends ResolveArgLayersOptions {
+  readonly tokenized?: TokenizedCommandArgs;
+  readonly commandPath?: readonly string[];
+}
+
 export async function parseCommandArgs<S extends ArgsSchema>(
   command: CommandDef<S, Record<string, AnyCommandDef>, any>,
   rawArgs: readonly string[],
-  tokenized: TokenizedCommandArgs = tokenizeCommandArgs(command, rawArgs),
-  env?: Readonly<Record<string, string | undefined>>,
-  envPath?: readonly string[],
-  commandPath?: readonly string[],
-  config?: LoadedConfig,
-  allowUnknownArgs?: boolean,
-  includePositionals = true,
+  options: ParseCommandArgsOptions = {},
 ): Promise<ParsedCommand<S>> {
-  const settled = await settleCommandArgs(
-    command,
-    tokenized,
-    env,
-    envPath,
-    config,
-    allowUnknownArgs,
-    includePositionals,
-  );
-  if (settled.issues.length > 0) throw invalidArguments(command, settled.issues, commandPath);
+  const tokenized = options.tokenized ?? tokenizeCommandArgs(command, rawArgs);
+  const settled = await settleCommandArgs(command, tokenized, {
+    sources: options.sources,
+    allowUnknownArgs: options.allowUnknownArgs,
+    includePositionals: options.includePositionals,
+  });
+  if (settled.issues.length > 0) {
+    throw invalidArguments(command, settled.issues, options.commandPath);
+  }
   return {
     args: settled.args as output<S>,
     passthrough: settled.passthrough,
@@ -73,15 +71,14 @@ export async function parseArgs<S extends ArgsSchema>(
     assertUniqueEnvNames([{ command, path: envPath }], { reserveRuntimeEnv: false });
   }
   if (options?.config !== undefined) assertUniqueConfigKeys(command);
-  const parsed = await parseCommandArgs(
-    command,
-    argv,
-    tokenizeCommandArgs(command, argv),
-    options?.env,
-    envPath,
-    undefined,
-    options?.config,
-  );
+  const parsed = await parseCommandArgs(command, argv, {
+    tokenized: tokenizeCommandArgs(command, argv),
+    sources: {
+      env: options?.env,
+      envPath,
+      config: options?.config,
+    },
+  });
   return {
     args: parsed.args,
     rawArgs: { argv: [...argv], unknown: parsed.extraArgs, passthrough: parsed.passthrough },
