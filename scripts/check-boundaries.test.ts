@@ -313,6 +313,9 @@ describe("checkWorkspaceBoundaries", () => {
 });
 
 it.each([
+  ["help", "hacksh"],
+  ["parser", "@hacksh/help"],
+  ["printer", "@hacksh/help"],
   ["logging", "@hacksh/parser"],
   ["context", "hacksh"],
   ["testing", "hacksh"],
@@ -339,4 +342,27 @@ it.each([
       line: 1,
     }),
   );
+});
+
+it("keeps printer implementations out of help", () => {
+  const root = createFixtureWorkspace({
+    "packages/help/package.json": JSON.stringify({
+      name: "@hacksh/help",
+      private: true,
+      exports: { ".": "./src/index.ts" },
+      devDependencies: { "@hacksh/printer": "workspace:*" },
+    }),
+    "packages/printer/package.json": JSON.stringify({
+      name: "@hacksh/printer",
+      private: true,
+      exports: { ".": "./src/index.ts" },
+    }),
+    "packages/help/src/index.ts": [
+      'import type { UsageSummary } from "@hacksh/printer";',
+      'export type { UsageOptionSummary } from "@hacksh/printer";',
+      'import { createPrettyPrinter } from "@hacksh/printer";',
+      'void import("@hacksh/printer");',
+    ].join("\n"),
+  });
+  expect(checkWorkspaceBoundaries(root).map((v) => v.line)).toEqual([3, 4]);
 });

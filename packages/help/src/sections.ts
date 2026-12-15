@@ -1,10 +1,12 @@
+import { envEncoding } from "@hacksh/parser";
+import { BOOLEAN_SPELLINGS } from "@hacksh/schema";
 import type {
   UsageArgumentSummary,
   UsageBuiltinFlagSummary,
   UsageOptionSummary,
   UsageSummary,
   UsageValueType,
-} from "./printer.ts";
+} from "@hacksh/printer";
 
 function details(
   item: UsageArgumentSummary | UsageOptionSummary,
@@ -59,6 +61,15 @@ interface HelpRow {
   env?: string;
 }
 
+function envLabel(option: UsageOptionSummary): string | undefined {
+  if (option.env === undefined) return undefined;
+  const form = option.repeatable ? "repeatable" : option.valueType === "json" ? "json" : "single";
+  const encoding = envEncoding(form);
+  if (encoding) return `${option.env}=<${encoding.label}>`;
+  if (option.takesValue) return option.env;
+  return `${option.env}=${BOOLEAN_SPELLINGS.join("|")}`;
+}
+
 function optionRows(
   compact: boolean,
   options: readonly UsageOptionSummary[],
@@ -78,7 +89,7 @@ function optionRows(
       ...details(
         option,
         compact,
-        compact ? undefined : option.env,
+        compact ? undefined : envLabel(option),
         optionNote(option.repeatable, option.valueType),
       ),
     };
@@ -109,20 +120,4 @@ export function usageSections(summary: UsageSummary, compact = false) {
       })),
     },
   ].filter((section) => section.rows.length);
-}
-
-export function formatUsage(summary: UsageSummary): string {
-  const lines: string[] = [];
-  if (summary.heading) lines.push(summary.heading, "");
-  lines.push(`USAGE ${summary.synopsis}`);
-  for (const { title, rows } of usageSections(summary)) {
-    lines.push("", title, "");
-    for (const row of rows) {
-      const body = [row.description, ...row.notes.map((note) => `(${note})`)]
-        .filter(Boolean)
-        .join(" ");
-      lines.push(`  ${row.label}  ${body}`.trimEnd());
-    }
-  }
-  return lines.join("\n");
 }

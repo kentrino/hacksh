@@ -58,6 +58,7 @@
     "@hacksh/config": "workspace:*",
     "@hacksh/context": "workspace:*",
     "@hacksh/errors": "workspace:*",
+    "@hacksh/help": "workspace:*",
     "@hacksh/logging": "workspace:*",
     "@hacksh/parser": "workspace:*",
     "@hacksh/pipe": "workspace:*",

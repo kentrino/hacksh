@@ -358,6 +358,9 @@ importers:
       '@hacksh/errors':
         specifier: workspace:*
         version: link:../errors
+      '@hacksh/help':
+        specifier: workspace:*
+        version: link:../help
       '@hacksh/logging':
         specifier: workspace:*
         version: link:../logging
@@ -379,6 +382,25 @@ importers:
       '@hacksh/testing':
         specifier: workspace:*
         version: link:../testing
+
+  packages/help:
+    dependencies:
+      '@hacksh/errors':
+        specifier: workspace:*
+        version: link:../errors
+      '@hacksh/parser':
+        specifier: workspace:*
+        version: link:../parser
+      '@hacksh/schema':
+        specifier: workspace:*
+        version: link:../schema
+      zod:
+        specifier: ^4.0.0
+        version: 4.6.7
+    devDependencies:
+      '@hacksh/printer':
+        specifier: workspace:*
+        version: link:../printer
 
   packages/logging:
     dependencies:

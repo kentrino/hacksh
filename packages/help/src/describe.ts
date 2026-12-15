@@ -1,7 +1,5 @@
 import { summarizeErrors } from "@hacksh/errors";
-import { builtinFlags } from "./parser.ts";
-import { describeOptions, type AnyCommandSpec } from "./command.ts";
-import { optionEnvNames } from "./environment.ts";
+import { builtinFlags, describeOptions, optionEnvNames, type CommandSpec } from "@hacksh/parser";
 import {
   POSITIONALS_KEY,
   readArgInfo,
@@ -9,8 +7,14 @@ import {
   readPositionals,
   schemaCarriesConstraint,
   schemaShape,
+  type ArgsSchema,
   type InputValueType,
 } from "@hacksh/schema";
+
+/** Only the presence of a handler affects the command synopsis. */
+export interface HelpCommand extends CommandSpec<ArgsSchema, Record<string, HelpCommand>> {
+  run?: unknown;
+}
 
 function defaultField(info: { secret: boolean; defaultValue: unknown }): {
   defaultValue?: unknown;
@@ -20,7 +24,7 @@ function defaultField(info: { secret: boolean; defaultValue: unknown }): {
 }
 
 /** The version to display, or `undefined` for none and for `"auto"`. */
-export function displayVersion(command: AnyCommandSpec): string | undefined {
+export function displayVersion(command: HelpCommand): string | undefined {
   return command.version === "auto" ? undefined : command.version;
 }
 
@@ -37,7 +41,7 @@ function inputFields(
 
 /** Read one command node. `summarizeUsage` and `describeCommandTree` both use this. */
 export function describeCommand(
-  command: AnyCommandSpec,
+  command: HelpCommand,
   envPath: readonly string[] | undefined,
   name = command.name ?? "command",
 ) {
@@ -98,7 +102,7 @@ export function describeCommand(
     ...(version === undefined ? {} : { version }),
     ...(command.description === undefined ? {} : { description: command.description }),
     hidden: command.hidden === true,
-    runnable: "run" in command && typeof command.run === "function",
+    runnable: typeof command.run === "function",
     opaque: command.args ? schemaCarriesConstraint(command.args) : false,
     arguments: args,
     options,
@@ -107,8 +111,8 @@ export function describeCommand(
 
 /** Only the root accepts `--version`, and only when it declares `version`. */
 export function commandBuiltins(
-  root: AnyCommandSpec,
-  command: AnyCommandSpec,
+  root: HelpCommand,
+  command: HelpCommand,
   commandPath: readonly string[],
 ) {
   const isRoot = commandPath.length === 0;

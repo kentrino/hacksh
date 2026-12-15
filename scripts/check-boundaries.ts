@@ -16,7 +16,9 @@ export const ALLOWED_INTERNAL_DEPS: Readonly<Record<string, readonly string[]>> 
   "@hacksh/context": ["@hacksh/errors", "@hacksh/logging", "@hacksh/runtime"],
   "@hacksh/config": ["@hacksh/errors", "@hacksh/parser"],
   "@hacksh/testing": ["@hacksh/context", "@hacksh/printer", "@hacksh/runtime"],
+  "@hacksh/help": ["@hacksh/errors", "@hacksh/parser", "@hacksh/printer", "@hacksh/schema"],
   hacksh: [
+    "@hacksh/help",
     "@hacksh/testing",
     "@hacksh/config",
     "@hacksh/context",
@@ -55,6 +57,7 @@ interface WorkspacePackage {
 }
 
 interface ExtractedReference {
+  readonly typeOnly: boolean;
   readonly specifier: string;
   readonly line: number;
 }
@@ -163,7 +166,7 @@ function extractReferences(
   const parseErrors = parsed.errors.map((error) => error.message);
   const references: ExtractedReference[] = [];
 
-  const record = (specifierNode: unknown, fallbackStart: unknown): void => {
+  const record = (specifierNode: unknown, fallbackStart: unknown, typeOnly = false): void => {
     const specifier = readStringLiteral(specifierNode);
     if (specifier === undefined) return;
     const start =
@@ -172,7 +175,7 @@ function extractReferences(
         : typeof fallbackStart === "number"
           ? fallbackStart
           : 0;
-    references.push({ specifier, line: lineNumberAt(source, start) });
+    references.push({ specifier, typeOnly, line: lineNumberAt(source, start) });
   };
 
   const visit = (node: unknown): void => {
@@ -187,10 +190,13 @@ function extractReferences(
       case "ExportNamedDeclaration":
       case "ExportAllDeclaration":
       case "ImportExpression":
-      case "TSImportType":
-        if (node.source) record(node.source, node.start);
-        if (node.argument) record(node.argument, node.start);
+      case "TSImportType": {
+        const typeOnly =
+          node.type === "TSImportType" || node.importKind === "type" || node.exportKind === "type";
+        if (node.source) record(node.source, node.start, typeOnly);
+        if (node.argument) record(node.argument, node.start, typeOnly);
         break;
+      }
       case "TSExternalModuleReference":
         if (node.expression) record(node.expression, node.start);
         break;
@@ -388,7 +394,7 @@ export function checkWorkspaceBoundaries(workspaceRoot: string): BoundaryViolati
         });
       }
 
-      for (const { specifier, line } of references) {
+      for (const { specifier, line, typeOnly } of references) {
         if (specifier.startsWith(".") || path.isAbsolute(specifier)) {
           const resolved = specifier.startsWith(".")
             ? path.resolve(path.dirname(filePath), specifier)
@@ -413,6 +419,15 @@ export function checkWorkspaceBoundaries(workspaceRoot: string): BoundaryViolati
         if (!internalTarget) continue;
 
         const { packageName: targetPkgName, subpath } = internalTarget;
+
+        if (pkg.name === "@hacksh/help" && targetPkgName === "@hacksh/printer" && !typeOnly) {
+          violations.push({
+            file: filePath,
+            line,
+            message: "@hacksh/help may only use type-only imports from @hacksh/printer",
+          });
+          continue;
+        }
 
         if (targetPkgName === pkg.name) {
           if (!isSubpathExported(pkg.manifest.exports, subpath)) {

@@ -1,7 +1,7 @@
+import { usageSections } from "@hacksh/help";
 import { commandEnvPrefix } from "@hacksh/parser";
 import {
   createPrintQueue,
-  usageSections,
   resolveTerminalMode,
   type NonInteractiveReason,
   type Printer,
