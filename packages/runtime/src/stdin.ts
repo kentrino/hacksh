@@ -1,13 +1,9 @@
+import { HackshError, type StdinErrorReason, type StdinIssue } from "@hacksh/errors";
 import { safeParseAsync, type $ZodIssue, type $ZodType as ZodType, type output } from "zod/v4/core";
-import type { StdinErrorReason, TerminalInput } from "@hacksh/printer";
+import type { TerminalInput } from "@hacksh/printer";
 import type { TerminalLock } from "./terminal.ts";
 
-/** One schema failure from `stdin.readJson` or `stdin.readJsonLines`. */
-export interface StdinIssue {
-  message: string;
-  path?: readonly PropertyKey[];
-  code?: string;
-}
+export type { StdinIssue };
 
 /** Convert Zod issues to `StdinIssue`s, dropping Zod-specific fields. */
 export function issuesFromZod(issues: readonly $ZodIssue[]): StdinIssue[] {
@@ -16,19 +12,6 @@ export function issuesFromZod(issues: readonly $ZodIssue[]): StdinIssue[] {
     path: [...issue.path],
     ...(typeof issue.code === "string" ? { code: issue.code } : {}),
   }));
-}
-
-export interface StdinErrorOptions extends ErrorOptions {
-  reason: StdinErrorReason;
-  /** 1-based line number for a JSON Lines failure. */
-  line?: number;
-  issues?: readonly StdinIssue[];
-}
-
-export type StdinErrorFactory = (message: string, options: StdinErrorOptions) => Error;
-
-export interface CreateStdinOptions {
-  createError?: StdinErrorFactory;
 }
 
 export interface StdinReadOptions {
@@ -42,7 +25,7 @@ export interface CommandStdin extends Stdin {
 
 /**
  * The invocation's standard input. Like `Response.text()`, it can be read once, by any one method:
- * after a read ends, every later read rejects with `HackshStdinError` reason `"consumed"`, even
+ * after a read ends, every later read rejects with `HackshError` (`detail.kind === "stdin"`, `reason: "consumed"`), even
  * when the first read hit EOF or read empty input.
  */
 export interface Stdin {
@@ -74,22 +57,33 @@ function jsonFailure(reason: "invalid-json" | "invalid-value", line: number | un
   return line === undefined ? "Invalid value on standard input" : `Invalid value on line ${line}`;
 }
 
-function defaultStdinError(message: string, options: StdinErrorOptions): Error {
-  return new Error(message, options.cause === undefined ? undefined : { cause: options.cause });
+function stdinError(
+  message: string,
+  reason: StdinErrorReason,
+  options?: { line?: number; issues?: readonly StdinIssue[]; cause?: unknown },
+): HackshError {
+  return new HackshError(
+    message,
+    {
+      kind: "stdin",
+      reason,
+      ...(options?.line === undefined ? {} : { line: options.line }),
+      ...(options?.issues === undefined ? {} : { issues: options.issues }),
+    },
+    options?.cause === undefined ? undefined : { cause: options.cause },
+  );
 }
 
 async function parseJsonValue(
   text: string,
   schema: ZodType | undefined,
-  createError: StdinErrorFactory,
   line?: number,
 ): Promise<unknown> {
   let value: unknown;
   try {
     value = JSON.parse(text);
   } catch (cause) {
-    throw createError(jsonFailure("invalid-json", line), {
-      reason: "invalid-json",
+    throw stdinError(jsonFailure("invalid-json", line), "invalid-json", {
       cause,
       ...(line === undefined ? {} : { line }),
     });
@@ -97,8 +91,7 @@ async function parseJsonValue(
   if (schema === undefined) return value;
   const parsed = await safeParseAsync(schema, value);
   if (!parsed.success) {
-    throw createError(jsonFailure("invalid-value", line), {
-      reason: "invalid-value",
+    throw stdinError(jsonFailure("invalid-value", line), "invalid-value", {
       issues: issuesFromZod(parsed.error.issues),
       ...(line === undefined ? {} : { line }),
     });
@@ -117,22 +110,15 @@ function takeLines(buffer: string): { lines: string[]; rest: string } {
   return { lines: parts.slice(0, -1), rest: `${parts.at(-1) ?? ""}${held}` };
 }
 
-function aborted(signal: AbortSignal, createError: StdinErrorFactory): Error {
-  return createError("Standard input read aborted", {
-    reason: "aborted",
-    cause: signal.reason,
-  });
+function aborted(signal: AbortSignal): HackshError {
+  return stdinError("Standard input read aborted", "aborted", { cause: signal.reason });
 }
 
-function closedBeforeEnd(createError: StdinErrorFactory): Error {
-  return createError("Standard input closed before it ended", { reason: "input-error" });
+function closedBeforeEnd(): HackshError {
+  return stdinError("Standard input closed before it ended", "input-error");
 }
 
-async function* readChunks(
-  input: TerminalInput,
-  signal: AbortSignal,
-  createError: StdinErrorFactory,
-): AsyncGenerator<Uint8Array> {
+async function* readChunks(input: TerminalInput, signal: AbortSignal): AsyncGenerator<Uint8Array> {
   const queue: Uint8Array[] = [];
   let ended = false;
   let failure: Error | undefined;
@@ -145,10 +131,7 @@ async function* readChunks(
   const onData = (chunk: unknown): void => {
     if (typeof chunk === "string") queue.push(new TextEncoder().encode(chunk));
     else if (chunk instanceof Uint8Array) queue.push(new Uint8Array(chunk));
-    else
-      failure = createError("Standard input emitted an unsupported chunk", {
-        reason: "input-error",
-      });
+    else failure = stdinError("Standard input emitted an unsupported chunk", "input-error");
     wake();
   };
   const onEnd = (): void => {
@@ -157,7 +140,7 @@ async function* readChunks(
   };
   const onError = (error: unknown): void => {
     const cause = error instanceof Error ? error : new Error(String(error));
-    failure = createError("Standard input failed", { reason: "input-error", cause });
+    failure = stdinError("Standard input failed", "input-error", { cause });
     wake();
   };
   const onAbort = (): void => {
@@ -166,7 +149,7 @@ async function* readChunks(
   const onClose = (): void => {
     if (!failure) {
       if (ended || input.readableEnded === true || input.destroyed !== true) ended = true;
-      else failure = closedBeforeEnd(createError);
+      else failure = closedBeforeEnd();
     }
     wake();
   };
@@ -190,12 +173,12 @@ async function* readChunks(
   };
 
   try {
-    if (signal.aborted) throw aborted(signal, createError);
+    if (signal.aborted) throw aborted(signal);
     if (input.readableEnded === true) ended = true;
-    else if (input.destroyed === true) failure = closedBeforeEnd(createError);
+    else if (input.destroyed === true) failure = closedBeforeEnd();
     else input.resume();
     while (true) {
-      if (signal.aborted) throw aborted(signal, createError);
+      if (signal.aborted) throw aborted(signal);
       if (failure) throw failure;
       const next = queue.shift();
       if (next) {
@@ -212,27 +195,19 @@ async function* readChunks(
   }
 }
 
-async function readAllText(
-  input: TerminalInput,
-  signal: AbortSignal,
-  createError: StdinErrorFactory,
-): Promise<string> {
+async function readAllText(input: TerminalInput, signal: AbortSignal): Promise<string> {
   const decoder = new TextDecoder();
   let text = "";
-  for await (const chunk of readChunks(input, signal, createError)) {
+  for await (const chunk of readChunks(input, signal)) {
     text += decoder.decode(chunk, { stream: true });
   }
   return text + decoder.decode();
 }
 
-async function* decodeLines(
-  input: TerminalInput,
-  signal: AbortSignal,
-  createError: StdinErrorFactory,
-): AsyncGenerator<string> {
+async function* decodeLines(input: TerminalInput, signal: AbortSignal): AsyncGenerator<string> {
   const decoder = new TextDecoder();
   let pending = "";
-  for await (const chunk of readChunks(input, signal, createError)) {
+  for await (const chunk of readChunks(input, signal)) {
     pending += decoder.decode(chunk, { stream: true });
     const split = takeLines(pending);
     pending = split.rest;
@@ -248,20 +223,13 @@ class StdinController implements Stdin {
   readonly #input: TerminalInput;
   readonly #terminal: TerminalLock;
   readonly #signal: AbortSignal;
-  readonly #createError: StdinErrorFactory;
   #phase: StdinPhase = "idle";
   #atEof = false;
 
-  constructor(
-    input: TerminalInput,
-    terminal: TerminalLock,
-    signal: AbortSignal,
-    createError: StdinErrorFactory,
-  ) {
+  constructor(input: TerminalInput, terminal: TerminalLock, signal: AbortSignal) {
     this.#input = input;
     this.#terminal = terminal;
     this.#signal = signal;
-    this.#createError = createError;
   }
 
   get isTTY(): boolean {
@@ -273,7 +241,7 @@ class StdinController implements Stdin {
   }
 
   readText(options?: StdinReadOptions): Promise<string> {
-    return this.#read(options, (input, signal) => readAllText(input, signal, this.#createError));
+    return this.#read(options, readAllText);
   }
 
   readJson(options?: StdinReadOptions): Promise<unknown>;
@@ -284,13 +252,11 @@ class StdinController implements Stdin {
   ): Promise<unknown> {
     const schema = isZodSchema(schemaOrOptions) ? schemaOrOptions : undefined;
     const options = isZodSchema(schemaOrOptions) ? maybeOptions : schemaOrOptions;
-    const text = await this.#read(options, (input, signal) =>
-      readAllText(input, signal, this.#createError),
-    );
+    const text = await this.#read(options, readAllText);
     if (text.trim() === "") {
-      throw this.#createError("Standard input has no JSON value", { reason: "empty" });
+      throw stdinError("Standard input has no JSON value", "empty");
     }
-    return parseJsonValue(text, schema, this.#createError);
+    return parseJsonValue(text, schema);
   }
 
   readLines(options?: StdinReadOptions): AsyncIterable<string> {
@@ -327,7 +293,7 @@ class StdinController implements Stdin {
     const session = this.#open(options);
     let atEof = false;
     try {
-      yield* decodeLines(this.#input, this.#signal, this.#createError);
+      yield* decodeLines(this.#input, this.#signal);
       atEof = true;
     } finally {
       session.close(atEof);
@@ -342,10 +308,10 @@ class StdinController implements Stdin {
     let atEof = false;
     try {
       let lineNumber = 0;
-      for await (const line of decodeLines(this.#input, this.#signal, this.#createError)) {
+      for await (const line of decodeLines(this.#input, this.#signal)) {
         lineNumber += 1;
         if (line.trim() === "") continue;
-        yield await parseJsonValue(line, schema, this.#createError, lineNumber);
+        yield await parseJsonValue(line, schema, lineNumber);
       }
       atEof = true;
     } finally {
@@ -355,27 +321,27 @@ class StdinController implements Stdin {
 
   #open(options: StdinReadOptions | undefined): ReadSession {
     if (this.#phase === "reading") {
-      throw this.#createError("Standard input is already being read", { reason: "overlapping" });
+      throw stdinError("Standard input is already being read", "overlapping");
     }
     if (this.#phase === "done") {
-      throw this.#createError("Standard input has already been read", { reason: "consumed" });
+      throw stdinError("Standard input has already been read", "consumed");
     }
     if (this.isTTY && options?.allowTTY !== true) {
-      throw this.#createError(
+      throw stdinError(
         "Standard input is a terminal; pipe or redirect input to this command (for example `cat file | <command>` or `<command> < file`)",
-        { reason: "tty" },
+        "tty",
       );
     }
     if (this.#signal.aborted) {
-      throw aborted(this.#signal, this.#createError);
+      throw aborted(this.#signal);
     }
     if (!this.#terminal.acquire("stdin")) {
       const owner = this.#terminal.owner;
-      throw this.#createError(
+      throw stdinError(
         owner === "prompt"
           ? "Standard input cannot be read while a prompt is active"
           : "Standard input cannot be read while a command is using the terminal",
-        { reason: "overlapping" },
+        "overlapping",
       );
     }
     this.#phase = "reading";
@@ -396,7 +362,6 @@ export function createStdin(
   input: TerminalInput,
   terminal: TerminalLock,
   signal: AbortSignal,
-  options?: CreateStdinOptions,
 ): CommandStdin {
-  return new StdinController(input, terminal, signal, options?.createError ?? defaultStdinError);
+  return new StdinController(input, terminal, signal);
 }

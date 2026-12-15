@@ -5,8 +5,7 @@ import {
   defineCommand,
   describeCommandTree,
   explainCommand,
-  HackshUsageError,
-  HackshValidationError,
+  HackshError,
   renderUsage,
   runCommand,
   summarizeUsage,
@@ -136,8 +135,9 @@ describe("positionals with subCommands", () => {
 
     const unknown = await runTestCommand(usho, ["ship", "config", "unknown"]);
     expect(unknown.exitCode).toBe(2);
-    expect(unknown.error).toBeInstanceOf(HackshUsageError);
-    expect(unknown.error).toMatchObject({
+    expect(unknown.error).toBeInstanceOf(HackshError);
+    expect(unknown.error?.detail).toMatchObject({
+      kind: "usage",
       reason: "unknown-command",
       route: { commandPath: ["ship", "config"], token: "unknown" },
     });
@@ -233,8 +233,9 @@ describe("positionals with subCommands", () => {
 
     const missing = await runTestCommand(root, ["sub"]);
     expect(missing.exitCode).toBe(2);
-    expect(missing.error).toBeInstanceOf(HackshValidationError);
-    expect(missing.error).toMatchObject({
+    expect(missing.error).toBeInstanceOf(HackshError);
+    expect(missing.error?.detail).toMatchObject({
+      kind: "validation",
       route: { commandPath: [] },
       issues: [{ arg: "--repo", option: "repo", reason: "missing-argument" }],
     });
@@ -247,8 +248,9 @@ describe("positionals with subCommands", () => {
     // Missing required positional
     const missing = await runTestCommand(usho, ["ship"]);
     expect(missing.exitCode).toBe(2);
-    expect(missing.error).toBeInstanceOf(HackshValidationError);
-    expect(missing.error).toMatchObject({
+    expect(missing.error).toBeInstanceOf(HackshError);
+    expect(missing.error?.detail).toMatchObject({
+      kind: "validation",
       route: { commandPath: ["ship"] },
       issues: [{ arg: "<TARGET>", positional: 1, reason: "missing-argument" }],
     });
@@ -256,8 +258,9 @@ describe("positionals with subCommands", () => {
     // Excess positional rejected
     const excess = await runTestCommand(usho, ["ship", "one", "two"]);
     expect(excess.exitCode).toBe(2);
-    expect(excess.error).toBeInstanceOf(HackshValidationError);
-    expect(excess.error).toMatchObject({
+    expect(excess.error).toBeInstanceOf(HackshError);
+    expect(excess.error?.detail).toMatchObject({
+      kind: "validation",
       route: { commandPath: ["ship"] },
       issues: [{ arg: "two", reason: "unexpected-argument" }],
     });
@@ -430,8 +433,9 @@ describe("positionals with subCommands", () => {
 
     const missing = await runTestCommand(root, ["status"]);
     expect(missing.exitCode).toBe(2);
-    expect(missing.error).toBeInstanceOf(HackshValidationError);
-    expect(missing.error).toMatchObject({
+    expect(missing.error).toBeInstanceOf(HackshError);
+    expect(missing.error?.detail).toMatchObject({
+      kind: "validation",
       route: { commandPath: [] },
       issues: [{ arg: "--repo", option: "repo", reason: "missing-argument" }],
     });
@@ -474,22 +478,25 @@ describe("positionals with subCommands", () => {
 
     const blockedTarget = await runTestCommand(root, ["blocked"]);
     expect(blockedTarget.exitCode).toBe(2);
-    expect(blockedTarget.error).toBeInstanceOf(HackshValidationError);
-    expect(blockedTarget.error).toMatchObject({
+    expect(blockedTarget.error).toBeInstanceOf(HackshError);
+    expect(blockedTarget.error?.detail).toMatchObject({
+      kind: "validation",
       issues: [{ message: "blocked target" }],
     });
 
     const forbiddenDirect = await runTestCommand(root, ["app", "--env", "forbidden"]);
     expect(forbiddenDirect.exitCode).toBe(2);
-    expect(forbiddenDirect.error).toBeInstanceOf(HackshValidationError);
-    expect(forbiddenDirect.error).toMatchObject({
+    expect(forbiddenDirect.error).toBeInstanceOf(HackshError);
+    expect(forbiddenDirect.error?.detail).toMatchObject({
+      kind: "validation",
       issues: [{ arg: "--env", option: "env", message: "forbidden env" }],
     });
 
     const forbiddenDescent = await runTestCommand(root, ["sub", "--env", "forbidden"]);
     expect(forbiddenDescent.exitCode).toBe(2);
-    expect(forbiddenDescent.error).toBeInstanceOf(HackshValidationError);
-    expect(forbiddenDescent.error).toMatchObject({
+    expect(forbiddenDescent.error).toBeInstanceOf(HackshError);
+    expect(forbiddenDescent.error?.detail).toMatchObject({
+      kind: "validation",
       route: { commandPath: [] },
       issues: [{ arg: "--env", option: "env", message: "forbidden env" }],
     });

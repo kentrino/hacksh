@@ -15,6 +15,7 @@ import {
   type PromptPrintEvent,
   type PromptState,
   type SelectPromptState,
+  type StdinIssueSummary,
   type StreamColors,
   type TerminalOutput,
   type TextPromptState,
@@ -133,7 +134,6 @@ export interface PrettyPrinterOptions {
 export interface PrettyPrinterInternalOptions extends PrettyPrinterOptions {
   readonly frameContext?: () => readonly string[];
   readonly renderActivePrompt?: (prompt: PromptState) => string;
-  readonly summarizeError?: (error: Error) => unknown;
 }
 
 function safelyInspect(value: unknown): string {
@@ -175,23 +175,60 @@ function errorLines(error: HackshErrorSummary): string[] {
   const lines = error.message.split("\n");
   const details: Record<string, unknown> = {};
   if (error.properties !== undefined) Object.assign(details, error.properties);
-  if ("reason" in error && error.reason !== undefined) details.reason = error.reason;
-  if (error.kind === "config") details.file = error.file;
-  if ((error.kind === "usage" || error.kind === "validation") && error.route !== undefined) {
-    details.route = error.route;
+  let issues: readonly StdinIssueSummary[] | undefined;
+  let issueFallback = "stdin";
+  switch (error.kind) {
+    case "error":
+    case "unexpected":
+      break;
+    case "usage":
+      if (error.reason !== undefined) details.reason = error.reason;
+      if (error.route !== undefined) details.route = error.route;
+      break;
+    case "validation":
+      details.reason = error.reason;
+      if (error.route !== undefined) details.route = error.route;
+      break;
+    case "config":
+      details.reason = error.reason;
+      details.file = error.file;
+      if (error.line !== undefined) details.line = error.line;
+      if (error.column !== undefined) details.column = error.column;
+      break;
+    case "exec":
+      details.reason = error.reason;
+      break;
+    case "exit":
+      details.exitCode = error.exitCode;
+      break;
+    case "pipe":
+      details.reason = error.reason;
+      issues = error.issues;
+      issueFallback = "pipe";
+      break;
+    case "prompt":
+      details.reason = error.reason;
+      details.prompt = error.prompt;
+      break;
+    case "stdin":
+      details.reason = error.reason;
+      if (error.line !== undefined) details.line = error.line;
+      issues = error.issues;
+      issueFallback = "stdin";
+      break;
+    case "thrown":
+      if (error.value !== undefined) details.value = error.value;
+      break;
+    default: {
+      const _exhaustive: never = error;
+      return _exhaustive;
+    }
   }
-  if (error.kind === "prompt") details.prompt = error.prompt;
-  if ((error.kind === "config" || error.kind === "stdin") && error.line !== undefined) {
-    details.line = error.line;
-  }
-  if (error.kind === "config" && error.column !== undefined) details.column = error.column;
-  if (error.kind === "exit") details.exitCode = error.exitCode;
   if (error.cause !== undefined) details.cause = error.cause;
-  if (error.kind === "thrown" && error.value !== undefined) details.value = error.value;
   lines.push(...propertyLines(details));
-  if (error.kind === "stdin") {
-    for (const { path, message } of error.issues ?? []) {
-      const label = path?.join(".") || "stdin";
+  if (issues !== undefined) {
+    for (const { path, message } of issues) {
+      const label = path?.join(".") || issueFallback;
       const [first, ...rest] = stripVTControlCharacters(`${label}: ${message}`).split("\n");
       lines.push(`  ${first}`, ...rest.map((line) => `    ${line}`));
     }
@@ -199,13 +236,9 @@ function errorLines(error: HackshErrorSummary): string[] {
   return lines;
 }
 
-function outputText(event: OutputPrintEvent, summarizeError?: (error: Error) => unknown): string {
+function outputText(event: OutputPrintEvent): string {
   if (event.kind === "text") return event.text;
-  return `${JSON.stringify(
-    normalizeJson(event.data, summarizeError ? { summarizeError } : undefined),
-    null,
-    2,
-  )}\n`;
+  return `${JSON.stringify(normalizeJson(event.data), null, 2)}\n`;
 }
 
 function eventMark(event: MarkedEvent): PrettyMark {
@@ -662,7 +695,7 @@ export function createPrettyPrinter(options: PrettyPrinterInternalOptions = {}):
   return {
     print(event) {
       if (event.type === "output") {
-        writeAroundFrame(stdout, outputText(event, options.summarizeError), true);
+        writeAroundFrame(stdout, outputText(event), true);
         return;
       }
       if (event.type === "wait") {

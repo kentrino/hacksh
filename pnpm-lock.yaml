@@ -327,6 +327,9 @@ importers:
         specifier: ^4.0.0
         version: 4.6.7
     devDependencies:
+      '@hacksh/errors':
+        specifier: workspace:*
+        version: link:../errors
       '@hacksh/parser':
         specifier: workspace:*
         version: link:../parser
@@ -342,6 +345,9 @@ importers:
 
   packages/parser:
     dependencies:
+      '@hacksh/errors':
+        specifier: workspace:*
+        version: link:../errors
       '@hacksh/schema':
         specifier: workspace:*
         version: link:../schema
@@ -351,6 +357,9 @@ importers:
 
   packages/printer:
     dependencies:
+      '@hacksh/errors':
+        specifier: workspace:*
+        version: link:../errors
       '@hacksh/theme':
         specifier: workspace:*
         version: link:../theme
@@ -366,6 +375,9 @@ importers:
 
   packages/runtime:
     dependencies:
+      '@hacksh/errors':
+        specifier: workspace:*
+        version: link:../errors
       '@hacksh/printer':
         specifier: workspace:*
         version: link:../printer

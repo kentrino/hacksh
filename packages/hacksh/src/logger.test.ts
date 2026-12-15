@@ -1,13 +1,12 @@
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
 import { z } from "zod";
+import { getUsageCommand } from "./errors.ts";
 import {
   defineCommand,
   HackshError,
-  HackshUsageError,
   parseArgs,
   runCommand,
   runMain,
-  HackshValidationError,
   type Logger,
 } from "./index.ts";
 import {
@@ -206,9 +205,10 @@ describe("run logger", () => {
       () => undefined,
       (error: unknown) => error,
     );
-    expect(validation).toBeInstanceOf(HackshValidationError);
+    expect(validation).toBeInstanceOf(HackshError);
+    expect((validation as HackshError).detail.kind).toBe("validation");
     const outer = new Error("outer", { cause: validation });
-    (validation as HackshValidationError & { related: Error }).related = outer;
+    (validation as HackshError & { related: Error }).related = outer;
 
     const events: PrintEvent[] = [];
     await runCommand(
@@ -230,7 +230,7 @@ describe("run logger", () => {
         properties: {
           validation: {
             kind: "validation",
-            name: "HackshValidationError",
+            name: "HackshError",
             issues: [{ arg: "--count", reason: "invalid-value" }],
           },
         },
@@ -497,10 +497,11 @@ describe("run logger", () => {
     await expect(
       runCommand(command, [], { env: { MY_CLI_LOG_LEVEL: value }, onError }),
     ).resolves.toBe(2);
-    expect(onError).toHaveBeenCalledExactlyOnceWith(expect.any(HackshUsageError));
-    expect(onError.mock.calls[0]?.[0]).toMatchObject({
-      reason: "invalid-environment",
-      command,
+    expect(onError).toHaveBeenCalledExactlyOnceWith(expect.any(HackshError));
+    const reportedError = onError.mock.calls[0]?.[0] as HackshError;
+    expect(getUsageCommand(reportedError)).toBe(command);
+    expect(reportedError).toMatchObject({
+      detail: { kind: "usage", reason: "invalid-environment" },
       message: `Invalid MY_CLI_LOG_LEVEL value ${JSON.stringify(value)}; expected trace, debug, info, warning, error, fatal (or warn)`,
     });
     expect(run).not.toHaveBeenCalled();
@@ -545,8 +546,10 @@ describe("run logger", () => {
       expect(exit).toHaveBeenCalledExactlyOnceWith(2);
       expect(stdout).not.toHaveBeenCalled();
       if (withHook) {
-        expect(onError).toHaveBeenCalledExactlyOnceWith(expect.any(HackshUsageError));
-        expect(onError.mock.calls[0]?.[0]).toMatchObject({ reason: "invalid-environment" });
+        expect(onError).toHaveBeenCalledExactlyOnceWith(expect.any(HackshError));
+        expect(onError.mock.calls[0]?.[0]).toMatchObject({
+          detail: { kind: "usage", reason: "invalid-environment" },
+        });
         expect(stderr).toEqual([]);
       } else {
         expect(stderr.join("")).toContain('Invalid MY_CLI_LOG_LEVEL value "verbose"');

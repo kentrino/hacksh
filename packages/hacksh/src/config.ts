@@ -8,7 +8,7 @@ import {
   type ConfigScope,
   type LoadedConfig,
 } from "@hacksh/parser";
-import { HackshConfigError } from "./errors.ts";
+import { HackshError } from "./errors.ts";
 import { resolveAppPaths } from "./paths.ts";
 
 export { assertUniqueConfigKeys, lookupConfigValue };
@@ -83,14 +83,19 @@ async function readConfigDocument(file: string): Promise<Record<string, unknown>
     text = await readFile(file, "utf8");
   } catch (error) {
     if (isMissingFile(error)) return undefined;
-    throw new HackshConfigError(`Cannot read config file: ${file}`, { file, reason: "read" });
+    throw new HackshError(`Cannot read config file: ${file}`, {
+      kind: "config",
+      file,
+      reason: "read",
+    });
   }
 
   let value: unknown;
   try {
     value = JSON.parse(text);
   } catch (error) {
-    throw new HackshConfigError(`Invalid config file: ${file}`, {
+    throw new HackshError(`Invalid config file: ${file}`, {
+      kind: "config",
       file,
       reason: "parse",
       ...jsonLocation(text, error),
@@ -98,7 +103,8 @@ async function readConfigDocument(file: string): Promise<Record<string, unknown>
   }
 
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new HackshConfigError(`Config file must contain an object: ${file}`, {
+    throw new HackshError(`Config file must contain an object: ${file}`, {
+      kind: "config",
       file,
       reason: "invalid-shape",
     });

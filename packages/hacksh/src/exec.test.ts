@@ -8,10 +8,10 @@ import { createExec, TerminalLock, type ExecContext } from "@hacksh/runtime";
 import { summarizeError } from "./errors.ts";
 import {
   defineCommand,
-  HackshExecError,
+  HackshError,
   runCommand,
+  type ErrorDetailOf,
   type ExecResult,
-  type HackshError,
 } from "./index.ts";
 import type { ExecPrintEvent } from "./printer-api.ts";
 
@@ -24,7 +24,6 @@ function createTestExec(env?: ExecContext["env"]): ReturnType<typeof createExec>
     print: () => undefined,
     terminal: new TerminalLock(),
     signal: new AbortController().signal,
-    createError: (message, options) => new HackshExecError(message, options),
   });
 }
 
@@ -67,13 +66,16 @@ async function reported(
   return exitCode;
 }
 
-async function rejection(promise: Promise<unknown>): Promise<HackshExecError> {
+type ExecHackshError = HackshError & { detail: ErrorDetailOf<"exec"> };
+
+async function rejection(promise: Promise<unknown>): Promise<ExecHackshError> {
   const error = await promise.then(
     () => undefined,
     (caught: unknown) => caught,
   );
-  expect(error).toBeInstanceOf(HackshExecError);
-  return error as HackshExecError;
+  expect(error).toBeInstanceOf(HackshError);
+  expect((error as HackshError).detail.kind).toBe("exec");
+  return error as ExecHackshError;
 }
 
 describe("exec arguments and environment", () => {
@@ -168,12 +170,16 @@ describe("exec failures", () => {
     });
 
     const error = await rejection(exec(node, script(code)));
-    expect(error.name).toBe("HackshExecError");
+    expect(error.name).toBe("HackshError");
     expect(error.message).toContain("exit code 3");
     expect(error.message).toContain(JSON.stringify(code));
     expect(error.message).not.toContain("secret-out");
     expect(error.message).not.toContain("secret-err");
-    expect(error.result).toMatchObject({ reason: "exit-code", exitCode: 3, stdout: "secret-out" });
+    expect(error.detail.result).toMatchObject({
+      reason: "exit-code",
+      exitCode: 3,
+      stdout: "secret-out",
+    });
   });
 
   it("reports a missing executable as a spawn failure", async () => {
@@ -186,15 +192,15 @@ describe("exec failures", () => {
     const error = await rejection(exec("hacksh-missing-executable", ["a b"]));
     expect(error.message).toContain("ENOENT");
     expect(error.message).toContain('hacksh-missing-executable "a b"');
-    expect(error.result.reason).toBe("spawn");
-    if (error.result.reason === "spawn") expect(error.cause).toBe(error.result.error);
+    expect(error.detail.result.reason).toBe("spawn");
+    if (error.detail.result.reason === "spawn") expect(error.cause).toBe(error.detail.result.error);
   });
 
   it("reports a missing cwd as a spawn failure", async () => {
     const cwd = join(await temporaryDirectory(), "missing");
     const result = await exec(node, script(""), { cwd, reject: false });
     expect(result).toMatchObject({ status: "failed", reason: "spawn" });
-    expect((await rejection(exec(node, script(""), { cwd }))).result.reason).toBe("spawn");
+    expect((await rejection(exec(node, script(""), { cwd }))).detail.result.reason).toBe("spawn");
   });
 
   it.each(["SIGTERM", "SIGKILL"])(
@@ -206,7 +212,7 @@ describe("exec failures", () => {
 
       const error = await rejection(exec(node, script(code)));
       expect(error.message).toContain(signal);
-      expect(error.result).toMatchObject({ reason: "signal", signal });
+      expect(error.detail.result).toMatchObject({ reason: "signal", signal });
     },
   );
 
@@ -219,14 +225,14 @@ describe("exec failures", () => {
         ),
       ),
     );
-    expect(Object.keys(error)).not.toContain("result");
+    expect(Object.keys(error)).not.toContain("detail");
     const summary = JSON.stringify(summarizeError(error));
     expect(summary).not.toContain("leak-out");
     expect(summary).not.toContain("leak-err");
     expect(summarizeError(error)).toMatchObject({
       kind: "exec",
       reason: "exit-code",
-      name: "HackshExecError",
+      name: "HackshError",
     });
   });
 });
@@ -326,7 +332,7 @@ describe("exec termination", () => {
       exec(node, script("process.stdout.write('y'.repeat(5000))"), { maxBuffer: 10 }),
     );
     expect(error.message).toContain("10 bytes");
-    expect(error.result.stdout).toBe("y".repeat(10));
+    expect(error.detail.result.stdout).toBe("y".repeat(10));
   });
 
   it("keeps output that is exactly maxBuffer bytes", async () => {
@@ -354,7 +360,7 @@ describe("exec termination", () => {
       { signal, reject: false },
     );
     expect(result).toMatchObject({ status: "failed", reason: "aborted", stdout: "", stderr: "" });
-    expect((await rejection(exec(node, [], { signal }))).result.reason).toBe("aborted");
+    expect((await rejection(exec(node, [], { signal }))).detail.result.reason).toBe("aborted");
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(existsSync(marker)).toBe(false);
     expect(getEventListeners(signal, "abort")).toHaveLength(0);
@@ -448,7 +454,7 @@ describe("context exec", () => {
     expect(results.sort()).toEqual(["first", "second"]);
   });
 
-  it("reports a thrown HackshExecError from runCommand and resolves to 1", async () => {
+  it("reports a thrown exec HackshError from runCommand and resolves to 1", async () => {
     const command = defineCommand({
       name: "command",
       async run({ exec }) {
@@ -460,8 +466,11 @@ describe("context exec", () => {
     await expect(
       runCommand(command, [], { stderr: { write: () => undefined }, onError }),
     ).resolves.toBe(1);
-    expect(onError).toHaveBeenCalledExactlyOnceWith(expect.any(HackshExecError));
-    expect(onError.mock.calls[0]?.[0].result).toMatchObject({ reason: "exit-code", exitCode: 7 });
+    expect(onError).toHaveBeenCalledExactlyOnceWith(expect.any(HackshError));
+    expect(onError.mock.calls[0]?.[0].detail).toMatchObject({
+      kind: "exec",
+      result: { reason: "exit-code", exitCode: 7 },
+    });
   });
 
   it("terminates the child when the invocation signal aborts", async () => {
@@ -482,8 +491,8 @@ describe("context exec", () => {
     );
     setTimeout(() => invocation.abort(), 300);
     const error = await rejection(pending);
-    expect(error.result.reason).toBe("aborted");
-    expectGone(Number(error.result.stderr));
+    expect(error.detail.result.reason).toBe("aborted");
+    expectGone(Number(error.detail.result.stderr));
     expect(getEventListeners(invocation.signal, "abort")).toHaveLength(0);
     expect(getEventListeners(own.signal, "abort")).toHaveLength(0);
   });
@@ -501,7 +510,6 @@ describe("exec dry-run", () => {
       print: (event) => void (event.type === "exec" && options?.events?.push(event)),
       terminal: new TerminalLock(),
       signal: options?.signal ?? new AbortController().signal,
-      createError: (message, errorOptions) => new HackshExecError(message, errorOptions),
     });
   }
 
@@ -598,7 +606,7 @@ describe("exec dry-run", () => {
     const thrown = await rejection(
       bound(node, args, { dryRun: true, stdout: "inherit", interactive: true }),
     );
-    expect(thrown.result).toMatchObject({
+    expect(thrown.detail.result).toMatchObject({
       status: "failed",
       reason: "aborted",
       stdout: "",

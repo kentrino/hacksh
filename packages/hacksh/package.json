@@ -51,6 +51,7 @@
     "wrap-ansi": "catalog:"
   },
   "devDependencies": {
+    "@hacksh/errors": "workspace:*",
     "@hacksh/parser": "workspace:*",
     "@hacksh/printer": "workspace:*",
     "@hacksh/runtime": "workspace:*",

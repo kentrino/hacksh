@@ -60,12 +60,7 @@ import { resolveAppPaths } from "./paths.ts";
 import {
   attachUsageCommand,
   HackshError,
-  HackshExecError,
-  HackshPipeError,
-  HackshPromptError,
-  HackshStdinError,
-  HackshUsageError,
-  summarizeError,
+  setUsageCommand,
   summarizeErrors,
   summarizeUnexpectedError,
   type ValidationIssue,
@@ -276,13 +271,18 @@ function resolveCommand(root: AnyCommandDef, rawArgs: readonly string[]): Comman
   assertRootCommandTree(root);
   const route = resolveCommandRoute(root, rawArgs);
   if (route.unknownToken !== undefined) {
-    throw new HackshUsageError(`Unknown command \`${route.unknownToken}\``, {
-      command: route.command,
-      reason: "unknown-command",
-      commandPath: route.commandPath,
-      token: route.unknownToken,
-      candidates: visibleCommandKeys(route.command),
-    });
+    throw setUsageCommand(
+      new HackshError(`Unknown command \`${route.unknownToken}\``, {
+        kind: "usage",
+        reason: "unknown-command",
+        route: {
+          commandPath: route.commandPath,
+          token: route.unknownToken,
+          candidates: visibleCommandKeys(route.command),
+        },
+      }),
+      route.command,
+    );
   }
   assertUniqueEnvNames(
     route.segments.map(({ command }, index) => ({
@@ -357,12 +357,17 @@ async function executeCommand<Data>(
     parsed = await parseSegment(resolved, resolved.commandPath);
   }
   if (!resolved.command.run) {
-    throw new HackshUsageError("No command specified", {
-      command: resolved.command,
-      reason: "missing-command",
-      commandPath: resolved.commandPath,
-      candidates: visibleCommandKeys(resolved.command),
-    });
+    throw setUsageCommand(
+      new HackshError("No command specified", {
+        kind: "usage",
+        reason: "missing-command",
+        route: {
+          commandPath: resolved.commandPath,
+          candidates: visibleCommandKeys(resolved.command),
+        },
+      }),
+      resolved.command,
+    );
   }
   signal.throwIfAborted();
   const commandPath = [...resolved.commandPath];
@@ -380,9 +385,7 @@ async function executeCommand<Data>(
   // A pipe command without declared input never touches stdin.
   const stdin =
     contract === undefined || contract.input !== undefined
-      ? createStdin(output.input, output.terminal, commandSignal, {
-          createError: (message, options) => new HackshStdinError(message, options),
-        })
+      ? createStdin(output.input, output.terminal, commandSignal)
       : undefined;
   const execContext: ExecContext = {
     env,
@@ -393,7 +396,6 @@ async function executeCommand<Data>(
     ...(stdin === undefined ? {} : { blocksInheritedStdin: () => stdin.blocksInheritedStdin }),
     ...(contract?.output === undefined ? {} : { blocksInheritedStdout: () => true }),
     signal: commandSignal,
-    createError: (message, options) => new HackshExecError(message, options),
   };
   const base = createBaseContext({
     root,
@@ -437,8 +439,6 @@ async function executeCommand<Data>(
           print: (event) => output.printChecked(event),
           terminal: output.terminal,
           signal,
-          createError: (message, options) => new HackshPromptError(message, options),
-          isPromptError: (error) => error instanceof HackshPromptError,
         }),
       stdin: stdin!,
     });
@@ -461,7 +461,7 @@ async function executeCommand<Data>(
   try {
     result = await runWithExecContext(execContext, invoke);
   } catch (error) {
-    if (error instanceof HackshUsageError) {
+    if (error instanceof HackshError) {
       attachUsageCommand(error, resolved.command, resolved.commandPath);
     }
     throw error;
@@ -563,7 +563,7 @@ export type ExitCodeCategory = "usage" | "stdin" | "pipe" | "error" | "unexpecte
 
 /**
  * Exit codes by error category for one invocation. Each value must be an integer from 0 to 255.
- * `HackshExitError`, a cancelled prompt (130), and signal interruption are never remapped.
+ * `exit` errors (`detail.kind === "exit"`), a cancelled prompt (130), and signal interruption are never remapped.
  */
 export type ExitCodeOverrides = Partial<Record<ExitCodeCategory, number>>;
 
@@ -814,7 +814,6 @@ function prepareOutput(
             signal,
             mode.color.stderr,
             logLevel === undefined,
-            summarizeError,
             env,
           );
           primary = filterLogPrinter(interactivePrinter, logLevel ?? "trace");
@@ -890,7 +889,7 @@ async function handleCommandError(
   invocation: Pick<Invocation<unknown>, "onError" | "exitCodes">,
 ): Promise<CommandOutcome> {
   // A downstream reader that went away is not reported.
-  const disconnected = error instanceof HackshPipeError && error.reason === "disconnected";
+  const disconnected = error.detail.kind === "pipe" && error.detail.reason === "disconnected";
   if (!disconnected) {
     if (invocation.onError) await invocation.onError(error);
     else await reportCommandError(error, printer, root);

@@ -4,25 +4,11 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { describe, expect, expectTypeOf, it } from "vite-plus/test";
 import { createPrintQueue } from "@hacksh/printer";
-import {
-  PromptController as RuntimePromptController,
-  TerminalLock,
-  type PromptControllerOptions,
-} from "@hacksh/runtime";
-import { HackshPromptError, summarizeError, type HackshError } from "./errors.ts";
+import { PromptController, TerminalLock } from "@hacksh/runtime";
+import { HackshError, summarizeError } from "./errors.ts";
 import type { PrintEvent } from "./printer-api.ts";
 import { defineCommand } from "./command.ts";
 import { runCommand } from "./run.ts";
-
-class PromptController extends RuntimePromptController {
-  constructor(options: PromptControllerOptions) {
-    super({
-      createError: (message, errorOptions) => new HackshPromptError(message, errorOptions),
-      isPromptError: (error) => error instanceof HackshPromptError,
-      ...options,
-    });
-  }
-}
 
 /** Run with `onError` and reject with the reported `HackshError`, so assertions can read it. */
 async function reported(
@@ -271,10 +257,13 @@ describe("interactive prompts", () => {
       }),
     );
     await expect(result).rejects.toMatchObject({
-      name: "HackshPromptError",
-      reason: "non-interactive",
-      nonInteractiveReason: "ci",
-      prompt: { kind: "confirm", message: "Continue?" },
+      name: "HackshError",
+      detail: {
+        kind: "prompt",
+        reason: "non-interactive",
+        nonInteractiveReason: "ci",
+        prompt: { kind: "confirm", message: "Continue?" },
+      },
     });
     expect(input.rawModes).toEqual([]);
   });
@@ -309,8 +298,10 @@ describe("interactive prompts", () => {
           onError,
         }),
       ).catch((caught: unknown) => caught);
-      expect(error).toBeInstanceOf(HackshPromptError);
-      expect(error).toMatchObject({ reason: "non-interactive", nonInteractiveReason });
+      expect(error).toBeInstanceOf(HackshError);
+      expect(error).toMatchObject({
+        detail: { kind: "prompt", reason: "non-interactive", nonInteractiveReason },
+      });
       expect((error as Error).message).toBe(`Cannot request text input ${cause}: Name`);
       expect(summarizeError(error)).toMatchObject({ kind: "prompt", nonInteractiveReason });
     },
@@ -364,7 +355,7 @@ describe("interactive prompts", () => {
       );
       await turn();
       input.write(sequence);
-      await expect(result).rejects.toMatchObject({ reason });
+      await expect(result).rejects.toMatchObject({ detail: { kind: "prompt", reason } });
       expect(input.isRaw).toBe(false);
       expect(input.listenerCount("keypress")).toBe(0);
       expect(events.at(-1)).toMatchObject({ type: "prompt", prompt: { status: "closed" } });
@@ -399,8 +390,8 @@ describe("interactive prompts", () => {
     controller.abort(reason);
 
     await expect(result).rejects.toMatchObject({
-      name: "HackshPromptError",
-      reason: "aborted",
+      name: "HackshError",
+      detail: { kind: "prompt", reason: "aborted" },
       cause: reason,
     });
     expect(input.rawModes).toEqual([true, false]);
@@ -435,7 +426,10 @@ describe("interactive prompts", () => {
       ),
     );
 
-    await expect(result).rejects.toMatchObject({ reason: "aborted", cause: reason });
+    await expect(result).rejects.toMatchObject({
+      detail: { kind: "prompt", reason: "aborted" },
+      cause: reason,
+    });
     expect(input.rawModes).toEqual([]);
     expect(events).toEqual([]);
   });
@@ -447,7 +441,7 @@ describe("interactive prompts", () => {
       name: "command",
       async run({ logger, prompt }) {
         await prompt.text({ message: "Cancel me" }).catch((error: unknown) => {
-          expect(error).toMatchObject({ reason: "cancelled" });
+          expect(error).toMatchObject({ detail: { kind: "prompt", reason: "cancelled" } });
         });
         logger.info("first log");
         logger.info("second log");
@@ -480,8 +474,11 @@ describe("interactive prompts", () => {
     });
     const first = prompt.text({ message: "First" });
     await expect(prompt.confirm({ message: "Second" })).rejects.toMatchObject({
-      reason: "overlapping",
-      prompt: { kind: "confirm", message: "Second" },
+      detail: {
+        kind: "prompt",
+        reason: "overlapping",
+        prompt: { kind: "confirm", message: "Second" },
+      },
     });
     input.write("ok\r");
     await expect(first).resolves.toBe("ok");
@@ -501,14 +498,14 @@ describe("interactive prompts", () => {
       signal: new AbortController().signal,
     });
     await expect(prompt.select({ message: "Empty", options: [] })).rejects.toMatchObject({
-      reason: "invalid-options",
+      detail: { kind: "prompt", reason: "invalid-options" },
     });
     await expect(
       prompt.select({
         message: "Duplicate",
         options: [{ value: "same" }, { value: "same" }],
       }),
-    ).rejects.toMatchObject({ reason: "invalid-options" });
+    ).rejects.toMatchObject({ detail: { kind: "prompt", reason: "invalid-options" } });
 
     const brokenPrinter = new PromptController({
       interactive: true,
@@ -518,7 +515,7 @@ describe("interactive prompts", () => {
       signal: new AbortController().signal,
     });
     await expect(brokenPrinter.text({ message: "Value" })).rejects.toMatchObject({
-      reason: "printer-error",
+      detail: { kind: "prompt", reason: "printer-error" },
       cause: expect.objectContaining({ message: "write failed" }),
     });
     expect(input.rawModes).toEqual([true, false]);
@@ -527,7 +524,7 @@ describe("interactive prompts", () => {
     await turn();
     input.emit("error", new Error("read failed"));
     await expect(inputFailure).rejects.toMatchObject({
-      reason: "input-error",
+      detail: { kind: "prompt", reason: "input-error" },
       cause: expect.objectContaining({ message: "read failed" }),
     });
     expect(input.isRaw).toBe(false);
@@ -543,7 +540,7 @@ describe("interactive prompts", () => {
       signal: new AbortController().signal,
     });
     await expect(prompt.text({ message: "Value" })).rejects.toMatchObject({
-      reason: "input-error",
+      detail: { kind: "prompt", reason: "input-error" },
       message: "Interactive input is not a readable stream",
     });
   });
@@ -564,7 +561,9 @@ describe("interactive prompts", () => {
     const result = prompt.confirm({ message: "Continue?" });
     await turn();
     input.write("y");
-    await expect(result).rejects.toMatchObject({ reason: "printer-error" });
+    await expect(result).rejects.toMatchObject({
+      detail: { kind: "prompt", reason: "printer-error" },
+    });
     expect(input.isRaw).toBe(false);
     expect(input.listenerCount("keypress")).toBe(0);
   });
@@ -590,7 +589,10 @@ describe("interactive prompts", () => {
         },
       ),
     );
-    await expect(result).rejects.toMatchObject({ reason: "printer-error", cause: failure });
+    await expect(result).rejects.toMatchObject({
+      detail: { kind: "prompt", reason: "printer-error" },
+      cause: failure,
+    });
     expect(input.isRaw).toBe(false);
   });
 
@@ -613,7 +615,10 @@ describe("interactive prompts", () => {
     await turn();
     input.write("a");
 
-    await expect(result).rejects.toMatchObject({ reason: "printer-error", cause: failure });
+    await expect(result).rejects.toMatchObject({
+      detail: { kind: "prompt", reason: "printer-error" },
+      cause: failure,
+    });
     expect(states).toEqual(["active", "active", "closed"]);
     expect(input.isRaw).toBe(false);
   });
@@ -786,8 +791,11 @@ describe("autocomplete prompts", () => {
     await turn();
     input.write(sequence);
     await expect(result).rejects.toMatchObject({
-      reason,
-      prompt: { kind: "autocomplete", message: "Value", choices: ["one"] },
+      detail: {
+        kind: "prompt",
+        reason,
+        prompt: { kind: "autocomplete", message: "Value", choices: ["one"] },
+      },
     });
     expect(input.rawModes).toEqual([true, false]);
     expect(input.listenerCount("data")).toBe(0);
@@ -816,8 +824,11 @@ describe("autocomplete prompts", () => {
       });
       const result = prompt.autocomplete({ message: "Value", options: [{ value: "one" }] });
       const rejection = expect(result).rejects.toMatchObject({
-        reason: failure === "pre-aborted" ? "aborted" : failure,
-        prompt: { kind: "autocomplete", message: "Value", choices: ["one"] },
+        detail: {
+          kind: "prompt",
+          reason: failure === "pre-aborted" ? "aborted" : failure,
+          prompt: { kind: "autocomplete", message: "Value", choices: ["one"] },
+        },
         ...(failure === "non-interactive" ? {} : { cause }),
       });
       if (failure === "aborted" || failure === "input-error") {
@@ -868,7 +879,10 @@ describe("autocomplete prompts", () => {
       const result = prompt.autocomplete({ message: "Value", options: [{ value: "one" }] });
       await turn();
       input.write(stage === "redraw" ? "o" : "\u001b[B\r");
-      await expect(result).rejects.toMatchObject({ reason: "printer-error", cause });
+      await expect(result).rejects.toMatchObject({
+        detail: { kind: "prompt", reason: "printer-error" },
+        cause,
+      });
       expect(events.at(-1)).toMatchObject({ prompt: { status: "closed" } });
       expect(input.rawModes).toEqual([true, false]);
       expect(input.listenerCount("data")).toBe(0);
@@ -887,7 +901,7 @@ describe("autocomplete prompts", () => {
     });
     const result = prompt.autocomplete({ message: "Value", options: [{ value: "one" }] });
     await expect(prompt.text({ message: "Overlap" })).rejects.toMatchObject({
-      reason: "overlapping",
+      detail: { kind: "prompt", reason: "overlapping" },
     });
     input.write("\u001b[B\rnext\r");
     await expect(result).resolves.toBe("one");
@@ -917,7 +931,9 @@ describe("autocomplete prompts", () => {
     });
     await expect(
       prompt.autocomplete(options as Parameters<typeof prompt.autocomplete>[0]),
-    ).rejects.toMatchObject({ reason: "invalid-options", prompt: { kind: "autocomplete" } });
+    ).rejects.toMatchObject({
+      detail: { kind: "prompt", reason: "invalid-options", prompt: { kind: "autocomplete" } },
+    });
     expect(input.rawModes).toEqual([]);
     expect(events).toEqual([]);
   });
@@ -1037,9 +1053,12 @@ describe.each(["select", "autocomplete"] as const)("%s sorting", (kind) => {
       sortBy,
     } as unknown as Parameters<typeof prompt.select>[0];
     await expect(prompt[kind](options)).rejects.toMatchObject({
-      name: "HackshPromptError",
-      reason: "invalid-options",
-      prompt: { kind, message: "Invalid sorting" },
+      name: "HackshError",
+      detail: {
+        kind: "prompt",
+        reason: "invalid-options",
+        prompt: { kind, message: "Invalid sorting" },
+      },
     });
     expect(events).toEqual([]);
     expect(input.rawModes).toEqual([]);
@@ -1072,10 +1091,13 @@ describe.each(["select", "autocomplete"] as const)("%s sorting", (kind) => {
         },
       }),
     ).rejects.toMatchObject({
-      name: "HackshPromptError",
-      reason: "input-error",
+      name: "HackshError",
+      detail: {
+        kind: "prompt",
+        reason: "input-error",
+        prompt: { kind, message: "Broken sorting" },
+      },
       cause,
-      prompt: { kind, message: "Broken sorting" },
     });
     expect(events).toEqual([]);
     expect(input.rawModes).toEqual([]);
@@ -1182,15 +1204,19 @@ it("filters sorted autocomplete choices without reevaluating keys as the query c
   expect([...calls].sort()).toEqual(["early", "late", "other"]);
 });
 
-it("HackshPromptError exposes stable prompt details", () => {
-  const error = new HackshPromptError("Input required", {
+it("prompt HackshError exposes stable prompt details", () => {
+  const error = new HackshError("Input required", {
+    kind: "prompt",
     reason: "non-interactive",
     prompt: { kind: "select", message: "Environment", choices: ["staging", "production"] },
   });
   expect(error).toMatchObject({
-    name: "HackshPromptError",
-    reason: "non-interactive",
-    prompt: { kind: "select", message: "Environment", choices: ["staging", "production"] },
+    name: "HackshError",
+    detail: {
+      kind: "prompt",
+      reason: "non-interactive",
+      prompt: { kind: "select", message: "Environment", choices: ["staging", "production"] },
+    },
   });
 });
 

@@ -4,11 +4,6 @@ import {
   defineCommand,
   defineCommandWith,
   HackshError,
-  HackshExecError,
-  HackshExitError,
-  HackshPromptError,
-  HackshUsageError,
-  HackshValidationError,
   type ExecCommand,
   type ExecResult,
   type ExecSuccess,
@@ -67,7 +62,8 @@ describe("runTestCommand", () => {
     );
 
     expect(result.exitCode).toBe(2);
-    expect(result.error).toBeInstanceOf(HackshValidationError);
+    expect(result.error).toBeInstanceOf(HackshError);
+    expect(result.error?.detail.kind).toBe("validation");
     expect(result.error?.message).toContain("--name");
     expect(result.events.map((event) => event.type)).toEqual(["error", "usage"]);
   });
@@ -79,14 +75,15 @@ describe("runTestCommand", () => {
     );
 
     expect(result.exitCode).toBe(2);
-    expect(result.error).toBeInstanceOf(HackshUsageError);
+    expect(result.error).toBeInstanceOf(HackshError);
+    expect(result.error?.detail.kind).toBe("usage");
     expect(result.error).toMatchObject({ message: "Unknown command `missing`" });
     expect(result.events.map((event) => event.type)).toEqual(["error", "usage"]);
     const usage = result.events[1];
     expect(usage).toMatchObject({ type: "usage", stream: "stderr" });
   });
 
-  it("reports a thrown HackshError and preserves HackshExitError status", async () => {
+  it("reports a thrown HackshError and preserves exit detail status", async () => {
     const failure = new HackshError("boom");
     const failed = await runTestCommand(
       defineCommand({
@@ -105,32 +102,35 @@ describe("runTestCommand", () => {
       defineCommand({
         name: "command",
         run() {
-          throw new HackshExitError(4, "lint failed");
+          throw new HackshError("lint failed", { kind: "exit", exitCode: 4 });
         },
       }),
       [],
     );
     expect(exited.exitCode).toBe(4);
-    expect(exited.error).toBeInstanceOf(HackshExitError);
+    expect(exited.error).toBeInstanceOf(HackshError);
+    expect(exited.error?.detail).toEqual({ kind: "exit", exitCode: 4 });
     expect(exited.events).toMatchObject([{ type: "error", error: { message: "lint failed" } }]);
 
     const silent = await runTestCommand(
       defineCommand({
         name: "command",
         run() {
-          throw new HackshExitError(2);
+          throw new HackshError("", { kind: "exit", exitCode: 2 });
         },
       }),
       [],
     );
     expect(silent).toMatchObject({ exitCode: 2, events: [] });
-    expect(silent.error).toBeInstanceOf(HackshExitError);
+    expect(silent.error).toBeInstanceOf(HackshError);
+    expect(silent.error?.detail).toEqual({ kind: "exit", exitCode: 2 });
 
     const cancelled = await runTestCommand(
       defineCommand({
         name: "command",
         run() {
-          throw new HackshPromptError("cancelled", {
+          throw new HackshError("cancelled", {
+            kind: "prompt",
             reason: "cancelled",
             prompt: { kind: "text", message: "Name" },
           });
@@ -139,11 +139,12 @@ describe("runTestCommand", () => {
       [],
     );
     expect(cancelled.exitCode).toBe(130);
-    expect(cancelled.error).toBeInstanceOf(HackshPromptError);
+    expect(cancelled.error).toBeInstanceOf(HackshError);
+    expect(cancelled.error?.detail.kind).toBe("prompt");
   });
 
   it("passes a HackshError to onError instead of recording an error event", async () => {
-    const failure = new HackshExitError(5, "lint failed");
+    const failure = new HackshError("lint failed", { kind: "exit", exitCode: 5 });
     const reported: unknown[] = [];
     const result = await runTestCommand(
       defineCommand({
@@ -379,7 +380,7 @@ describe("stubbed prompt and exec", () => {
     expect(exec.calls).toEqual([]);
   });
 
-  it("turns a rejected command into HackshExecError and runs an inherited stream", async () => {
+  it("turns a rejected command into HackshError with exec detail and runs an inherited stream", async () => {
     let ran = false;
     const exec = createStubExec((call) => {
       ran = true;
@@ -396,8 +397,9 @@ describe("stubbed prompt and exec", () => {
       { exec },
     );
     expect(rejected.exitCode).toBe(1);
-    expect(rejected.error).toBeInstanceOf(HackshExecError);
-    expect(rejected.error).toMatchObject({
+    expect(rejected.error).toBeInstanceOf(HackshError);
+    expect(rejected.error?.detail).toMatchObject({
+      kind: "exec",
       result: { reason: "exit-code", exitCode: 3, stdout: "no", stderr: "bad" },
     });
 
@@ -440,7 +442,7 @@ describe("stub setup failures", () => {
     );
 
     expect(error).toBeInstanceOf(Error);
-    expect(error).not.toBeInstanceOf(HackshExecError);
+    expect(error).not.toBeInstanceOf(HackshError);
     expect(error).toMatchObject({ message: "Unexpected command: git status" });
     expect(exec.calls).toEqual([
       { command: { file: "git", args: ["status"], cwd: undefined }, options: undefined },

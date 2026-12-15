@@ -4,7 +4,7 @@ import * as mini from "zod/mini";
 import {
   defineCommand,
   describeCommandTree,
-  HackshValidationError,
+  HackshError,
   renderUsage,
   summarizeUsage,
   type ValidationIssue,
@@ -150,9 +150,12 @@ describe("argument parsing and validation", () => {
     const error = await parseCommandArgs(variadic, ["x", "1", "bad", "0"]).catch(
       (caught: unknown) => caught,
     );
-    expect(error).toBeInstanceOf(HackshValidationError);
-    expect((error as HackshValidationError).issues).toHaveLength(3);
-    expect((error as HackshValidationError).issues).toEqual(
+    expect(error).toBeInstanceOf(HackshError);
+    const detail = (error as HackshError).detail;
+    expect(detail.kind).toBe("validation");
+    if (detail.kind !== "validation") return;
+    expect(detail.issues).toHaveLength(3);
+    expect(detail.issues).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           arg: "<COUNT>",
@@ -177,10 +180,10 @@ describe("argument parsing and validation", () => {
     const error = await parseCommandArgs(untitled, ["a", "x", "y"]).catch(
       (caught: unknown) => caught,
     );
-    expect((error as HackshValidationError).issues.map(({ arg }) => arg).sort()).toEqual([
-      "<ARG2>",
-      "<ARGS...>",
-    ]);
+    expect(error).toBeInstanceOf(HackshError);
+    const detail = (error as HackshError).detail;
+    if (detail.kind !== "validation") throw new Error("Expected validation detail");
+    expect(detail.issues.map(({ arg }) => arg).sort()).toEqual(["<ARG2>", "<ARGS...>"]);
   });
 
   it("supports zod/mini variadic arrays", async () => {
@@ -251,16 +254,22 @@ describe("argument parsing and validation", () => {
       args: { execute: false },
     });
     await expect(parseCommandArgs(flags, ["--execute=no"])).rejects.toMatchObject({
-      issues: [expect.objectContaining({ arg: "--execute" })],
+      detail: {
+        kind: "validation",
+        issues: [expect.objectContaining({ arg: "--execute" })],
+      },
     });
     for (const value of ["false", "true", "no", ""]) {
       await expect(parseCommandArgs(flags, [`--no-execute=${value}`])).rejects.toMatchObject({
-        issues: [
-          expect.objectContaining({
-            arg: "--no-execute",
-            message: "does not accept a value",
-          }),
-        ],
+        detail: {
+          kind: "validation",
+          issues: [
+            expect.objectContaining({
+              arg: "--no-execute",
+              message: "does not accept a value",
+            }),
+          ],
+        },
       });
     }
   });
@@ -273,18 +282,27 @@ describe("argument parsing and validation", () => {
       }),
     });
     await expect(parseCommandArgs(flags, ["--caught=no"])).rejects.toMatchObject({
-      issues: [{ arg: "--caught", message: "expects true, false, 1, 0" }],
+      detail: {
+        kind: "validation",
+        issues: [{ arg: "--caught", message: "expects true, false, 1, 0" }],
+      },
     });
     await expect(parseCommandArgs(flags, ["--no-caught=false"])).rejects.toMatchObject({
-      issues: [{ arg: "--no-caught", message: "does not accept a value" }],
+      detail: {
+        kind: "validation",
+        issues: [{ arg: "--no-caught", message: "does not accept a value" }],
+      },
     });
     await expect(
       parseCommandArgs(flags, ["--enabled=no", "--enabled", "--no-caught=", "--caught"]),
     ).rejects.toMatchObject({
-      issues: [
-        { arg: "--enabled", message: "expects true, false, 1, 0" },
-        { arg: "--no-caught", message: "does not accept a value" },
-      ],
+      detail: {
+        kind: "validation",
+        issues: [
+          { arg: "--enabled", message: "expects true, false, 1, 0" },
+          { arg: "--no-caught", message: "does not accept a value" },
+        ],
+      },
     });
   });
 
@@ -292,10 +310,14 @@ describe("argument parsing and validation", () => {
     const error = await parseCommandArgs(command, ["--repo", "--dry-run", "one"]).catch(
       (caught: unknown) => caught,
     );
-    expect(error).toMatchObject({ issues: [{ arg: "--repo", message: "requires a value" }] });
-    expect((error as HackshValidationError).issues[0]).not.toHaveProperty("zod");
+    expect(error).toMatchObject({
+      detail: { kind: "validation", issues: [{ arg: "--repo", message: "requires a value" }] },
+    });
+    const detail = (error as HackshError).detail;
+    if (detail.kind !== "validation") throw new Error("Expected validation detail");
+    expect(detail.issues[0]).not.toHaveProperty("zod");
     await expect(parseCommandArgs(command, ["--repo"])).rejects.toMatchObject({
-      issues: [{ arg: "--repo", message: "requires a value" }],
+      detail: { kind: "validation", issues: [{ arg: "--repo", message: "requires a value" }] },
     });
   });
 
@@ -318,11 +340,14 @@ describe("argument parsing and validation", () => {
     const error = await parseCommandArgs(validated, ["--repo", "bad", "0"]).catch(
       (caught: unknown) => caught,
     );
-    expect(error).toBeInstanceOf(HackshValidationError);
-    expect((error as HackshValidationError).issues).toEqual([
-      expect.objectContaining({ arg: "--repo" }),
-      expect.objectContaining({ arg: "<PR>", message: "must be positive" }),
-    ]);
+    expect(error).toBeInstanceOf(HackshError);
+    expect((error as HackshError).detail).toMatchObject({
+      kind: "validation",
+      issues: [
+        expect.objectContaining({ arg: "--repo" }),
+        expect.objectContaining({ arg: "<PR>", message: "must be positive" }),
+      ],
+    });
   });
 
   it("returns mutable schema output with defaults and transformations", async () => {
@@ -390,26 +415,32 @@ describe("argument parsing and validation", () => {
       [],
     ).catch((caught: unknown) => caught);
     expect(required).toMatchObject({
-      issues: [{ arg: "--tag", reason: "missing-argument", option: "tag" }],
+      detail: {
+        kind: "validation",
+        issues: [{ arg: "--tag", reason: "missing-argument", option: "tag" }],
+      },
     });
 
     const element = await parseCommandArgs(command, ["--plain", "1", "--plain", "no"]).catch(
       (caught: unknown) => caught,
     );
     expect(element).toMatchObject({
-      issues: [
-        expect.objectContaining({
-          arg: "--plain (1st value)",
-          reason: "invalid-value",
-          zod: expect.objectContaining({ path: ["plain", 0] }),
-        }),
-        expect.objectContaining({
-          arg: "--plain (2nd value)",
-          reason: "invalid-value",
-          option: "plain",
-          zod: expect.objectContaining({ path: ["plain", 1] }),
-        }),
-      ],
+      detail: {
+        kind: "validation",
+        issues: [
+          expect.objectContaining({
+            arg: "--plain (1st value)",
+            reason: "invalid-value",
+            zod: expect.objectContaining({ path: ["plain", 0] }),
+          }),
+          expect.objectContaining({
+            arg: "--plain (2nd value)",
+            reason: "invalid-value",
+            option: "plain",
+            zod: expect.objectContaining({ path: ["plain", 1] }),
+          }),
+        ],
+      },
     });
   });
 
@@ -471,11 +502,13 @@ describe("argument parsing and validation", () => {
       "--scaled",
       '{"a":1}',
     ]).catch((caught: unknown) => caught);
-    expect(invalid).toBeInstanceOf(HackshValidationError);
-    const invalidError = invalid as HackshValidationError;
+    expect(invalid).toBeInstanceOf(HackshError);
+    const invalidError = invalid as HackshError;
     expect(invalidError.message).toContain("--filter: expects a JSON object");
     expect(invalidError.message).toContain("--filter: cannot be specified more than once");
-    expect(invalidError.issues).toEqual([
+    expect(invalidError.detail.kind).toBe("validation");
+    if (invalidError.detail.kind !== "validation") return;
+    expect(invalidError.detail.issues).toEqual([
       expect.objectContaining({ arg: "--filter", reason: "invalid-json", option: "filter" }),
       expect.objectContaining({
         arg: "--filter",
@@ -488,31 +521,37 @@ describe("argument parsing and validation", () => {
         message: "expects a JSON object",
       }),
     ]);
-    expect(invalidError.issues[0]).not.toHaveProperty("zod");
+    expect(invalidError.detail.issues[0]).not.toHaveProperty("zod");
 
     const duplicate = await parseCommandArgs(
       defineCommand({ args: z.object({ filter: z.object({ env: z.string() }) }) }),
       ["--filter", '{"env":"prod"}', "--filter", '{"env":"dev"}', "--filter", '{"env":"stage"}'],
     ).catch((caught: unknown) => caught);
-    expect(duplicate).toBeInstanceOf(HackshValidationError);
-    expect((duplicate as HackshValidationError).message).toContain(
+    expect(duplicate).toBeInstanceOf(HackshError);
+    expect((duplicate as HackshError).message).toContain(
       "--filter: cannot be specified more than once",
     );
-    expect((duplicate as HackshValidationError).issues).toEqual([
-      expect.objectContaining({
-        arg: "--filter",
-        message: "cannot be specified more than once",
-        reason: "duplicate-option",
-        option: "filter",
-      }),
-    ]);
+    expect((duplicate as HackshError).detail).toMatchObject({
+      kind: "validation",
+      issues: [
+        expect.objectContaining({
+          arg: "--filter",
+          message: "cannot be specified more than once",
+          reason: "duplicate-option",
+          option: "filter",
+        }),
+      ],
+    });
 
     const missing = await parseCommandArgs(
       defineCommand({ args: z.object({ filter: z.object({ env: z.string() }) }) }),
       [],
     ).catch((caught: unknown) => caught);
     expect(missing).toMatchObject({
-      issues: [{ arg: "--filter", reason: "missing-argument", option: "filter" }],
+      detail: {
+        kind: "validation",
+        issues: [{ arg: "--filter", reason: "missing-argument", option: "filter" }],
+      },
     });
   });
 
@@ -532,21 +571,24 @@ describe("argument parsing and validation", () => {
     await expect(
       parseCommandArgs(command, ["--note", "a", "--note", "b", "--payload", "{}"]),
     ).rejects.toMatchObject({
-      issues: [
-        {
-          arg: "--note",
-          message: "cannot be specified more than once",
-          reason: "duplicate-option",
-          option: "note",
-        },
-      ],
+      detail: {
+        kind: "validation",
+        issues: [
+          {
+            arg: "--note",
+            message: "cannot be specified more than once",
+            reason: "duplicate-option",
+            option: "note",
+          },
+        ],
+      },
     });
     const failed = await parseCommandArgs(command, ["--note", "a", "--payload", "a,b"]).catch(
       (caught: unknown) => caught,
     );
     expect(failed).toBeInstanceOf(SyntaxError);
     expect((failed as SyntaxError).message).toContain("a,b");
-    expect(failed).not.toBeInstanceOf(HackshValidationError);
+    expect(failed).not.toBeInstanceOf(HackshError);
   });
 
   it("describes repeatable and JSON options in help and the command tree", () => {
@@ -675,13 +717,16 @@ describe("argument parsing and validation", () => {
     ]).flat();
     const error = await parseCommandArgs(command, argv).catch((caught: unknown) => caught);
     expect(error).toMatchObject({
-      issues: [
-        {
-          arg: "--n (11th value)",
-          reason: "invalid-value",
-          zod: expect.objectContaining({ path: ["n", 10] }),
-        },
-      ],
+      detail: {
+        kind: "validation",
+        issues: [
+          {
+            arg: "--n (11th value)",
+            reason: "invalid-value",
+            zod: expect.objectContaining({ path: ["n", 10] }),
+          },
+        ],
+      },
     });
   });
 
@@ -748,8 +793,8 @@ describe("non-repeatable options given more than once", () => {
     const result = await runTestCommand(cli, argv);
     if ("issues" in expected) {
       expect(result.exitCode).toBe(2);
-      expect(result.error).toBeInstanceOf(HackshValidationError);
-      expect((result.error as HackshValidationError).issues).toEqual(expected.issues);
+      expect(result.error).toBeInstanceOf(HackshError);
+      expect(result.error?.detail).toMatchObject({ kind: "validation", issues: expected.issues });
       expect(seen).toEqual([]);
     } else {
       expect(result.error).toBeUndefined();
@@ -854,9 +899,12 @@ describe("non-repeatable options given more than once", () => {
       args: z.object({ name: z.string(), positionals: z.tuple([z.string()]) }),
     });
     await expect(parseCommandArgs(command, ["--name", "--name", "b"])).rejects.toMatchObject({
-      issues: [
-        { arg: "--name", message: "requires a value", reason: "missing-value", option: "name" },
-      ],
+      detail: {
+        kind: "validation",
+        issues: [
+          { arg: "--name", message: "requires a value", reason: "missing-value", option: "name" },
+        ],
+      },
     });
   });
 
@@ -874,7 +922,11 @@ describe("non-repeatable options given more than once", () => {
   it("keeps secret values out of duplicate issues", async () => {
     const result = await runTestCommand(cli, ["--token", "secret-a", "--token", "secret-b"]);
     expect(result.exitCode).toBe(2);
-    expect((result.error as HackshValidationError).issues).toEqual([duplicate("token")]);
+    expect(result.error).toBeInstanceOf(HackshError);
+    expect(result.error?.detail).toMatchObject({
+      kind: "validation",
+      issues: [duplicate("token")],
+    });
     const serialized = JSON.stringify([result.error?.message, result.events]);
     expect(serialized).not.toContain("secret-a");
     expect(serialized).not.toContain("secret-b");

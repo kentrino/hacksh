@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
 import { z } from "zod";
 import { reportCommandError } from "./command-error.ts";
+import { getUsageCommand, setUsageCommand } from "./errors.ts";
 import {
   defineCommand,
   defineCommandWith,
@@ -11,12 +12,6 @@ import {
   runCommand,
   runMain,
   HackshError,
-  HackshExitError,
-  HackshPipeError,
-  HackshPromptError,
-  HackshStdinError,
-  HackshUsageError,
-  HackshValidationError,
   explainCommand,
   type ExitCodeCategory,
   type ExitCodeOverrides,
@@ -128,11 +123,14 @@ describe("command routing", () => {
     await expect(runCommand(root, ["child"], { printer, onError })).resolves.toBe(2);
     expect(events).toEqual([]);
     expect(onError).toHaveBeenCalledTimes(2);
+    expect(onError.mock.calls[0]?.[0]).toBeInstanceOf(HackshError);
+    expect(getUsageCommand(onError.mock.calls[0]?.[0] as HackshError)).toBe(root);
     expect(onError.mock.calls[0]?.[0]).toMatchObject({
       message: "Unknown command `unknown`",
-      command: root,
+      detail: { kind: "usage", reason: "unknown-command" },
     });
-    expect(onError.mock.calls[1]?.[0]).toBeInstanceOf(HackshUsageError);
+    expect(onError.mock.calls[1]?.[0]).toBeInstanceOf(HackshError);
+    expect(onError.mock.calls[1]?.[0]).toMatchObject({ detail: { kind: "usage" } });
   });
 
   it("provides the original selected command and inferred schema on command", async () => {
@@ -508,10 +506,14 @@ describe("help and version", () => {
     await expect(runCommand(root, ["--enabled=no", "child"], { onError })).resolves.toBe(2);
     await expect(runCommand(root, ["child", "--child-flag=no"], { onError })).resolves.toBe(2);
     await expect(runCommand(root, ["child", "--enabled=no"], { onError })).resolves.toBe(2);
-    expect(onError.mock.calls.map(([error]) => error)).toMatchObject([
-      { issues: [{ arg: "--enabled", message: "expects true, false, 1, 0" }] },
-      { issues: [{ arg: "--child-flag", message: "expects true, false, 1, 0" }] },
+    expect(onError.mock.calls.map(([error]) => (error as HackshError).detail)).toMatchObject([
+      { kind: "validation", issues: [{ arg: "--enabled", message: "expects true, false, 1, 0" }] },
       {
+        kind: "validation",
+        issues: [{ arg: "--child-flag", message: "expects true, false, 1, 0" }],
+      },
+      {
+        kind: "validation",
         route: { commandPath: [] },
         issues: [{ arg: "--enabled", message: "expects true, false, 1, 0" }],
       },
@@ -609,10 +611,13 @@ describe("help and version", () => {
       const root = defineCommand({ name: "tool", run });
       await expect(runCommand(root, [flag], { onError })).resolves.toBe(2);
       expect(run).not.toHaveBeenCalled();
-      expect(onError.mock.calls[0]?.[0]).toBeInstanceOf(HackshValidationError);
-      expect(onError.mock.calls[0]?.[0].issues).toEqual([
-        expect.objectContaining({ reason: "unexpected-argument", arg: flag }),
-      ]);
+      expect(onError.mock.calls[0]?.[0]).toBeInstanceOf(HackshError);
+      expect(onError.mock.calls[0]?.[0]).toMatchObject({
+        detail: {
+          kind: "validation",
+          issues: [expect.objectContaining({ reason: "unexpected-argument", arg: flag })],
+        },
+      });
     },
   );
 
@@ -886,7 +891,9 @@ describe("runMain", () => {
 
   it("reports an application error and drains queued output before the default exit", async () => {
     const sequence: string[] = [];
-    class AppError extends HackshError {}
+    class AppError extends HackshError {
+      override name = "AppError";
+    }
     const failure = new AppError("application failed");
     const events: PrintEvent[] = [];
     const printer: Printer = {
@@ -919,7 +926,9 @@ describe("runMain", () => {
 
   it("drains pending output after onError handles an expected failure", async () => {
     const sequence: string[] = [];
-    class AppError extends HackshError {}
+    class AppError extends HackshError {
+      override name = "AppError";
+    }
     const failure = new AppError("not ready");
     let release!: () => void;
     let markPrinted!: () => void;
@@ -1028,7 +1037,7 @@ describe("runMain", () => {
       "exit:2",
     );
     expect(events).toMatchObject([
-      { type: "error", error: { name: "HackshUsageError", message: "No command specified" } },
+      { type: "error", error: { name: "HackshError", message: "No command specified" } },
       { type: "usage", stream: "stderr", usage: { name: "tool" } },
     ]);
     expect(sequence).toEqual(["start:error", "end:error", "start:usage", "end:usage", "exit:2"]);
@@ -1254,7 +1263,7 @@ describe("runMain", () => {
       throw new Error("stopped");
     }) as never);
     const cause = new Error("root cause");
-    const failure = Object.assign(new HackshError("boom", { cause }), {
+    const failure = Object.assign(new HackshError("boom", undefined, { cause }), {
       code: "E_BOOM",
       retryable: false,
     });
@@ -1297,9 +1306,10 @@ describe("runMain", () => {
       () => undefined,
       (error: unknown) => error,
     );
-    expect(validation).toBeInstanceOf(HackshValidationError);
-    const failure = new HackshError("wrapped", { cause: validation });
-    (validation as HackshValidationError & { related: Error }).related = failure;
+    expect(validation).toBeInstanceOf(HackshError);
+    expect((validation as HackshError).detail.kind).toBe("validation");
+    const failure = new HackshError("wrapped", undefined, { cause: validation });
+    (validation as HackshError & { related: Error }).related = failure;
     const events: PrintEvent[] = [];
     vi.spyOn(process, "exit").mockImplementation((() => {
       throw new Error("stopped");
@@ -1517,8 +1527,8 @@ describe("runMain", () => {
       const message = "Use --all or --name, not both";
       const failure =
         reason === undefined
-          ? new HackshUsageError(message)
-          : new HackshUsageError(message, { reason });
+          ? new HackshError(message, { kind: "usage" })
+          : new HackshError(message, { kind: "usage", reason });
       const run = () => {
         throw failure;
       };
@@ -1536,8 +1546,8 @@ describe("runMain", () => {
       await expect(
         runMain(root, { argv: commandPath, env: {}, printer: { print } }),
       ).rejects.toThrow("exit:2");
-      expect(failure.command).toBe(commandPath.length === 0 ? root : apply);
-      expect(failure.route).toEqual({ commandPath });
+      expect(getUsageCommand(failure)).toBe(commandPath.length === 0 ? root : apply);
+      expect(failure.detail).toMatchObject({ kind: "usage", route: { commandPath } });
       expect(print).toHaveBeenNthCalledWith(
         1,
         expect.objectContaining({
@@ -1565,12 +1575,12 @@ describe("runMain", () => {
     async ({ commandPath }) => {
       const root = defineCommand({ name: "demo", subCommands: { deploy: defineCommand({}) } });
       const print = vi.fn<Printer["print"]>();
-      const failure = new HackshUsageError(
+      const failure = new HackshError(
         "invalid usage",
-        commandPath === undefined ? undefined : { commandPath },
+        commandPath === undefined ? { kind: "usage" } : { kind: "usage", route: { commandPath } },
       );
 
-      expect(failure.command).toBeUndefined();
+      expect(getUsageCommand(failure)).toBeUndefined();
       await reportCommandError(failure, { print }, root);
       expect(print).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({
@@ -1584,9 +1594,12 @@ describe("runMain", () => {
   it("reports routed usage from a command path alone", async () => {
     const root = defineCommand({ name: "demo", subCommands: { deploy: defineCommand({}) } });
     const print = vi.fn<Printer["print"]>();
-    const failure = new HackshUsageError("invalid usage", { commandPath: ["deploy"] });
+    const failure = new HackshError("invalid usage", {
+      kind: "usage",
+      route: { commandPath: ["deploy"] },
+    });
 
-    expect(failure.command).toBeUndefined();
+    expect(getUsageCommand(failure)).toBeUndefined();
     await reportCommandError(failure, { print }, root);
     expect(print).toHaveBeenNthCalledWith(
       2,
@@ -1601,11 +1614,14 @@ describe("runMain", () => {
   it("reports only the error without usage for invalid-environment", async () => {
     const root = defineCommand({ name: "demo", subCommands: { deploy: defineCommand({}) } });
     const print = vi.fn<Printer["print"]>();
-    const failure = new HackshUsageError("Invalid log level", {
-      command: root,
-      commandPath: [],
-      reason: "invalid-environment",
-    });
+    const failure = setUsageCommand(
+      new HackshError("Invalid log level", {
+        kind: "usage",
+        route: { commandPath: [] },
+        reason: "invalid-environment",
+      }),
+      root,
+    );
 
     await reportCommandError(failure, { print }, root);
     expect(print).toHaveBeenCalledExactlyOnceWith(
@@ -1640,7 +1656,7 @@ describe("runMain", () => {
       throw new Error("stopped");
     }) as never);
 
-    class RenamedUsageError extends HackshUsageError {
+    class RenamedUsageError extends HackshError {
       override name = "RenamedUsageError";
     }
     const usageCommand = defineCommand({ name: "tool" });
@@ -1649,7 +1665,10 @@ describe("runMain", () => {
         defineCommand({
           name: "command",
           run() {
-            throw new RenamedUsageError("usage failed", { command: usageCommand });
+            throw setUsageCommand(
+              new RenamedUsageError("usage failed", { kind: "usage" }),
+              usageCommand,
+            );
           },
         }),
         { argv: [], env: {} },
@@ -1659,7 +1678,9 @@ describe("runMain", () => {
     expect(error).not.toHaveBeenCalledWith("■  Error: usage failed");
 
     error.mockClear();
-    class AppError extends HackshError {}
+    class AppError extends HackshError {
+      override name = "AppError";
+    }
     const failure = new AppError("application failed");
     await expect(
       runMain(
@@ -1676,9 +1697,9 @@ describe("runMain", () => {
   });
 });
 
-describe("HackshExitError", () => {
+describe("exit HackshError", () => {
   it("reports and resolves to its exit code from runCommand", async () => {
-    const failure = new HackshExitError(3, "lint failed");
+    const failure = new HackshError("lint failed", { kind: "exit", exitCode: 3 });
     const command = defineCommand({
       name: "command",
       run() {
@@ -1694,13 +1715,13 @@ describe("HackshExitError", () => {
     const onError = vi.fn();
     await expect(runCommand(command, [], { onError })).resolves.toBe(3);
     expect(onError).toHaveBeenCalledExactlyOnceWith(failure);
-    expect(failure).toMatchObject({ name: "HackshExitError", exitCode: 3 });
+    expect(failure).toMatchObject({ name: "HackshError", detail: { kind: "exit", exitCode: 3 } });
 
     events.length = 0;
     const silentCommand = defineCommand({
       name: "command",
       run() {
-        throw new HackshExitError(3);
+        throw new HackshError("", { kind: "exit", exitCode: 3 });
       },
     });
     await expect(runCommand(silentCommand, [], { printer })).resolves.toBe(3);
@@ -1708,10 +1729,16 @@ describe("HackshExitError", () => {
   });
 
   it("accepts only integer exit codes from 0 to 255", () => {
-    expect(new HackshExitError(0).exitCode).toBe(0);
-    expect(new HackshExitError(255).exitCode).toBe(255);
+    expect(new HackshError("", { kind: "exit", exitCode: 0 }).detail).toEqual({
+      kind: "exit",
+      exitCode: 0,
+    });
+    expect(new HackshError("", { kind: "exit", exitCode: 255 }).detail).toEqual({
+      kind: "exit",
+      exitCode: 255,
+    });
     for (const code of [-1, 256, 1.5, Number.NaN]) {
-      expect(() => new HackshExitError(code)).toThrow(TypeError);
+      expect(() => new HackshError("", { kind: "exit", exitCode: code })).toThrow(TypeError);
     }
   });
 
@@ -1724,7 +1751,7 @@ describe("HackshExitError", () => {
     for (const run of [
       () => 0,
       () => {
-        throw new HackshExitError(0);
+        throw new HackshError("", { kind: "exit", exitCode: 0 });
       },
     ]) {
       process.exitCode = 19;
@@ -1742,7 +1769,7 @@ describe("HackshExitError", () => {
     }) as never);
     const events: PrintEvent[] = [];
     const printer: Printer = { print: (event) => void events.push(event) };
-    const exitWith = (error: HackshExitError) =>
+    const exitWith = (error: HackshError) =>
       defineCommand({
         name: "command",
         run() {
@@ -1750,19 +1777,22 @@ describe("HackshExitError", () => {
         },
       });
 
-    await expect(runMain(exitWith(new HackshExitError(3)), { argv: [], printer })).rejects.toThrow(
-      "exit:3",
-    );
+    await expect(
+      runMain(exitWith(new HackshError("", { kind: "exit", exitCode: 3 })), { argv: [], printer }),
+    ).rejects.toThrow("exit:3");
     expect(events).toEqual([]);
 
     await expect(
-      runMain(exitWith(new HackshExitError(4, "lint failed")), { argv: [], printer }),
+      runMain(exitWith(new HackshError("lint failed", { kind: "exit", exitCode: 4 })), {
+        argv: [],
+        printer,
+      }),
     ).rejects.toThrow("exit:4");
     expect(events).toMatchObject([
-      { type: "error", error: { name: "HackshExitError", message: "lint failed" } },
+      { type: "error", error: { name: "HackshError", message: "lint failed" } },
     ]);
 
-    const failure = new HackshExitError(5);
+    const failure = new HackshError("", { kind: "exit", exitCode: 5 });
     const onError = vi.fn();
     await expect(runMain(exitWith(failure), { argv: [], onError })).rejects.toThrow("exit:5");
     expect(onError).toHaveBeenCalledWith(failure);
@@ -2047,11 +2077,16 @@ describe("exitCodes", () => {
   });
 
   it.each<[string, HackshError, number, number]>([
-    ["usage", new HackshUsageError("bad"), 2, 11],
-    ["validation", new HackshValidationError("bad", { issues: [] }), 2, 11],
-    ["stdin", new HackshStdinError("bad", { reason: "empty" }), 1, 12],
-    ["stdin tty", new HackshStdinError("bad", { reason: "tty" }), 2, 12],
-    ["pipe", new HackshPipeError("bad", { reason: "write-error" }), 1, 13],
+    ["usage", new HackshError("bad", { kind: "usage" }), 2, 11],
+    [
+      "validation",
+      new HackshError("bad", { kind: "validation", reason: "invalid-arguments", issues: [] }),
+      2,
+      11,
+    ],
+    ["stdin", new HackshError("bad", { kind: "stdin", reason: "empty" }), 1, 12],
+    ["stdin tty", new HackshError("bad", { kind: "stdin", reason: "tty" }), 2, 12],
+    ["pipe", new HackshError("bad", { kind: "pipe", reason: "write-error" }), 1, 13],
     ["other HackshError", new HackshError("bad"), 1, 14],
   ])("maps a %s error", async (_, error, fallback, mapped) => {
     const command = failing(error);
@@ -2070,13 +2105,17 @@ describe("exitCodes", () => {
     ).resolves.toBe(1);
   });
 
-  it("does not remap HackshExitError or a cancelled prompt", async () => {
-    const cancelled = new HackshPromptError("cancelled", {
+  it("does not remap exit HackshError or a cancelled prompt", async () => {
+    const cancelled = new HackshError("cancelled", {
+      kind: "prompt",
       reason: "cancelled",
       prompt: { kind: "text", message: "Name" },
     });
     await expect(
-      runCommand(failing(new HackshExitError(7)), [], { printer: silent, exitCodes: overrides }),
+      runCommand(failing(new HackshError("", { kind: "exit", exitCode: 7 })), [], {
+        printer: silent,
+        exitCodes: overrides,
+      }),
     ).resolves.toBe(7);
     await expect(runCommand(failing(cancelled), [], { printer: silent })).resolves.toBe(130);
     await expect(
@@ -2091,7 +2130,8 @@ describe("exitCodes", () => {
     });
     const onError = vi.fn();
     await expect(runCommand(root, ["nope"], { onError, exitCodes: { usage: 1 } })).resolves.toBe(1);
-    expect(onError).toHaveBeenCalledExactlyOnceWith(expect.any(HackshUsageError));
+    expect(onError).toHaveBeenCalledExactlyOnceWith(expect.any(HackshError));
+    expect(onError.mock.calls[0]?.[0]).toMatchObject({ detail: { kind: "usage" } });
   });
 
   it("maps a HackshError from output preparation", async () => {
@@ -2136,7 +2176,7 @@ describe("exitCodes", () => {
 
   it("maps a HackshError in runMain", async () => {
     const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
-    await runMain(failing(new HackshPipeError("gone", { reason: "write-error" })), {
+    await runMain(failing(new HackshError("gone", { kind: "pipe", reason: "write-error" })), {
       argv: [],
       printer: silent,
       exitCodes: { pipe: 2 },
@@ -2170,7 +2210,7 @@ describe("exitCodes", () => {
 
   it("accepts exitCodes in runTestCommand", async () => {
     const result = await runTestCommand(
-      failing(new HackshPipeError("x", { reason: "closed" })),
+      failing(new HackshError("x", { kind: "pipe", reason: "closed" })),
       [],
       {
         exitCodes: { pipe: 6 },

@@ -10,14 +10,13 @@ import {
   runCommand,
   runMain,
   HackshError,
-  HackshExitError,
-  HackshPromptError,
   parseArgs,
   renderUsage,
   showUsage,
   summarizeUsage,
-  HackshValidationError,
-  type HackshExecError,
+  type ErrorDetailOf,
+  type HackshErrorDetail,
+  type HackshErrorKind as DetailHackshErrorKind,
   type Exec,
   type ExecCommand,
   type ExecFailure,
@@ -49,7 +48,6 @@ import {
 } from "./index.ts";
 import type {
   AutocompleteOptions,
-  HackshPromptError as HackshPromptErrorType,
   NonInteractiveReason,
   Prompter,
   SelectOption,
@@ -245,7 +243,8 @@ describe("public command execution API", () => {
     expect(captured.label).toBe("4");
     const onError = vi.fn();
     await expect(runCommand(preciseCommand, ["--count=-1"], { onError })).resolves.toBe(2);
-    expect(onError).toHaveBeenCalledExactlyOnceWith(expect.any(HackshValidationError));
+    expect(onError).toHaveBeenCalledExactlyOnceWith(expect.any(HackshError));
+    expect(onError.mock.calls[0]?.[0]).toMatchObject({ detail: { kind: "validation" } });
   });
 
   it("composes ordinary functions and selectively recovers application errors", async () => {
@@ -313,8 +312,10 @@ describe("public command execution API", () => {
       .parameter(0)
       .toEqualTypeOf<HackshError>();
     const cause = new Error("cause");
-    class AppError extends HackshError {}
-    const error = new AppError("application failed", { cause });
+    class AppError extends HackshError {
+      override name = "AppError";
+    }
+    const error = new AppError("application failed", undefined, { cause });
     expect(error).toBeInstanceOf(Error);
     expect(error).toMatchObject({ name: "AppError", message: "application failed", cause });
   });
@@ -380,8 +381,8 @@ describe("public parsing API", () => {
     await expect(parsed).resolves.toMatchObject({ args: { value: "mini" } });
 
     const invalid = defineCommand({ args: z.object({ count: z.coerce.number() }) });
-    await expect(parseArgs(invalid, ["--count", "bad"])).rejects.toBeInstanceOf(
-      HackshValidationError,
+    await expect(parseArgs(invalid, ["--count", "bad"])).rejects.toSatisfy(
+      (err: unknown) => err instanceof HackshError && err.detail.kind === "validation",
     );
   });
 
@@ -391,7 +392,9 @@ describe("public parsing API", () => {
     const exit = vi.spyOn(process, "exit");
     const command = defineCommand({ args: z.object({ value: z.string() }) });
 
-    await expect(parseArgs(command, [])).rejects.toBeInstanceOf(HackshValidationError);
+    await expect(parseArgs(command, [])).rejects.toSatisfy(
+      (err: unknown) => err instanceof HackshError && err.detail.kind === "validation",
+    );
     expect(log).not.toHaveBeenCalled();
     expect(error).not.toHaveBeenCalled();
     expect(exit).not.toHaveBeenCalled();
@@ -432,8 +435,12 @@ describe("public parsing API", () => {
       args: z.object({ value: z.string() }),
     });
 
-    await expect(parseArgs(command, ["--help"])).rejects.toBeInstanceOf(HackshValidationError);
-    await expect(parseArgs(command, ["--version"])).rejects.toBeInstanceOf(HackshValidationError);
+    await expect(parseArgs(command, ["--help"])).rejects.toSatisfy(
+      (err: unknown) => err instanceof HackshError && err.detail.kind === "validation",
+    );
+    await expect(parseArgs(command, ["--version"])).rejects.toSatisfy(
+      (err: unknown) => err instanceof HackshError && err.detail.kind === "validation",
+    );
   });
 
   it("honors the separator and returns arguments after it as passthrough", async () => {
@@ -449,8 +456,8 @@ describe("public parsing API", () => {
         passthrough: ["--value", "after"],
       },
     });
-    await expect(parseArgs(command, ["--", "--value", "after"])).rejects.toBeInstanceOf(
-      HackshValidationError,
+    await expect(parseArgs(command, ["--", "--value", "after"])).rejects.toSatisfy(
+      (err: unknown) => err instanceof HackshError && err.detail.kind === "validation",
     );
   });
 
@@ -616,6 +623,7 @@ describe("public logger API", () => {
       | "error"
       | "exec"
       | "exit"
+      | "pipe"
       | "prompt"
       | "stdin"
       | "usage"
@@ -623,6 +631,10 @@ describe("public logger API", () => {
       | "thrown"
       | "unexpected"
     >();
+    expectTypeOf<DetailHackshErrorKind>().toEqualTypeOf<
+      "config" | "error" | "exec" | "exit" | "pipe" | "prompt" | "stdin" | "usage" | "validation"
+    >();
+    expectTypeOf<HackshError["detail"]>().toEqualTypeOf<HackshErrorDetail>();
     expectTypeOf<LogPrintEvent["record"]>().toEqualTypeOf<LogRecord>();
     expectTypeOf<PromptPrintEvent>().toMatchTypeOf<PrintEvent>();
     expectTypeOf<ExecPrintEvent>().toMatchTypeOf<PrintEvent>();
@@ -631,7 +643,7 @@ describe("public logger API", () => {
     expectTypeOf<
       Parameters<NonNullable<CommandDef["run"]>>[0]["signal"]
     >().toEqualTypeOf<AbortSignal>();
-    expectTypeOf(new HackshExitError(2).exitCode).toEqualTypeOf<number>();
+    expectTypeOf<ErrorDetailOf<"exit">["exitCode"]>().toEqualTypeOf<number>();
     const inspectPrompt = (state: PromptState): void => {
       if (state.kind === "select") expectTypeOf(state.value).toEqualTypeOf<string>();
       else if (state.kind === "confirm") expectTypeOf(state.value).toEqualTypeOf<boolean>();
@@ -653,11 +665,12 @@ describe("public logger API", () => {
     expectTypeOf<WaitState["failed"]>().toEqualTypeOf<true | undefined>();
     expectTypeOf<NonInteractiveReason>().toEqualTypeOf<PrinterNonInteractiveReason>();
     expectTypeOf<NonInteractiveReason>().toEqualTypeOf<"ci" | "stdin-not-tty" | "stderr-not-tty">();
-    expectTypeOf<HackshPromptErrorType["nonInteractiveReason"]>().toEqualTypeOf<
+    expectTypeOf<ErrorDetailOf<"prompt">["nonInteractiveReason"]>().toEqualTypeOf<
       NonInteractiveReason | undefined
     >();
     expectTypeOf(
-      new HackshPromptError("no", {
+      new HackshError("no", {
+        kind: "prompt",
         reason: "cancelled",
         prompt: { kind: "text", message: "Name" },
       }),
@@ -905,7 +918,7 @@ describe("public exec API", () => {
       ExecSkipped | ExecResult
     >();
     expectTypeOf<ExecSkipped extends ExecSuccess ? true : false>().toEqualTypeOf<false>();
-    expectTypeOf<HackshExecError["result"]>().toEqualTypeOf<ExecFailure>();
+    expectTypeOf<ErrorDetailOf<"exec">["result"]>().toEqualTypeOf<ExecFailure>();
     expectTypeOf<ExecCommand>().toEqualTypeOf<{
       file: string;
       args: readonly string[];

@@ -6,7 +6,7 @@ import { z } from "zod";
 import {
   defineCommand,
   explainCommand,
-  HackshConfigError,
+  HackshError,
   loadConfig,
   parseArgs,
   resolveAppPaths,
@@ -280,12 +280,15 @@ describe("loadConfig", () => {
         homeDir: home,
         env: {},
       }).catch((error: unknown) => error);
-      expect(parsed).toBeInstanceOf(HackshConfigError);
-      const parseError = parsed as HackshConfigError;
-      expect(parseError.reason).toBe("parse");
-      expect(parseError.file).toBe(broken);
-      expect(parseError.line).toBe(3);
-      expect(parseError.column).toBe(1);
+      expect(parsed).toBeInstanceOf(HackshError);
+      const parseError = parsed as HackshError;
+      expect(parseError.detail).toMatchObject({
+        kind: "config",
+        reason: "parse",
+        file: broken,
+        line: 3,
+        column: 1,
+      });
       expect(parseError.message).toBe(`Invalid config file: ${broken}`);
       expect(parseError.cause).toBeUndefined();
       expect(JSON.stringify(summarizeError(parseError))).not.toContain(SECRET);
@@ -297,12 +300,13 @@ describe("loadConfig", () => {
         homeDir: home,
         env: {},
       }).catch((error: unknown) => error);
+      expect(leaked).toBeInstanceOf(HackshError);
       expect(leaked).toMatchObject({
-        reason: "parse",
+        detail: { kind: "config", reason: "parse" },
         message: `Invalid config file: ${broken}`,
       });
       expect(JSON.stringify(summarizeError(leaked))).not.toContain(SECRET);
-      expect((leaked as HackshConfigError).cause).toBeUndefined();
+      expect((leaked as HackshError).cause).toBeUndefined();
 
       await writeFile(broken, JSON.stringify(SECRET));
       const shape = await loadConfig({
@@ -311,8 +315,9 @@ describe("loadConfig", () => {
         homeDir: home,
         env: {},
       }).catch((error: unknown) => error);
+      expect(shape).toBeInstanceOf(HackshError);
       expect(shape).toMatchObject({
-        reason: "invalid-shape",
+        detail: { kind: "config", reason: "invalid-shape" },
         message: `Config file must contain an object: ${broken}`,
       });
       expect(JSON.stringify(summarizeError(shape))).not.toContain(SECRET);
@@ -325,8 +330,9 @@ describe("loadConfig", () => {
         homeDir: home,
         env: {},
       }).catch((error: unknown) => error);
+      expect(unreadable).toBeInstanceOf(HackshError);
       expect(unreadable).toMatchObject({
-        reason: "read",
+        detail: { kind: "config", reason: "read" },
         message: `Cannot read config file: ${broken}`,
       });
       expect((unreadable as Error).cause).toBeUndefined();
@@ -341,7 +347,7 @@ describe("loadConfig", () => {
         env: {},
       }).catch((error: unknown) => error);
       await chmod(broken, 0o644);
-      expect(denied).toMatchObject({ reason: "read", file: broken });
+      expect(denied).toMatchObject({ detail: { kind: "config", reason: "read", file: broken } });
     });
   });
 });
@@ -422,7 +428,10 @@ describe("config precedence", () => {
       config: layers({ profile: 1, unused: SECRET }),
     }).catch((error: unknown) => error);
     expect(invalid).toMatchObject({
-      issues: [{ arg: "/proj/hacksh-cfg.config.json:profile", option: "profile" }],
+      detail: {
+        kind: "validation",
+        issues: [{ arg: "/proj/hacksh-cfg.config.json:profile", option: "profile" }],
+      },
     });
     expect(JSON.stringify(summarizeError(invalid))).not.toContain(SECRET);
   });
@@ -738,7 +747,7 @@ describe("runCommand config", () => {
       });
       expect(result.exitCode).toBe(1);
       expect(result.error).toMatchObject({
-        reason: "parse",
+        detail: { kind: "config", reason: "parse" },
         message: `Invalid config file: ${join(project, "hacksh-cfg.config.json")}`,
       });
       expect(result.events.some((event) => event.type === "usage")).toBe(false);

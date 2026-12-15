@@ -1,3 +1,4 @@
+import { HackshError } from "@hacksh/errors";
 import { describe, expect, it } from "vite-plus/test";
 import { normalizeJson } from "./serialization.ts";
 
@@ -17,28 +18,39 @@ describe("normalizeJson", () => {
     });
   });
 
-  it("uses a custom summarizeError hook for errors inside class instances and toJSON results", () => {
+  it("summarizes HackshError values inside class instances and toJSON results", () => {
     class Box {
       constructor(readonly error: Error) {}
     }
 
-    const custom = new Error("boom");
-    const summarizeError = (error: Error) => ({ kind: "custom", label: error.message });
+    const pipeError = new HackshError("bad pipe", {
+      kind: "pipe",
+      reason: "invalid-value",
+      issues: [{ path: ["status"], message: "Expected string" }],
+    });
 
-    expect(normalizeJson(new Box(custom), { summarizeError })).toEqual({
-      error: { kind: "custom", label: "boom" },
+    expect(normalizeJson(new Box(pipeError))).toMatchObject({
+      error: {
+        kind: "pipe",
+        name: "HackshError",
+        message: "bad pipe",
+        reason: "invalid-value",
+        issues: [{ path: ["status"], message: "Expected string" }],
+      },
     });
     expect(
-      normalizeJson(
-        {
-          toJSON() {
-            return { nested: custom };
-          },
+      normalizeJson({
+        toJSON() {
+          return { nested: pipeError };
         },
-        { summarizeError },
-      ),
-    ).toEqual({
-      nested: { kind: "custom", label: "boom" },
+      }),
+    ).toMatchObject({
+      nested: {
+        kind: "pipe",
+        name: "HackshError",
+        message: "bad pipe",
+        reason: "invalid-value",
+      },
     });
   });
 

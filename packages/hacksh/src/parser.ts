@@ -15,7 +15,7 @@ import {
 } from "@hacksh/parser";
 import type { ArgsSchema } from "@hacksh/schema";
 import type { AnyCommandDef, CommandDef } from "./command.ts";
-import { HackshValidationError } from "./errors.ts";
+import { HackshError, setUsageCommand } from "./errors.ts";
 
 export type { ParseArgsOptions, ParseArgsResult, ParsedCommand };
 
@@ -23,12 +23,16 @@ function invalidArguments(
   command: AnyCommandDef,
   issues: readonly ValidationIssue[],
   commandPath: readonly string[] | undefined,
-): HackshValidationError {
-  return new HackshValidationError(formatValidationIssues(issues), {
+): HackshError {
+  return setUsageCommand(
+    new HackshError(formatValidationIssues(issues), {
+      kind: "validation",
+      reason: "invalid-arguments",
+      issues,
+      ...(commandPath === undefined ? {} : { route: { commandPath } }),
+    }),
     command,
-    issues,
-    ...(commandPath === undefined ? {} : { commandPath }),
-  });
+  );
 }
 
 export async function parseCommandArgs<S extends ArgsSchema>(

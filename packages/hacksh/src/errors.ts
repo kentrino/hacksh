@@ -1,29 +1,59 @@
 import {
-  formatValidationIssues,
+  HackshError,
+  summarizeError,
+  summarizeErrors,
+  summarizeUnexpectedError,
+  type ConfigErrorReason,
+  type ConfigScope,
+  type ConfigValueOrigin,
+  type ErrorDetailOf,
+  type ExecCommand,
+  type ExecFailure,
+  type ExecFailureReason,
+  type HackshErrorDetail,
+  type HackshErrorKind,
+  type HackshErrorSummary,
+  type HackshErrorSummaryKind,
+  type NonInteractiveReason,
+  type PipeErrorReason,
+  type PromptErrorDetails,
+  type PromptErrorReason,
+  type PromptKind,
+  type StdinErrorReason,
+  type StdinIssue,
+  type StdinIssueSummary,
+  type UsageErrorReason,
+  type UsageErrorRoute,
   type ValidationIssue,
   type ValidationIssueReason,
-} from "@hacksh/parser";
-import type {
-  ConfigErrorReason,
-  HackshErrorKind,
-  HackshErrorSummary as PrinterHackshErrorSummary,
-  NonInteractiveReason,
-  PromptErrorDetails,
-  PromptErrorReason,
-  PromptKind,
-  StdinErrorReason,
-  StdinIssueSummary,
-  UsageErrorReason,
-  UsageErrorRoute,
-} from "@hacksh/printer";
-import { issuesFromZod, type ExecFailure, type StdinIssue } from "@hacksh/runtime";
+  type ValidationIssueSummary,
+} from "@hacksh/errors";
+import { formatValidationIssues } from "@hacksh/parser";
+import { issuesFromZod } from "@hacksh/runtime";
 import type { AnyCommandDef } from "./command.ts";
-import { assertExitCode } from "./exit-code.ts";
 
-export { formatValidationIssues, issuesFromZod };
+export {
+  formatValidationIssues,
+  HackshError,
+  issuesFromZod,
+  summarizeError,
+  summarizeErrors,
+  summarizeUnexpectedError,
+};
 export type {
   ConfigErrorReason,
+  ConfigScope,
+  ConfigValueOrigin,
+  ErrorDetailOf,
+  ExecCommand,
+  ExecFailure,
+  ExecFailureReason,
+  HackshErrorDetail,
   HackshErrorKind,
+  HackshErrorSummary,
+  HackshErrorSummaryKind,
+  NonInteractiveReason,
+  PipeErrorReason,
   PromptErrorDetails,
   PromptErrorReason,
   PromptKind,
@@ -34,495 +64,35 @@ export type {
   UsageErrorRoute,
   ValidationIssue,
   ValidationIssueReason,
+  ValidationIssueSummary,
 };
 
-export interface HackshUsageErrorOptions extends ErrorOptions {
-  command?: AnyCommandDef;
-  reason?: UsageErrorReason | (string & {});
-  commandPath?: readonly string[];
-  token?: string;
-  candidates?: readonly string[];
+const usageCommands = new WeakMap<HackshError, AnyCommandDef>();
+
+export function getUsageCommand(error: HackshError): AnyCommandDef | undefined {
+  return usageCommands.get(error);
 }
 
-export interface HackshValidationErrorOptions extends Omit<HackshUsageErrorOptions, "reason"> {
-  issues: readonly ValidationIssue[];
-}
-
-/** An expected CLI failure that runMain reports; application errors can extend this class. */
-export class HackshError extends Error {
-  constructor(message?: string, options?: ErrorOptions) {
-    super(message, options);
-    this.name = new.target.name;
-  }
-}
-
-export class HackshUsageError extends HackshError {
-  readonly command?: AnyCommandDef;
-  readonly reason?: UsageErrorReason | (string & {});
-  /** Present when the command path is known. */
-  readonly route?: UsageErrorRoute;
-
-  constructor(message: string, options: HackshUsageErrorOptions = {}) {
-    super(message, options);
-    if (options.command !== undefined) this.command = options.command;
-    if (options.reason !== undefined) this.reason = options.reason;
-    if (options.commandPath !== undefined) {
-      this.route = {
-        commandPath: options.commandPath,
-        ...(options.token === undefined ? {} : { token: options.token }),
-        ...(options.candidates === undefined ? {} : { candidates: options.candidates }),
-      };
-    }
-  }
-}
-
-export class HackshValidationError extends HackshUsageError {
-  readonly issues: readonly ValidationIssue[];
-
-  constructor(message: string, options: HackshValidationErrorOptions) {
-    const { issues, ...usageOptions } = options;
-    super(message, { ...usageOptions, reason: "invalid-arguments" });
-    this.issues = issues;
-  }
+export function setUsageCommand(error: HackshError, command: AnyCommandDef): HackshError {
+  usageCommands.set(error, command);
+  return error;
 }
 
 export function attachUsageCommand(
-  error: HackshUsageError,
+  error: HackshError,
   command: AnyCommandDef,
   commandPath: readonly string[],
 ): void {
-  if (error.command !== undefined && error.command !== command) return;
+  const { detail } = error;
+  if (detail.kind !== "usage" && detail.kind !== "validation") return;
+  const existingCommand = usageCommands.get(error);
+  if (existingCommand !== undefined && existingCommand !== command) return;
   // An explicit path already selects the usage to report. Filling `command`
   // with the running command makes the two disagree, and reporting then
   // prints that command as a standalone root.
-  if (error.route !== undefined) return;
-  if (error.command === undefined) Object.assign(error, { command });
-  Object.assign(error, { route: { commandPath: [...commandPath] } });
-}
-
-export interface HackshPromptErrorOptions extends ErrorOptions {
-  reason: PromptErrorReason;
-  prompt: PromptErrorDetails;
-  /** Why the terminal is not interactive. Set only when `reason` is "non-interactive". */
-  nonInteractiveReason?: NonInteractiveReason;
-}
-
-export interface HackshStdinErrorOptions extends ErrorOptions {
-  reason: StdinErrorReason;
-  /** 1-based line number for a JSON Lines failure. */
-  line?: number;
-  issues?: readonly StdinIssue[];
-}
-
-export interface HackshConfigErrorOptions extends ErrorOptions {
-  file: string;
-  reason: ConfigErrorReason;
-  /** 1-based line, when it can be derived without quoting the file. */
-  line?: number;
-  /** 1-based column, when it can be derived without quoting the file. */
-  column?: number;
-}
-
-/**
- * A config file could not be read or parsed.
- * The message, line, and column never include file contents or a parser snippet.
- * Reporting this error does not print usage.
- */
-export class HackshConfigError extends HackshError {
-  readonly file: string;
-  readonly reason: ConfigErrorReason;
-  readonly line?: number;
-  readonly column?: number;
-
-  constructor(message: string, options: HackshConfigErrorOptions) {
-    super(message, options);
-    this.file = options.file;
-    this.reason = options.reason;
-    if (options.line !== undefined) this.line = options.line;
-    if (options.column !== undefined) this.column = options.column;
+  if (detail.route !== undefined) return;
+  if (existingCommand === undefined) usageCommands.set(error, command);
+  if (Object.isExtensible(detail)) {
+    detail.route = { commandPath: [...commandPath] };
   }
-}
-
-/** Standard input could not be read. Reporting this error does not print usage. */
-export class HackshStdinError extends HackshError {
-  readonly reason: StdinErrorReason;
-  readonly line?: number;
-  readonly issues?: readonly StdinIssue[];
-
-  constructor(message: string, options: HackshStdinErrorOptions) {
-    super(message, options);
-    this.reason = options.reason;
-    if (options.line !== undefined) this.line = options.line;
-    if (options.issues !== undefined) this.issues = options.issues;
-  }
-}
-
-export type PipeErrorReason =
-  | "invalid-value"
-  | "not-serializable"
-  | "duplicate"
-  | "missing"
-  | "closed"
-  | "disconnected"
-  | "write-error";
-
-export interface HackshPipeErrorOptions extends ErrorOptions {
-  reason: PipeErrorReason;
-  /** Schema failures for an emitted value. Set when `reason` is "invalid-value". */
-  issues?: readonly StdinIssue[];
-}
-
-/** A typed pipe value could not be delivered to standard output. Reporting this error does not print usage. */
-export class HackshPipeError extends HackshError {
-  readonly reason: PipeErrorReason;
-  readonly issues?: readonly StdinIssue[];
-
-  constructor(message: string, options: HackshPipeErrorOptions) {
-    super(message, options);
-    this.reason = options.reason;
-    if (options.issues !== undefined) this.issues = options.issues;
-  }
-}
-
-/** An input request that could not be completed safely. */
-export class HackshPromptError extends HackshError {
-  readonly reason: PromptErrorReason;
-  readonly prompt: PromptErrorDetails;
-  /** Why the terminal is not interactive. Set only when `reason` is "non-interactive". */
-  readonly nonInteractiveReason?: NonInteractiveReason;
-
-  constructor(message: string, options: HackshPromptErrorOptions) {
-    super(message, options);
-    this.reason = options.reason;
-    this.prompt = options.prompt;
-    if (options.reason === "non-interactive" && options.nonInteractiveReason !== undefined) {
-      this.nonInteractiveReason = options.nonInteractiveReason;
-    }
-  }
-}
-
-export interface HackshExecErrorOptions extends ErrorOptions {
-  result: ExecFailure;
-}
-
-/** An external command that did not succeed; `result` is not enumerable so error summaries omit child output. */
-export class HackshExecError extends HackshError {
-  readonly #result: ExecFailure;
-
-  constructor(message: string, options: HackshExecErrorOptions) {
-    super(message, options);
-    this.#result = options.result;
-  }
-
-  get result(): ExecFailure {
-    return this.#result;
-  }
-}
-
-/** A requested process exit status; `runMain` exits with it and reports only a non-empty message. */
-export class HackshExitError extends HackshError {
-  readonly exitCode: number;
-
-  constructor(exitCode: number, message?: string, options?: ErrorOptions) {
-    assertExitCode(exitCode);
-    super(message, options);
-    this.exitCode = exitCode;
-  }
-}
-
-interface ErrorSummaryBase {
-  name: string;
-  message: string;
-  stack?: string;
-  cause?: unknown;
-  properties?: Readonly<Record<string, unknown>>;
-}
-
-/**
- * Schema-free description of a thrown value. Narrow on `kind` to read the fields of each error class.
- * The same property names on any other error, including a `cause`, stay in `properties`.
- */
-export type HackshErrorSummary = PrinterHackshErrorSummary<ValidationIssue>;
-
-function safeString(value: unknown, fallback: string): string {
-  try {
-    return String(value);
-  } catch {
-    return fallback;
-  }
-}
-
-function readProperty(value: object, key: PropertyKey): unknown {
-  try {
-    return Reflect.get(value, key);
-  } catch {
-    return "[Unserializable]";
-  }
-}
-
-function enumerableKeys(value: object): string[] {
-  try {
-    return Object.keys(value);
-  } catch {
-    return [];
-  }
-}
-
-function hasToJSON(value: object): boolean {
-  try {
-    return typeof Reflect.get(value, "toJSON") === "function";
-  } catch {
-    return false;
-  }
-}
-
-function isPlainObject(value: object): boolean {
-  try {
-    const prototype = Object.getPrototypeOf(value);
-    return prototype === Object.prototype || prototype === null;
-  } catch {
-    return false;
-  }
-}
-
-function summarizeIssue(issue: ValidationIssue): ValidationIssue {
-  return {
-    reason: issue.reason,
-    arg: issue.arg,
-    message: issue.message,
-    ...(issue.option === undefined ? {} : { option: issue.option }),
-    ...(issue.positional === undefined ? {} : { positional: issue.positional }),
-    ...(issue.env === undefined ? {} : { env: issue.env }),
-    ...(issue.config === undefined ? {} : { config: issue.config }),
-    ...(issue.index === undefined ? {} : { index: issue.index }),
-  };
-}
-
-function summarizeStdinIssues(issues: readonly StdinIssue[]): StdinIssueSummary[] {
-  return issues.map(({ message, path, code }) => ({
-    message,
-    ...(path === undefined
-      ? {}
-      : { path: path.map((segment) => (typeof segment === "symbol" ? String(segment) : segment)) }),
-    ...(code === undefined ? {} : { code }),
-  }));
-}
-
-function summarizeRoute(route: UsageErrorRoute | undefined): { route?: UsageErrorRoute } {
-  if (route === undefined) return {};
-  return {
-    route: {
-      commandPath: [...route.commandPath],
-      ...(route.token === undefined ? {} : { token: route.token }),
-      ...(route.candidates === undefined ? {} : { candidates: [...route.candidates] }),
-    },
-  };
-}
-
-/** Build the kind-specific part of a summary and the property names it moves to the top level. */
-function summarizeErrorKind(
-  error: Error,
-  base: ErrorSummaryBase,
-): { summary: HackshErrorSummary; reserved: readonly string[] } {
-  if (error instanceof HackshStdinError) {
-    return {
-      summary: {
-        kind: "stdin",
-        ...(error.issues === undefined ? {} : { issues: summarizeStdinIssues(error.issues) }),
-        ...base,
-        reason: error.reason,
-        ...(error.line === undefined ? {} : { line: error.line }),
-      },
-      reserved: ["reason", "line"],
-    };
-  }
-  if (error instanceof HackshValidationError) {
-    return {
-      summary: {
-        kind: "validation",
-        issues: error.issues.map(summarizeIssue),
-        ...base,
-        ...summarizeRoute(error.route),
-        reason: "invalid-arguments",
-      },
-      reserved: ["reason", "route"],
-    };
-  }
-  if (error instanceof HackshUsageError) {
-    return {
-      summary: {
-        kind: "usage",
-        ...base,
-        ...summarizeRoute(error.route),
-        ...(error.reason === undefined ? {} : { reason: error.reason }),
-      },
-      reserved: ["reason", "route"],
-    };
-  }
-  if (error instanceof HackshConfigError) {
-    return {
-      summary: {
-        kind: "config",
-        ...base,
-        reason: error.reason,
-        file: error.file,
-        ...(error.line === undefined ? {} : { line: error.line }),
-        ...(error.column === undefined ? {} : { column: error.column }),
-      },
-      reserved: ["reason", "file", "line", "column"],
-    };
-  }
-  if (error instanceof HackshPromptError) {
-    // `prompt` is summarized after the summary is registered as seen.
-    return {
-      summary: {
-        kind: "prompt",
-        ...base,
-        reason: error.reason,
-        prompt: error.prompt,
-        ...(error.nonInteractiveReason === undefined
-          ? {}
-          : { nonInteractiveReason: error.nonInteractiveReason }),
-      },
-      reserved: ["reason", "prompt", "nonInteractiveReason"],
-    };
-  }
-  if (error instanceof HackshExecError) {
-    return {
-      summary: { kind: "exec", ...base, reason: error.result.reason },
-      reserved: ["reason"],
-    };
-  }
-  if (error instanceof HackshExitError) {
-    return { summary: { kind: "exit", ...base, exitCode: error.exitCode }, reserved: ["exitCode"] };
-  }
-  return { summary: { kind: "error", ...base }, reserved: [] };
-}
-
-function summarizeErrorWithSeen(error: Error, seen: WeakMap<object, unknown>): HackshErrorSummary {
-  const { summary, reserved: kindReserved } = summarizeErrorKind(error, {
-    name: safeString(readProperty(error, "name"), "Error"),
-    message: safeString(readProperty(error, "message"), "[Unserializable error message]"),
-  });
-  seen.set(error, summary);
-
-  const stack = readProperty(error, "stack");
-  const cause = readProperty(error, "cause");
-  if (typeof stack === "string") summary.stack = stack;
-  if (cause !== undefined && !(error instanceof HackshConfigError)) {
-    summary.cause = summarizeErrors(cause, seen);
-  }
-  if (summary.kind === "prompt") {
-    summary.prompt = summarizeErrors(summary.prompt, seen) as PromptErrorDetails;
-  }
-
-  const reserved = new Set([
-    "name",
-    "message",
-    "stack",
-    "cause",
-    "command",
-    "issues",
-    ...kindReserved,
-  ]);
-  const properties: Record<string, unknown> = {};
-  for (const key of enumerableKeys(error)) {
-    if (reserved.has(key)) continue;
-    properties[key] = summarizeErrors(readProperty(error, key), seen);
-  }
-  if (Object.keys(properties).length > 0) summary.properties = properties;
-  return summary;
-}
-
-/** Recursively replace Error values with command- and schema-free summaries. */
-export function summarizeErrors(
-  value: unknown,
-  seen: WeakMap<object, unknown> = new WeakMap(),
-): unknown {
-  if (typeof value !== "object" || value === null) return value;
-  const existing = seen.get(value);
-  if (existing !== undefined) return existing;
-  if (value instanceof Error) return summarizeErrorWithSeen(value, seen);
-
-  if (Array.isArray(value)) {
-    const result: unknown[] = [];
-    seen.set(value, result);
-    let changed = false;
-    for (const item of value) {
-      const summarized = summarizeErrors(item, seen);
-      result.push(summarized);
-      changed ||= summarized !== item;
-    }
-    if (changed) return result;
-    seen.set(value, value);
-    return value;
-  }
-  if (value instanceof Map) {
-    const result = new Map<unknown, unknown>();
-    seen.set(value, result);
-    let changed = false;
-    for (const [key, item] of value) {
-      const summarizedKey = summarizeErrors(key, seen);
-      const summarizedItem = summarizeErrors(item, seen);
-      result.set(summarizedKey, summarizedItem);
-      changed ||= summarizedKey !== key || summarizedItem !== item;
-    }
-    if (changed) return result;
-    seen.set(value, value);
-    return value;
-  }
-  if (value instanceof Set) {
-    const result = new Set<unknown>();
-    seen.set(value, result);
-    let changed = false;
-    for (const item of value) {
-      const summarized = summarizeErrors(item, seen);
-      result.add(summarized);
-      changed ||= summarized !== item;
-    }
-    if (changed) return result;
-    seen.set(value, value);
-    return value;
-  }
-  if (ArrayBuffer.isView(value) || hasToJSON(value) || !isPlainObject(value)) return value;
-
-  const result: Record<string, unknown> = {};
-  seen.set(value, result);
-  let changed = false;
-  for (const key of enumerableKeys(value)) {
-    const original = readProperty(value, key);
-    const summarized = summarizeErrors(original, seen);
-    result[key] = summarized;
-    changed ||= summarized !== original;
-  }
-  if (changed) return result;
-  seen.set(value, value);
-  return value;
-}
-
-/** Convert any thrown value into a canonical error description. */
-export function summarizeError(error: unknown): HackshErrorSummary {
-  if (error instanceof Error) return summarizeErrorWithSeen(error, new WeakMap());
-  return {
-    kind: "thrown",
-    name: "NonErrorThrown",
-    message: safeString(error, "[Unserializable thrown value]"),
-    value: summarizeErrors(error),
-  };
-}
-
-/** Describe an error that is not a `HackshError` by name and message only, without stack, cause, or properties. */
-export function summarizeUnexpectedError(error: unknown): HackshErrorSummary {
-  if (error instanceof Error) {
-    return {
-      kind: "unexpected",
-      name: safeString(readProperty(error, "name"), "Error"),
-      message: safeString(readProperty(error, "message"), "[Unserializable error message]"),
-    };
-  }
-  return {
-    kind: "unexpected",
-    name: "Error",
-    message: safeString(error, "[Unserializable thrown value]"),
-  };
 }

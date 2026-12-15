@@ -52,7 +52,7 @@ describe("real process behavior", () => {
     expect(result.stderr).not.toContain("USAGE");
   });
 
-  it.each([0, 9])("preserves explicit HackshExitError status %i without a message", (code) => {
+  it.each([0, 9])("preserves explicit exit HackshError status %i without a message", (code) => {
     const result = spawnSync(
       process.execPath,
       [exitFixture, "--count", "3", "--throw-exit-code", String(code)],

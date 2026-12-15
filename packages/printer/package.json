@@ -8,6 +8,7 @@
     "./interactive": "./src/interactive.ts"
   },
   "dependencies": {
+    "@hacksh/errors": "workspace:*",
     "@hacksh/theme": "workspace:*",
     "@hacksh/ui": "workspace:*",
     "ink": "catalog:",

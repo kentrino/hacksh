@@ -1,4 +1,4 @@
-import { defineCommand, HackshPromptError, runMain } from "../index.ts";
+import { defineCommand, HackshError, runMain } from "../index.ts";
 
 await runMain(
   defineCommand({
@@ -20,7 +20,13 @@ await runMain(
         });
         process.stdout.write(`value: ${JSON.stringify(value)}\n`);
       } catch (error) {
-        if (!(error instanceof HackshPromptError) || error.reason !== "cancelled") throw error;
+        if (
+          !(error instanceof HackshError) ||
+          error.detail.kind !== "prompt" ||
+          error.detail.reason !== "cancelled"
+        ) {
+          throw error;
+        }
         process.stdout.write("×  Cancelled\n");
         return 130;
       }

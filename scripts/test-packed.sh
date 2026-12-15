@@ -40,6 +40,37 @@ if grep -r -n --include='*.js' --exclude='interactive-*.js' -E "(from|import|req
 fi
 pnpm exec tsc --noEmit
 pnpm test
+# Verify packed HackshError narrowing and shared constructor identity across entry points.
+node --input-type=module -e '
+  import assert from "node:assert/strict";
+  import { defineCommand, HackshError } from "hacksh";
+  import { createPrettyPrinter } from "hacksh/printer";
+  import { runTestCommand } from "hacksh/testing";
+
+  const cli = defineCommand({
+    name: "packed-check",
+    subCommands: {
+      ok: defineCommand({ run: () => 0 }),
+    },
+  });
+  const missing = await runTestCommand(cli, ["unknown"]);
+  assert.equal(missing.exitCode, 2);
+  assert.ok(missing.error instanceof HackshError, "testing entry point shares HackshError");
+  assert.equal(missing.error.detail.kind, "usage");
+  assert.equal(missing.error.detail.reason, "unknown-command");
+
+  const stdout = [];
+  const pretty = createPrettyPrinter({
+    color: false,
+    stdout: { write: (chunk) => stdout.push(chunk) },
+    stderr: { write: () => {} },
+  });
+  const exitErr = new HackshError("stopped", { kind: "exit", exitCode: 7 });
+  await pretty.print({ type: "output", kind: "json", data: exitErr });
+  const parsed = JSON.parse(stdout.join(""));
+  assert.equal(parsed.kind, "exit", "printer entry point shares HackshError");
+  assert.equal(parsed.exitCode, 7);
+'
 # Exercise native Node TypeScript loading and stream routing without snapshotting text.
 for cli in cli-options prompts-cli stdin-forward-cli; do
   node "src/$cli.ts" --help > /dev/null
