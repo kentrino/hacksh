@@ -1,77 +1,73 @@
 ---
-title: サブパッケージから実行中の logger と signal を取得できる @hacksh/context を公開する
+title: 実行中の logger・signal・exec・wait を取得できる hacksh/context を提供する
 theme: natural-api
 ---
 
 # Problem
 
-CLI が呼ぶライブラリの深い関数でデバッグログを出すには、途中の関数にも logger を渡す必要がある。ライブラリの関数シグネチャを保ったまま、コマンドと同じログ設定とキャンセル通知を使いたい。
+CLI が呼ぶ深いヘルパー関数やサブパッケージから、コマンドと同じログ設定・キャンセル通知・外部コマンド実行・待機表示を使うには、途中の関数すべてに `logger` / `signal` / `exec` / `wait` を引き回す必要がある。また、現在は `packages/runtime/src/exec.ts` に `createStubExec` 専用の `execContexts`（`AsyncLocalStorage`）が独立して存在しており、実行コンテキストのストアが二重になる。
 
 # API 案
 
-ライブラリは `@hacksh/context` だけに依存する。CLI 側は従来どおり関数を呼ぶ。
+`hacksh` 本体と軽量サブパス `hacksh/context` の両方から `getContext` / `withContext` / `HackshContext` を提供する。
 
 ```ts
-import { getContext } from "@hacksh/context";
+import { getContext } from "hacksh/context";
 
 export async function extractSignatures(options: ExtractOptions) {
-  const { logger, signal } = getContext();
+  const { logger, signal, exec, wait } = getContext();
   logger.debug("Discovering packages", { cwd: options.cwd });
   signal.throwIfAborted();
-  return discoverPackages(options);
+  return wait("Scanning workspace", () => exec("git", ["status", "--short"], { cwd: options.cwd }));
 }
 ```
 
-`getContext()` は呼び出した時点の値を返す。モジュールの初期化時に取得すると、その後のコマンド実行を反映しないため、関数内で取得する。コマンド外でも使えるよう、既定では出力しない logger と中断されていない signal を返す。`args`、`input`、`output` はコマンドに閉じる。
+- `getContext()` は呼び出した時点のコンテキストを返す。モジュール初期化時ではなく関数内で取得する。
+- `args`、`rawArgs`、`stdin`、`output`、`emit` はコマンド呼び出しに固有のため `CommandContext` に残す。
+- ライブラリからは `hacksh` を `peerDependencies`（必要なら optional）として `hacksh/context` を import する。別 npm パッケージを新設しない代わりに、`hacksh` 自身の依存が伴うトレードオフを受け入れる。
 
 # 内部設計
 
-`packages/context` に外部依存のない公開パッケージを追加する。既存の `Logger` インターフェースとプロパティの型、何も出力しない実装を置く。実際の出力は引き続き hacksh が担い、既存の型の公開元を維持する。[0068](../../closed/0068-internal-package-boundaries/issue.md) の非公開パッケージ分割とは別に、公開対象と依存検査に追加する。
+## 単一ストアとエントリ構成
 
-hacksh は `@hacksh/*` をバンドルするため、ライブラリが直接 import したコピーと同じストアを参照できるようにする。同じ JS 実行環境内で互換性のあるコピーが共有するキーを定める。
+- `packages/hacksh/src/context.ts` にストア、既定値、`getContext`、`withContext`、`HackshContext` を置き、`packages/hacksh/package.json` の `exports` に `"./context"` を追加する。`packages/hacksh/src/index.ts` からも同じ API を再エクスポートする。
+- バンドルや二重インストールでモジュールが複製されても同じストアを共有できるよう、`globalThis` 上の `Symbol.for("hacksh/context/v1")` に 1 つの `AsyncLocalStorage` を置く。
+- 既存の `packages/runtime/src/exec.ts` の `execContexts` は廃止し、この単一ストア内の非公開スロット（`ExecContext | undefined`）へ統合する。`ExecContext`（`terminal`、`print`、`onCommandEnd` など）は公開の `HackshContext` には露出しない。
 
 ```ts
-import { AsyncLocalStorage } from "node:async_hooks";
-
 export interface HackshContext {
   readonly logger: Logger;
   readonly signal: AbortSignal;
-}
-
-const key = Symbol.for("@hacksh/context/v1");
-const registry = globalThis as typeof globalThis & {
-  [key]?: AsyncLocalStorage<HackshContext>;
-};
-const storage = (registry[key] ??= new AsyncLocalStorage<HackshContext>());
-
-export function getContext(): HackshContext {
-  return storage.getStore() ?? defaultContext;
-}
-
-export function withContext<T>(patch: Partial<HackshContext>, fn: () => T): T {
-  const parent = getContext();
-  return storage.run(
-    {
-      logger: patch.logger ?? parent.logger,
-      signal: patch.signal ?? parent.signal,
-    },
-    fn,
-  );
+  readonly exec: Exec;
+  readonly wait: Wait;
 }
 ```
 
-[0070](../../closed/0070-invocation-lifecycle/issue.md) のハンドラ呼び出し箇所で、コマンドに渡す値をそのまま設定する。既存の exec 用ストアは独立して維持する。
+## コマンド外での既定動作と `withContext`
+
+コマンド外（単体テストや通常の Node スクリプト）でも 4 フィールドすべてがそのまま使えるフォールバックを返す。
+
+- `logger`: 何も出力しない no-op logger（`with` / `getChild` の連鎖も無出力）。
+- `signal`: 中断されない既定の `AbortSignal`。
+- `exec`: 表示なし（`print` は破棄、`interactive: false`、専用 `TerminalLock`、コンテキストの `signal`）で実際に子プロセスを実行する `createExec`。初期化コストを抑えるため遅延生成する。
+- `wait`: 引数検証と `signal.throwIfAborted()` を行い、表示なしで `work()` を実行して結果を返す。
+- `createStubExec` は引き続き内部の `ExecContext` スロットを参照し、`runCommand` / `runTestCommand` の外で呼ばれた場合は従来どおり例外を投げる。
+
+`withContext(patch, fn)` で `signal` だけを差し替えた場合、`exec` / `wait` を明示指定していなければ差し替え後の `signal` を使うように派生させる（`getContext().signal` と `getContext().exec` / `wait` のキャンセルが食い違わないようにする）。非公開の `ExecContext` スロットも `withContext` の内側へ引き継ぎ、`patch.signal` があれば反映する。
+
+## 実行ライフサイクルとの接続
+
+[0070](../../closed/0070-invocation-lifecycle/issue.md) の `packages/hacksh/src/invocation.ts` のハンドラ呼び出し箇所で、コマンドに渡す `{ logger, signal, exec, wait }` と内部 `ExecContext` を 1 回のストア実行で設定する。
 
 ```ts
-const { logger, signal } = commandContext;
-await withContext({ logger, signal }, () => command.run(commandContext));
+await runWithInvocationContext({ logger, signal, exec, wait }, execContext, invoke);
 ```
-
-`withContext({ logger: logger.getChild("extract") }, fn)` で配下のログだけを分類できる。省略した signal は親から引き継ぐ。伝播範囲はスコープ内で開始した非同期処理までとし、別プロセスや Worker への転送は対象外とする。
 
 # 完了条件
 
-- [ ] 配布物を使い、hacksh 本体と別にインストールした `@hacksh/context` から、ハンドラと同一の logger と signal が取得できることを検証する。ログレベル、ファイル出力、キャンセルが反映される。
-- [ ] `await` 後の継承、並行実行の分離、入れ子での部分上書き、正常終了・例外・Promise の拒否後の親スコープ復帰をテストする。
-- [ ] hacksh 未導入でも型検査と実行が通り、既定 logger の `with` と `getChild` を連鎖しても出力されない。
-- [ ] 公開設定とリリース手順を整備し、README に関数内での取得例とテストでの差し替え例を載せる。
+- [ ] `hacksh` と `hacksh/context` の両方から `getContext` / `withContext` / `HackshContext` を利用できる。配布物（`pnpm run test:packed`）で `hacksh` と `hacksh/context` の両エントリが同一の実行コンテキストを共有することを検証する。
+- [ ] `runCommand` / `runTestCommand` 内で `getContext()` からハンドラと同一の `logger` / `signal` / `exec` / `wait` が取得でき、ログレベル・ファイル出力・キャンセル・`createStubExec` が反映される。
+- [ ] `await` 後の継承、並行実行の分離、入れ子での部分上書き（`withContext({ logger: logger.getChild("sub") })` や `withContext({ signal })` による `exec` / `wait` への追従）、正常終了・例外・Promise 拒否後の親スコープ復帰をテストする。
+- [ ] コマンド外で `getContext()` の `logger`（`with` / `getChild` 連鎖含む）・`signal`・`exec`・`wait` がフォールバック動作し、`createStubExec` は引き続きコマンド外で例外になることを確認する。
+- [ ] `packages/runtime/src/exec.ts` の独立した `execContexts`（`AsyncLocalStorage`）を廃止し、単一ストアへ統合する。
+- [ ] README と JSDoc に `hacksh/context` の使い方、コマンド外の挙動、テストでの差し替え例を記載し、`pnpm run ready`・`pnpm run test:packed`・`pnpm run test:prompt-pty` を通す。
