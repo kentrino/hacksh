@@ -300,6 +300,7 @@ describe("checkWorkspaceBoundaries", () => {
 
 it.each([
   ["logging", "@hacksh/parser"],
+  ["context", "hacksh"],
   ["pipe", "hacksh"],
   ["printer", "@hacksh/logging"],
 ])("rejects type imports from %s to %s", (source, target) => {

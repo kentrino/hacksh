@@ -1,5 +1,5 @@
 import type { AnyCommandDef, RootCommandDef, ResolvedRootNamedArgs } from "./command.ts";
-import { activeExecContext, markStubExec } from "./context-store.ts";
+import { activeExecContext, markStubExec } from "@hacksh/context";
 import type { HackshError } from "./errors.ts";
 import {
   createExecWithRunner,

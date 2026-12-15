@@ -22,7 +22,7 @@ import type {
 } from "./command.ts";
 import { commandErrorExitCode, reportCommandError } from "./command-error.ts";
 import { createOutput } from "./command-output.ts";
-import { runWithInvocationContext } from "./context-store.ts";
+import { runWithInvocationContext } from "@hacksh/context";
 import {
   attachUsageCommand,
   HackshError,
