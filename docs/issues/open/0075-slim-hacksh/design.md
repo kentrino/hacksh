@@ -69,7 +69,7 @@ pipe は入力検証、emit の検証と直列化、保留中の書き込みの�
 ## 3. 経路解決と help
 
 - **parser** は [0070](../../closed/0070-invocation-lifecycle/issue.md) の `route.ts` から、トークンの所属判定、親子の探索、未消費引数と未知トークンの返却を引き取る。宣言型に対してジェネリックに動作し、元のコマンドを保持する。未知のサブコマンドを例外にする判断や環境変数名の検査タイミングは本体で決める。
-- **parser** は `usage.ts` の `describeCommand` などから、宣言順、alias、既定値の秘匿、環境変数名、組み込みフラグの情報を生成する。[0071](../0071-option-model/issue.md) の `describeOptions` を共有する。
+- **parser** は `usage.ts` の `describeCommand` などから、宣言順、alias、既定値の秘匿、環境変数名、組み込みフラグの情報を生成する。[0071](../../closed/0071-option-model/issue.md) の `describeOptions` を共有する。
 - **printer** は `formatUsage`、`appendOptions` などの整形と描画を担当する。入力は既存の表示用 `UsageSummary` に限定する。
 - **hacksh** は parser の宣言情報を printer の表示型に変換する。`describeCommandTree`、`summarizeUsage`、`renderUsage`、`showUsage` の公開窓口、対象パスの選択、出力先の指定を残す。parser から printer の型を import しない。
 
