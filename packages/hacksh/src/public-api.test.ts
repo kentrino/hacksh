@@ -312,9 +312,7 @@ describe("public command execution API", () => {
       .parameter(0)
       .toEqualTypeOf<HackshError>();
     const cause = new Error("cause");
-    class AppError extends HackshError {
-      override name = "AppError";
-    }
+    class AppError extends HackshError {}
     const error = new AppError("application failed", undefined, { cause });
     expect(error).toBeInstanceOf(Error);
     expect(error).toMatchObject({ name: "AppError", message: "application failed", cause });

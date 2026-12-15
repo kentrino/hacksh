@@ -92,7 +92,5 @@ export function attachUsageCommand(
   // prints that command as a standalone root.
   if (detail.route !== undefined) return;
   if (existingCommand === undefined) usageCommands.set(error, command);
-  if (Object.isExtensible(detail)) {
-    detail.route = { commandPath: [...commandPath] };
-  }
+  detail.route = { commandPath: [...commandPath] };
 }

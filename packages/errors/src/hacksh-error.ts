@@ -35,7 +35,7 @@ function normalizeDetail(detail: unknown): HackshErrorDetail {
     const { nonInteractiveReason: _, ...rest } = typedDetail;
     return rest;
   }
-  return typedDetail;
+  return { ...typedDetail };
 }
 
 /** An expected CLI failure with structured detail stored in a non-enumerable private field. */
@@ -45,7 +45,7 @@ export class HackshError extends Error {
   constructor(message = "", detail: HackshErrorDetail = { kind: "error" }, options?: ErrorOptions) {
     const normalized = normalizeDetail(detail);
     super(message, options);
-    this.name = "HackshError";
+    this.name = new.target.name;
     this.#detail = normalized;
   }
 

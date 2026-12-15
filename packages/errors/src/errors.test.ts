@@ -81,6 +81,19 @@ describe("HackshError construction and runtime validation", () => {
     expect(error.detail).toEqual({ kind: "error" });
   });
 
+  it("owns a shallow copy of detail and preserves subclass names", () => {
+    const shared = Object.freeze({ kind: "usage" as const });
+    const error = new HackshError("bad usage", shared);
+    expect(error.detail).toEqual(shared);
+    expect(error.detail).not.toBe(shared);
+    expect(Object.isExtensible(error.detail)).toBe(true);
+
+    class NotFoundError extends HackshError {}
+    const sub = new NotFoundError("missing");
+    expect(sub.name).toBe("NotFoundError");
+    expect(summarizeError(sub).name).toBe("NotFoundError");
+  });
+
   it("constructs all 9 kinds with non-enumerable private detail", () => {
     const cause = new Error("root cause");
     const cases: readonly [HackshErrorKind, HackshErrorDetail][] = [

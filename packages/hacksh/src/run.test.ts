@@ -2218,4 +2218,51 @@ describe("exitCodes", () => {
     );
     expect(result.exitCode).toBe(6);
   });
+
+  it("does not mutate reused or frozen usage detail objects when attaching routes", async () => {
+    const sharedUsage = { kind: "usage" } as const;
+    const frozenUsage = Object.freeze({ kind: "usage" as const });
+    const root = defineCommand({
+      name: "tool",
+      subCommands: {
+        alpha: defineCommand({
+          description: "alpha command",
+          run() {
+            throw new HackshError("bad alpha", sharedUsage);
+          },
+        }),
+        beta: defineCommand({
+          description: "beta command",
+          run() {
+            throw new HackshError("bad beta", sharedUsage);
+          },
+        }),
+        gamma: defineCommand({
+          description: "gamma command",
+          run() {
+            throw new HackshError("bad gamma", frozenUsage);
+          },
+        }),
+      },
+    });
+
+    const alphaResult = await runTestCommand(root, ["alpha"]);
+    expect(alphaResult.exitCode).toBe(2);
+    expect(sharedUsage).toEqual({ kind: "usage" });
+    expect("route" in sharedUsage).toBe(false);
+
+    const betaResult = await runTestCommand(root, ["beta"]);
+    expect(betaResult.exitCode).toBe(2);
+    const betaUsage = betaResult.events.find((e) => e.type === "usage");
+    expect(betaUsage?.type === "usage" ? betaUsage.usage.synopsis : undefined).toContain(
+      "tool beta",
+    );
+
+    const gammaResult = await runTestCommand(root, ["gamma"]);
+    expect(gammaResult.exitCode).toBe(2);
+    const gammaUsage = gammaResult.events.find((e) => e.type === "usage");
+    expect(gammaUsage?.type === "usage" ? gammaUsage.usage.synopsis : undefined).toContain(
+      "tool gamma",
+    );
+  });
 });
