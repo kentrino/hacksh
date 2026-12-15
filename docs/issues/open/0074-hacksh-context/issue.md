@@ -50,10 +50,13 @@ export function getContext(): HackshContext {
 
 export function withContext<T>(patch: Partial<HackshContext>, fn: () => T): T {
   const parent = getContext();
-  return storage.run({
-    logger: patch.logger ?? parent.logger,
-    signal: patch.signal ?? parent.signal,
-  }, fn);
+  return storage.run(
+    {
+      logger: patch.logger ?? parent.logger,
+      signal: patch.signal ?? parent.signal,
+    },
+    fn,
+  );
 }
 ```
 
