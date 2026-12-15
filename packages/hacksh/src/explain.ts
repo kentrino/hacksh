@@ -11,7 +11,7 @@ import {
 } from "@hacksh/parser";
 import type { ArgsSchema } from "@hacksh/schema";
 import type { AnyCommandDef, RootCommandDef } from "./command.ts";
-import { loadConfig } from "./config.ts";
+import { loadConfig } from "@hacksh/config";
 import type { ValidationIssue } from "./errors.ts";
 import { resolveCommand } from "./route.ts";
 import type { ConfigRunOptions, ExplainCommandOptions } from "./run.ts";

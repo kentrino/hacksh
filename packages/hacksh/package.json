@@ -55,6 +55,7 @@
     "wrap-ansi": "catalog:"
   },
   "devDependencies": {
+    "@hacksh/config": "workspace:*",
     "@hacksh/context": "workspace:*",
     "@hacksh/errors": "workspace:*",
     "@hacksh/logging": "workspace:*",
@@ -62,7 +63,8 @@
     "@hacksh/pipe": "workspace:*",
     "@hacksh/printer": "workspace:*",
     "@hacksh/runtime": "workspace:*",
-    "@hacksh/schema": "workspace:*"
+    "@hacksh/schema": "workspace:*",
+    "@hacksh/testing": "workspace:*"
   },
   "peerDependencies": {
     "zod": "^4.0.0"

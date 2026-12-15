@@ -274,17 +274,4 @@ describe("hacksh/context", () => {
       expect(parentStillAbortsChildScope).toBe(true);
     });
   });
-  it("keeps createStubExec throwing outside a command even inside withContext", async () => {
-    const stub = createStubExec(() => ({ stdout: "ok" }));
-    expect(() => stub("git", ["status"])).toThrow(
-      "Stub exec must run inside runCommand or runTestCommand",
-    );
-
-    const controller = new AbortController();
-    withContext({ signal: controller.signal }, () => {
-      expect(() => stub("git", ["status"])).toThrow(
-        "Stub exec must run inside runCommand or runTestCommand",
-      );
-    });
-  });
 });

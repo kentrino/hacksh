@@ -1,17 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { posix, win32, type PlatformPath } from "node:path";
-import {
-  assertUniqueConfigKeys,
-  lookupConfigValue,
-  type ConfigLayer,
-  type ConfigScope,
-  type LoadedConfig,
-} from "@hacksh/parser";
-import { HackshError } from "./errors.ts";
+import type { ConfigLayer, ConfigScope, LoadedConfig } from "@hacksh/parser";
+import { HackshError } from "@hacksh/errors";
 import { resolveAppPaths } from "./paths.ts";
 
-export { assertUniqueConfigKeys, lookupConfigValue };
+export { resolveAppPaths, type AppPaths, type ResolveAppPathsOptions } from "./paths.ts";
 export type { ConfigLayer, ConfigScope, LoadedConfig };
 
 export interface LoadConfigOptions {

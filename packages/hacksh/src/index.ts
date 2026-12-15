@@ -58,10 +58,10 @@ export type {
   PipeJson,
   PipeJsonLines,
 } from "./pipe.ts";
-export { loadConfig } from "./config.ts";
-export type { ConfigLayer, ConfigScope, LoadConfigOptions, LoadedConfig } from "./config.ts";
-export { resolveAppPaths } from "./paths.ts";
-export type { AppPaths, ResolveAppPathsOptions } from "./paths.ts";
+export { loadConfig } from "@hacksh/config";
+export type { ConfigLayer, ConfigScope, LoadConfigOptions, LoadedConfig } from "@hacksh/config";
+export { resolveAppPaths } from "@hacksh/config";
+export type { AppPaths, ResolveAppPathsOptions } from "@hacksh/config";
 export type { Output } from "./command-output.ts";
 export type {
   LogDestination,

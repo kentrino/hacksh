@@ -9,6 +9,13 @@
 ```mermaid
 flowchart TD
   H[hacksh] --> L[logging]
+  H --> G[config]
+  G --> P
+  G --> E
+  H --> B[testing]
+  B --> C
+  B --> R
+  B --> O
   H --> C[context]
   C --> L
   C --> R
@@ -78,7 +85,7 @@ pipe は入力検証、emit の検証と直列化、保留中の書き込みの�
 
 ## 4. 実行ライフサイクルとの接続
 
-[0070](../../closed/0070-invocation-lifecycle/issue.md) の分担を引き継ぐ。`run.ts` は公開関数とシグナル管理、`invocation.ts` は実行と失敗の報告、`explain.ts` は出典の公開と秘匿、`terminal-output.ts` は出力の準備と後始末を担う。テスト用の差し替えと記録収集は `testing.ts` に残す。実行ごとに logger、signal、出力先を接続し、モジュールの共有状態に保存しない。
+[0070](../../closed/0070-invocation-lifecycle/issue.md) の分担を引き継ぐ。`run.ts` は公開関数とシグナル管理、`invocation.ts` は実行と失敗の報告、`explain.ts` は出典の公開と秘匿、`terminal-output.ts` は出力の準備と後始末を担う。設定ファイルの探索・読み込みとアプリのディレクトリ解決は `@hacksh/config`、設定値と引数の対応付けは parser が担う。`@hacksh/testing` は exec・プロンプト・標準入力のスタブと設定違反の記録を提供する。本体の `testing.ts` は `runTestCommand` の実行とイベント・出力の収集を担う。実行ごとに logger、signal、出力先を接続し、モジュールの共有状態に保存しない。
 
 ## 移行と検証
 

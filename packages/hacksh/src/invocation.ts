@@ -36,7 +36,7 @@ import { createLogger, filterLogPrinter } from "@hacksh/logging";
 import type { OutputOptions } from "./output-policy.ts";
 import { resolvePackageVersion } from "./package-version.ts";
 import { parseCommandArgs } from "./parser.ts";
-import { resolveAppPaths } from "./paths.ts";
+import { resolveAppPaths } from "@hacksh/config";
 import { readPipeContract, readPipeRun } from "./pipe.ts";
 import { runPipeCommand } from "@hacksh/pipe";
 import { resolveCommand, visibleCommandKeys, type CommandSegment } from "./route.ts";
