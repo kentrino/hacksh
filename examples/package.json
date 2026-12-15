@@ -5,6 +5,7 @@
   "scripts": {
     "cli-options": "node src/cli-options.ts",
     "dashboard": "node src/dashboard.ts",
+    "preview": "node src/preview.ts",
     "prompts-cli": "node src/prompts-cli.ts",
     "stdin-forward-cli": "node src/stdin-forward-cli.ts",
     "test": "vp test"

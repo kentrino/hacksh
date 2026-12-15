@@ -1,6 +1,6 @@
 # hacksh Examples
 
-Each example is a self-contained single-file CLI using the public `hacksh`, `hacksh/printer`, and `hacksh/testing` entry points. Subcommands are named after the CLI options and APIs they demonstrate.
+Each example is a CLI using the public `hacksh`, `hacksh/printer`, and `hacksh/testing` entry points. Subcommands are named after the CLI options and APIs they demonstrate.
 
 This directory is a private `pnpm` workspace package (`hacksh-examples`) that depends on `hacksh` via `workspace:*`, mirroring an external consumer.
 
@@ -21,6 +21,23 @@ Run `vp pack` from the repository root before that or before invoking an individ
 | [`src/prompts-cli.ts`](./src/prompts-cli.ts)             | `prompt.autocomplete`, `prompt.select`, `prompt.text`, `prompt.confirm`, `ctx.wait` (`end: "vanish"`), and `createPrettyPrinter({ symbols: "ascii" })`                                                                                                                                                    |
 | [`src/stdin-forward-cli.ts`](./src/stdin-forward-cli.ts) | `stdin.readText`, `stdin.readLines`, `stdin.readJson`, `stdin.readJsonLines`, `allowUnknownArgs: true`, `rawArgs.unknown`, `rawArgs.passthrough` (`--`), and custom `Printer` + `eventStream`                                                                                                             |
 | [`src/examples.test.ts`](./src/examples.test.ts)         | Testing commands with `runTestCommand`, `createStubExec`, `createStubPrompter`, and `createStubStdin`                                                                                                                                                                                                     |
+
+## Aurora preview
+
+Run `pnpm build` at the repository root after changing hacksh. Compare the generated
+help at each level of the same mock CLI:
+
+```sh
+pnpm --dir examples preview --help
+pnpm --dir examples preview render --help
+pnpm --dir examples preview config --help
+pnpm --dir examples preview config show --help
+```
+
+Run `pnpm --dir examples preview render` to choose a palette, location and scene
+name. Use `render -y -n Dawn` for a non-interactive render or `render --fail`
+to see a child process fail with sample settings. The local simulation writes
+no files. Use `list` for locations and `config show` for the defaults.
 
 ## Dashboard
 

@@ -8,6 +8,7 @@ import {
   runTestCommand,
 } from "hacksh/testing";
 import { cliOptions } from "./cli-options.ts";
+import { preview } from "./preview.ts";
 import { promptsCli, runPromptsCli } from "./prompts-cli.ts";
 import { runStdinForwardCli, stdinForwardCli } from "./stdin-forward-cli.ts";
 
@@ -20,6 +21,26 @@ afterEach(() => {
 });
 
 describe("hacksh examples", () => {
+  it.each(["", "render", "config", "config show"])(
+    "shows preview help without running a command %s",
+    async (path) => {
+      const exec = createStubExec(() => ({ stdout: "" }));
+      const result = await runTestCommand(preview, [...path.split(" ").filter(Boolean), "--help"], {
+        exec,
+      });
+      expect(result.exitCode).toBe(0);
+      expect(exec.calls).toHaveLength(0);
+    },
+  );
+
+  it("renders a named scene without prompts", async () => {
+    const exec = createStubExec(() => ({ stdout: "" }));
+    const result = await runTestCommand(preview, ["render", "-y", "-n", "Dawn"], { exec });
+    expect(result.exitCode).toBe(0);
+    expect(exec.calls).toHaveLength(1);
+    expect(JSON.stringify(result.events)).toContain("Rendered Dawn over Sapporo");
+  });
+
   it("runs cli-options types with positionals, arrays, objects, and records", async () => {
     const result = await runTestCommand(
       cliOptions,
