@@ -5,7 +5,7 @@ theme: oss-readiness
 
 # Problem
 
-[0068](../0068-internal-package-boundaries/issue.md) で内部パッケージを分けても、ログの出力形式、pipe の書き込み制御、argv の経路解決、help の整形が `packages/hacksh/src/` に残る。たとえば pipe の書き込みをテストするだけでも、実行側の型が `BaseCommandContext` とコマンド定義を参照する。同じパッケージ内では、これらの処理から実行ライフサイクルへの逆参照を境界検査で防げない。
+[0068](../../closed/0068-internal-package-boundaries/issue.md) で内部パッケージを分けても、ログの出力形式、pipe の書き込み制御、argv の経路解決、help の整形が `packages/hacksh/src/` に残る。たとえば pipe の書き込みをテストするだけでも、実行側の型が `BaseCommandContext` とコマンド定義を参照する。同じパッケージ内では、これらの処理から実行ライフサイクルへの逆参照を境界検査で防げない。
 
 # Goal
 

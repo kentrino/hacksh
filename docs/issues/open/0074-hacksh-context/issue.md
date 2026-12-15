@@ -26,7 +26,7 @@ export async function extractSignatures(options: ExtractOptions) {
 
 # 内部設計
 
-`packages/context` に外部依存のない公開パッケージを追加する。既存の `Logger` インターフェースとプロパティの型、何も出力しない実装を置く。実際の出力は引き続き hacksh が担い、既存の型の公開元を維持する。[0068](../0068-internal-package-boundaries/issue.md) の非公開パッケージ分割とは別に、公開対象と依存検査に追加する。
+`packages/context` に外部依存のない公開パッケージを追加する。既存の `Logger` インターフェースとプロパティの型、何も出力しない実装を置く。実際の出力は引き続き hacksh が担い、既存の型の公開元を維持する。[0068](../../closed/0068-internal-package-boundaries/issue.md) の非公開パッケージ分割とは別に、公開対象と依存検査に追加する。
 
 hacksh は `@hacksh/*` をバンドルするため、ライブラリが直接 import したコピーと同じストアを参照できるようにする。同じ JS 実行環境内で互換性のあるコピーが共有するキーを定める。
 

@@ -9,7 +9,7 @@ theme: oss-readiness
 
 # 内部設計
 
-[0068](../0068-internal-package-boundaries/issue.md) の hacksh 内で分割する。次は通常経路の抜粋。例外処理と後始末も含めて `withPreparedOutput` に移す。
+[0068](../../closed/0068-internal-package-boundaries/issue.md) の hacksh 内で分割する。次は通常経路の抜粋。例外処理と後始末も含めて `withPreparedOutput` に移す。
 
 ```ts
 // Before — invokeWithOutput

@@ -51,4 +51,4 @@ resolveArgLayers(command, tokenized, {
 - [ ] 同一の宣言について camelCase、kebab-case、短縮名、否定形、JSON、繰り返し、衝突の解析結果と help を対にして検証する。
 - [ ] `-h`・`-v` の上書きを含む既存の優先順位を維持する。上書きの警告や禁止は互換性判断を伴うため含めない。
 - [ ] 実行と explain で argv・env・config・既定値の優先順と出典が一致する。`false` の明示指定と省略を区別し、親の位置引数を子に渡さない。
-- [ ] [0068](../0068-internal-package-boundaries/issue.md) の依存方向と公開型を維持し、`pnpm run ready` を通す。
+- [ ] [0068](../../closed/0068-internal-package-boundaries/issue.md) の依存方向と公開型を維持し、`pnpm run ready` を通す。
