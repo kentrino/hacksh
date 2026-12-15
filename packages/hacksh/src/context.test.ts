@@ -425,8 +425,8 @@ describe("hacksh/context", () => {
       expect(res.stdout).toBe("hi");
     });
 
-    it("provides fallback wait with validation, concurrency, and abort detection", async () => {
-      const { wait } = getContext();
+    it("provides fallback wait with validation, shared terminal lock, and abort detection", async () => {
+      const { wait, exec } = getContext();
 
       // Validation matches createWait contract.
       await expect(wait(() => "x", { message: "" })).rejects.toThrow(TypeError);
@@ -434,24 +434,31 @@ describe("hacksh/context", () => {
         TypeError,
       );
 
-      // Concurrent fallback waits do not collide on a shared TerminalLock.
-      const [a, b] = await Promise.all([
-        wait(
-          async () => {
-            await sleep(10);
-            return "a";
-          },
-          { message: "first" },
-        ),
-        wait(
-          async () => {
-            await sleep(10);
-            return "b";
-          },
-          { message: "second" },
-        ),
-      ]);
-      expect([a, b]).toEqual(["a", "b"]);
+      // Concurrent fallback waits share the fallback TerminalLock, matching in-command behavior.
+      let releaseFirst!: () => void;
+      const firstReady = new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+      const first = wait(
+        async () => {
+          await firstReady;
+          return "a";
+        },
+        { message: "first" },
+      );
+      await expect(wait(() => "b", { message: "second" })).rejects.toThrow(/already active/i);
+      releaseFirst();
+      expect(await first).toBe("a");
+
+      // Inherited-stdio exec inside fallback wait reports overlapping, matching in-command behavior.
+      const nestedResult = await wait(
+        () => exec(process.execPath, ["-e", ""], { stdout: "inherit", reject: false }),
+        { message: "outer" },
+      );
+      expect(nestedResult.status).toBe("failed");
+      if (nestedResult.status === "failed") {
+        expect(nestedResult.reason).toBe("overlapping");
+      }
 
       // Mid-execution abort detection works under withContext({ signal }) outside a command.
       const controller = new AbortController();

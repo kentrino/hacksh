@@ -78,24 +78,25 @@ function createNoopLogger(category: readonly string[] = []): Logger {
   return logger;
 }
 
+const fallbackTerminal = new TerminalLock();
+
 function createFallbackExecContext(signal: AbortSignal): ExecContext {
   return {
     env: process.env,
     mode: { interactive: false },
     print: () => undefined,
-    terminal: new TerminalLock(),
+    terminal: fallbackTerminal,
     signal,
   };
 }
 
 function createFallbackWait(signal: AbortSignal): Wait {
-  return (work, options) =>
-    createWait({
-      interactive: false,
-      print: () => Promise.resolve(),
-      terminal: new TerminalLock(),
-      signal,
-    })(work, options);
+  return createWait({
+    interactive: false,
+    print: () => Promise.resolve(),
+    terminal: fallbackTerminal,
+    signal,
+  });
 }
 
 const defaultLogger: Logger = createNoopLogger();
