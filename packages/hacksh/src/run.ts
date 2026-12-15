@@ -71,7 +71,7 @@ interface ExitCodesOption {
   exitCodes?: ExitCodeOverrides;
 }
 
-export interface PrinterSelectionContext<RootArgs = Record<string, never>> {
+export interface PrinterSelectionContext<RootArgs = Record<string, unknown>> {
   readonly rootArgs: RootArgs;
   readonly mode: TerminalMode;
 }
@@ -80,7 +80,7 @@ export interface PrinterSelectionContext<RootArgs = Record<string, never>> {
  * Synchronously select a primary printer from validated root options and the resolved terminal
  * mode. Return `undefined` to keep automatic output selection (including interactive mode).
  */
-export type PrinterSelector<RootArgs = Record<string, never>> = (
+export type PrinterSelector<RootArgs = Record<string, unknown>> = (
   context: PrinterSelectionContext<RootArgs>,
 ) => Printer | undefined;
 
@@ -101,7 +101,7 @@ type PrinterSelectionOptions<RootArgs> =
       selectPrinter?: PrinterSelector<RootArgs>;
     };
 
-export type RunCommandOptions<Data = unknown, RootArgs = Record<string, never>> = Omit<
+export type RunCommandOptions<Data = unknown, RootArgs = Record<string, unknown>> = Omit<
   OutputOptions,
   "printer"
 > &
@@ -138,7 +138,7 @@ export async function runCommand<
   return (await runCommandOutcome(root, argv, options)).exitCode;
 }
 
-export type RunMainOptions<Data = unknown, RootArgs = Record<string, never>> = Omit<
+export type RunMainOptions<Data = unknown, RootArgs = Record<string, unknown>> = Omit<
   OutputOptions,
   "printer"
 > &

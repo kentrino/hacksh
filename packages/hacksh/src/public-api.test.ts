@@ -1392,6 +1392,13 @@ describe("public selectPrinter API", () => {
         // @ts-expect-error showUsage only accepts a fixed printer
         selectPrinter: () => undefined,
       });
+      const wrapRunCommand = (options: RunCommandOptions) => runCommand(root, [], options);
+      const wrapRunMain = (options: RunMainOptions) => runMain(root, options);
+      const wrapRunMainSpread = (options?: RunMainOptions) =>
+        runMain(root, { ...options, logLevel: "debug" });
+      void wrapRunCommand;
+      void wrapRunMain;
+      void wrapRunMainSpread;
     };
     void checkTypes;
   });
