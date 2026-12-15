@@ -1,6 +1,7 @@
 ---
 title: logging と pipe を独立させ、hacksh 本体を公開 API と実行の組み立てに絞る
 theme: oss-readiness
+parked: low-priority
 ---
 
 # Problem
