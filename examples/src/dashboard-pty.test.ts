@@ -2,8 +2,9 @@ import { expect, it } from "vite-plus/test";
 import { key, openTerminal } from "../../scripts/test-support/terminal.ts";
 
 function dashboard(env: Record<string, string> = {}) {
-  return openTerminal(new URL("./dashboard.ts", import.meta.url), {
+  return openTerminal(new URL("./preview.ts", import.meta.url), {
     preload: new URL("./register-source.ts", import.meta.url),
+    args: ["dashboard"],
     rows: 60,
     env: { NO_COLOR: "1", ...env },
   });
@@ -27,7 +28,7 @@ it.each([
   { level: "debug", kept: true },
   { level: "info", kept: false },
 ])("applies the $level threshold to logs kept after cancellation", async ({ level, kept }) => {
-  const term = dashboard({ DASHBOARD_LOG_LEVEL: level });
+  const term = dashboard({ PREVIEW_LOG_LEVEL: level });
   await term.waitFor("Explore for 15 seconds");
   term.send(key.cancel);
   const screen = await term.finish(130);

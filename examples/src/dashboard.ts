@@ -1,5 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { defineCommand, runMain } from "hacksh";
+import { defineCommand } from "hacksh";
 
 const title = "Aurora over the Arctic";
 const shades = " .░▒▓█";
@@ -29,8 +29,7 @@ function aurora(edges: readonly number[], color: boolean): string {
   }).join("\n");
 }
 
-const dashboard = defineCommand({
-  name: "dashboard",
+export const dashboard = defineCommand({
   description: "Explore the hacksh dashboard while a local aurora is rendered",
   async run({ exec, logger, output, signal, wait }) {
     const interactive =
@@ -73,5 +72,3 @@ const dashboard = defineCommand({
     }
   },
 });
-
-await runMain(dashboard);

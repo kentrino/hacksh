@@ -1,19 +1,18 @@
+import { defineFeature } from "./feature-command.ts";
+import { createPrettyPrinter } from "hacksh/printer";
+import { prompts } from "./prompts.ts";
+import { stdinCommands, createEventJsonPrinter } from "./stdin.ts";
 import { realpathSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { z } from "zod";
 import {
-  defineCommandWith,
   describeCommandTree,
   explainCommand,
   HackshError,
   renderExplanation,
   runMain,
 } from "hacksh";
-
-interface AppData {
-  readonly invokedAt: string;
-}
 
 class ExampleAppError extends HackshError {
   readonly code: string;
@@ -24,13 +23,19 @@ class ExampleAppError extends HackshError {
   }
 }
 
-const defineAppCommand = defineCommandWith<AppData>();
+const rootArgsSchema = z.object({
+  ascii: z
+    .boolean()
+    .default(false)
+    .meta({ description: "Render prompts and spinners with ASCII symbols" }),
+  events: z.boolean().default(false).meta({
+    description: "Use a custom Printer + eventStream that writes PrintEvent JSON lines",
+  }),
 
-export const rootArgsSchema = z.object({
   profile: z
     .enum(["dev", "staging", "prod"])
     .default("dev")
-    .meta({ alias: "p", valueName: "PROFILE", description: "Target profile" }),
+    .meta({ alias: "P", valueName: "PROFILE", description: "Target profile" }),
   dryRun: z.boolean().default(false).meta({ alias: "n", description: "Skip side effects in exec" }),
   verbose: z
     .boolean()
@@ -45,7 +50,7 @@ export const rootArgsSchema = z.object({
 
 const exampleDir = dirname(fileURLToPath(import.meta.url));
 
-const typesCommand = defineAppCommand({
+const typesCommand = defineFeature({
   description: "Demonstrate positionals, scalars, booleans, enums, arrays, objects, and records",
   rootArgs: rootArgsSchema,
   args: z.object({
@@ -94,7 +99,7 @@ const typesCommand = defineAppCommand({
   },
 });
 
-const metaCommand = defineAppCommand({
+const metaCommand = defineFeature({
   description: "Demonstrate alias, valueName, env, config, and secret metadata",
   rootArgs: rootArgsSchema,
   args: z.object({
@@ -106,7 +111,7 @@ const metaCommand = defineAppCommand({
       }),
     ]),
     derived: z.string().default("from-default").meta({
-      description: "Uses derived env (CLI_OPTIONS_META_DERIVED) and config (meta.derived)",
+      description: "Uses derived env (FEATURES_META_DERIVED) and config (meta.derived)",
     }),
     customEnv: z.string().optional().meta({
       env: "CUSTOM_META_TOKEN",
@@ -138,7 +143,7 @@ const metaCommand = defineAppCommand({
   },
 });
 
-const execCommand = defineAppCommand({
+const execCommand = defineFeature({
   description: "Demonstrate exec with dryRun, redact, reject: false, and stdout: 'print'",
   rootArgs: rootArgsSchema,
   args: z.object({
@@ -193,8 +198,20 @@ const execCommand = defineAppCommand({
   },
 });
 
-const logOutputCommand = defineAppCommand({
-  description: "Demonstrate structured logger, output methods, paths, and invocation data",
+const logCommand = defineFeature({
+  description: "Emit structured log messages",
+  rootArgs: rootArgsSchema,
+  run({ rootArgs, logger }) {
+    const log = logger.with({ profile: rootArgs.profile });
+    log.step("Collecting invocation summary");
+    log.getChild("detail").debug("Verbose mode", { verbose: rootArgs.verbose });
+    log.info("Selected profile {profile}", { profile: rootArgs.profile });
+    log.success("Summary ready");
+  },
+});
+
+const outputCommand = defineFeature({
+  description: "Write text or JSON to stdout",
   rootArgs: rootArgsSchema,
   args: z.object({
     format: z
@@ -202,30 +219,13 @@ const logOutputCommand = defineAppCommand({
       .default("text")
       .meta({ alias: "f", valueName: "FORMAT", description: "Output format" }),
   }),
-  run({ args, rootArgs, logger, output, paths, data, commandPath }) {
-    const log = logger.with({ profile: rootArgs.profile });
-    log.step("Collecting invocation summary");
-    log.getChild("detail").debug("Invocation data", { invokedAt: data.invokedAt });
-    log.info("Resolved config path: {configPath}", { configPath: paths.config });
-    log.success("Summary ready");
-
-    const summary = {
-      commandPath,
-      profile: rootArgs.profile,
-      verbose: rootArgs.verbose,
-      invokedAt: data.invokedAt,
-      paths,
-    };
-
-    if (args.format === "json") {
-      output.json(summary);
-    } else {
-      output.println(`profile=${summary.profile} config=${summary.paths.config}`);
-    }
+  run({ args, rootArgs, output }) {
+    if (args.format === "json") output.json({ profile: rootArgs.profile });
+    else output.println(`profile=${rootArgs.profile}`);
   },
 });
 
-const errorsCommand = defineAppCommand({
+const errorsCommand = defineFeature({
   description: "Demonstrate HackshError subclasses, detail kinds (usage/exit), and exit codes",
   args: z.object({
     kind: z
@@ -257,7 +257,7 @@ const errorsCommand = defineAppCommand({
   },
 });
 
-const hiddenCommand = defineAppCommand({
+const hiddenCommand = defineFeature({
   hidden: true,
   description: "Hidden subcommand omitted from parent help but still callable by name",
   run({ output }) {
@@ -265,33 +265,44 @@ const hiddenCommand = defineAppCommand({
   },
 });
 
-export const cliOptions = defineAppCommand({
-  name: "cli-options",
+export const features = defineFeature({
+  name: "features",
   version: "1.0.0",
-  description: "Showcase hacksh CLI options, metadata, config, exec, logging, and errors",
+  description: "Try one hacksh feature at a time",
   args: rootArgsSchema,
   subCommands: {
     types: typesCommand,
     meta: metaCommand,
     exec: execCommand,
-    "log-output": logOutputCommand,
+    ...prompts,
+    ...stdinCommands,
+    log: logCommand,
+    output: outputCommand,
+    paths: defineFeature({
+      description: "Inspect resolved application paths",
+      run({ paths, output }) {
+        output.json(paths);
+      },
+    }),
+    data: defineFeature({
+      description: "Read typed invocation data",
+      run({ data, output }) {
+        output.json(data);
+      },
+    }),
+    tree: defineFeature({
+      description: "Inspect the command tree",
+      run({ output }) {
+        output.json(describeCommandTree(features));
+      },
+    }),
     errors: errorsCommand,
     hidden: hiddenCommand,
-    explain: defineAppCommand({
-      description: "Inspect provenance with explainCommand or dump describeCommandTree",
-      args: z.object({
-        tree: z
-          .boolean()
-          .default(false)
-          .meta({ description: "Output describeCommandTree(cliOptions) as JSON" }),
-      }),
-      async run({ args, rawArgs, output }) {
-        if (args.tree) {
-          output.json(describeCommandTree(cliOptions));
-          return;
-        }
+    explain: defineFeature({
+      description: "Explain argument sources for the command after --",
+      async run({ rawArgs, output }) {
         const targetArgv = rawArgs.passthrough.length > 0 ? rawArgs.passthrough : ["meta"];
-        const explanation = await explainCommand(cliOptions, targetArgv, {
+        const explanation = await explainCommand(features, targetArgv, {
           config: { cwd: exampleDir },
         });
         output.println(renderExplanation(explanation));
@@ -309,9 +320,21 @@ function isMainModule(): boolean {
   return pathToFileURL(realpathSync(entry)).href === import.meta.url;
 }
 
-if (isMainModule()) {
-  await runMain(cliOptions, {
+export function runFeatures(
+  argv: readonly string[] = process.argv.slice(2),
+  options?: { env?: Readonly<Record<string, string | undefined>> },
+) {
+  return runMain(features, {
+    argv,
+    env: options?.env,
     config: { cwd: exampleDir },
     data: { invokedAt: new Date().toISOString() },
+    selectPrinter: ({ rootArgs }) => {
+      if (rootArgs.events) return createEventJsonPrinter();
+      if (rootArgs.ascii) return createPrettyPrinter({ symbols: "ascii" });
+      return undefined;
+    },
   });
 }
+
+if (isMainModule()) await runFeatures();

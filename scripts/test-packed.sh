@@ -20,7 +20,22 @@ node --input-type=module -e '
     JSON.stringify({ compilerOptions: root.compilerOptions, include: ["src"], exclude: ["node_modules"] }, null, 2) + "\n",
   );
 ' "$project/examples/tsconfig.json"
-cp -R examples/{package.json,src,cli-options.config.json} "$project/examples/"
+cp -R examples/{package.json,src,features.config.json} "$project/examples/"
+# The PTY driver lives outside the consumer package, just as in the workspace.
+mkdir -p "$project/scripts/test-support"
+cp scripts/test-support/terminal.ts "$project/scripts/test-support/"
+cat > "$project/package.json" <<'JSON'
+{
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@xterm/headless": "catalog:",
+    "node-pty": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}
+JSON
 cd "$project/examples"
 npm pkg set 'dependencies.hacksh=file:../hacksh.tgz'
 # Resolve like a new consumer. The repository lockfile links hacksh to the workspace package.
@@ -106,10 +121,10 @@ node --input-type=module -e '
   assert.equal(parsed.exitCode, 7);
 '
 # Exercise native Node TypeScript loading and stream routing without snapshotting text.
-for cli in cli-options prompts-cli stdin-forward-cli; do
+for cli in features preview; do
   node "src/$cli.ts" --help > /dev/null
 done
-node src/dashboard.ts > artwork.txt 2> diagnostics.txt
+node src/preview.ts dashboard > artwork.txt 2> diagnostics.txt
 grep -q '[░▒▓█]' artwork.txt
 grep -q 'Column ' diagnostics.txt
 if grep -q 'Column ' artwork.txt || grep -q '[░▒▓█]' diagnostics.txt; then

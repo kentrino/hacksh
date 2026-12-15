@@ -2,7 +2,7 @@ import { expect, it } from "vite-plus/test";
 import { key, openTerminal } from "../../scripts/test-support/terminal.ts";
 
 function autocomplete(cols = 80, ascii = false) {
-  return openTerminal(new URL("./prompts-cli.ts", import.meta.url), {
+  return openTerminal(new URL("./features.ts", import.meta.url), {
     preload: new URL("./register-source.ts", import.meta.url),
     args: [...(ascii ? ["--ascii=1"] : []), "autocomplete"],
     cols,
@@ -52,7 +52,7 @@ it("uses the selected ASCII printer for prompts and output", async () => {
 });
 
 function release() {
-  return openTerminal(new URL("./prompts-cli.ts", import.meta.url), {
+  return openTerminal(new URL("./preview.ts", import.meta.url), {
     preload: new URL("./register-source.ts", import.meta.url),
     args: ["release"],
     env: { NO_COLOR: "1" },
