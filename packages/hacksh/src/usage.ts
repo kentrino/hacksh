@@ -44,27 +44,33 @@ export type {
 };
 
 function details(
-  description: string | undefined,
-  required: boolean,
-  defaultValue: unknown,
-  choices: readonly string[] | undefined,
+  item: UsageArgumentSummary | UsageOptionSummary,
+  compact: boolean,
   envName?: string,
   note?: string,
-): string {
-  const parts = [description, note];
-  if (choices) parts.push(`(Choices: ${choices.join(", ")})`);
-  if (required) parts.push("(Required)");
-  if (defaultValue !== undefined) parts.push(`(Default: ${formatDefault(defaultValue)})`);
-  if (envName !== undefined) parts.push(`(Env: ${envName})`);
-  return parts.filter(Boolean).join(" ");
+) {
+  const { required, defaultValue, choices } = item;
+  const flag = "takesValue" in item && !item.takesValue;
+  const candidates = flag && defaultValue === true ? ["true", "false"] : choices;
+  const values = compact && candidates?.length ? candidates : undefined;
+  const value = flag && defaultValue === true ? "true" : defaultValue;
+  const selected = typeof value === "string" && values?.includes(value) ? value : undefined;
+  const parts = note ? [note] : [];
+  if (choices && !values) parts.push(`Choices: ${choices.join(", ")}`);
+  if (required) parts.push("Required");
+  const implicitFalse = compact && flag && defaultValue === false;
+  if (!implicitFalse && defaultValue !== undefined && selected === undefined)
+    parts.push(`Default: ${formatDefault(defaultValue)}`);
+  if (envName !== undefined) parts.push(`Env: ${envName}`);
+  return { notes: parts, choices: values, selected };
 }
 
 function optionNote(
   repeatable: boolean,
   valueType: InputValueType | undefined,
 ): string | undefined {
-  if (repeatable) return "(Repeatable)";
-  if (valueType === "json") return "(JSON object)";
+  if (repeatable) return "Repeatable";
+  if (valueType === "json") return "JSON object";
   return undefined;
 }
 
@@ -345,54 +351,78 @@ function envDetail(option: UsageOptionSummary): string | undefined {
   return `${option.env}=${BOOLEAN_SPELLINGS.join("|")}`;
 }
 
-function appendOptions(
-  lines: string[],
-  title: string,
+interface HelpRow {
+  label: string;
+  description: string | undefined;
+  notes: string[];
+  choices?: readonly string[];
+  selected?: string;
+  env?: string;
+}
+
+function optionRows(
+  compact: boolean,
   options: readonly UsageOptionSummary[],
   builtins: readonly UsageBuiltinFlagSummary[] = [],
-): void {
-  if (options.length === 0 && builtins.length === 0) return;
-  lines.push("", title, "");
-  for (const option of options) {
+): HelpRow[] {
+  const rows: HelpRow[] = options.map((option) => {
     const flags = option.flags.map((flag) => {
       if (!flag.startsWith("--")) return flag;
-      if (option.takesValue) {
+      if (option.takesValue)
         return `${flag}=<${option.valueName}>${option.repeatable ? "..." : ""}`;
-      }
-      if (option.negatable) return `--[no-]${flag.slice(2)}`;
-      return flag;
+      return option.negatable ? `--[no-]${flag.slice(2)}` : flag;
     });
-    const note = optionNote(option.repeatable, option.valueType);
-    lines.push(
-      `  ${flags.join(", ")}  ${details(option.description, option.required, option.defaultValue, option.choices, envDetail(option), note)}`.trimEnd(),
-    );
-  }
-  for (const builtin of builtins) {
-    lines.push(`  ${builtin.flags.join(", ")}  ${builtin.description}`);
-  }
+    return {
+      label: flags.join(", "),
+      description: option.description,
+      env: compact ? option.env : undefined,
+      ...details(
+        option,
+        compact,
+        compact ? undefined : envDetail(option),
+        optionNote(option.repeatable, option.valueType),
+      ),
+    };
+  });
+  for (const builtin of builtins)
+    rows.push({ label: builtin.flags.join(", "), description: builtin.description, notes: [] });
+  return rows;
+}
+
+export function usageSections(summary: UsageSummary, compact = false) {
+  return [
+    {
+      title: "ARGUMENTS",
+      rows: summary.arguments.map((arg) => ({
+        label: arg.name + (arg.variadic ? "..." : ""),
+        description: arg.description,
+        ...details(arg, compact),
+      })),
+    },
+    { title: "OPTIONS", rows: optionRows(compact, summary.options, summary.builtins) },
+    { title: "ROOT OPTIONS", rows: optionRows(compact, summary.rootOptions) },
+    {
+      title: "COMMANDS",
+      rows: summary.commands.map((cmd) => ({
+        label: cmd.name,
+        description: cmd.description,
+        notes: [],
+      })),
+    },
+  ].filter((section) => section.rows.length);
 }
 
 function formatUsage(summary: UsageSummary): string {
   const lines: string[] = [];
   if (summary.heading) lines.push(summary.heading, "");
   lines.push(`USAGE ${summary.synopsis}`);
-
-  if (summary.arguments.length > 0) {
-    lines.push("", "ARGUMENTS", "");
-    for (const argument of summary.arguments) {
-      lines.push(
-        `  ${argument.name}${argument.variadic ? "..." : ""}  ${details(argument.description, argument.required, argument.defaultValue, argument.choices)}`.trimEnd(),
-      );
-    }
-  }
-
-  appendOptions(lines, "OPTIONS", summary.options, summary.builtins);
-  appendOptions(lines, "ROOT OPTIONS", summary.rootOptions);
-
-  if (summary.commands.length > 0) {
-    lines.push("", "COMMANDS", "");
-    for (const command of summary.commands) {
-      lines.push(`  ${command.name}  ${command.description ?? ""}`.trimEnd());
+  for (const { title, rows } of usageSections(summary)) {
+    lines.push("", title, "");
+    for (const row of rows) {
+      const body = [row.description, ...row.notes.map((note) => `(${note})`)]
+        .filter(Boolean)
+        .join(" ");
+      lines.push(`  ${row.label}  ${body}`.trimEnd());
     }
   }
   return lines.join("\n");

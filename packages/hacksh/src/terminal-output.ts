@@ -1,3 +1,4 @@
+import { usageSections } from "./usage.ts";
 import { commandEnvPrefix } from "@hacksh/parser";
 import {
   createPrintQueue,
@@ -84,9 +85,24 @@ export function prepareOutput(
   const filePrinters = logDestinations.map((destination) =>
     createFileLogPrinter(destination, { runInfo: () => runInfo }),
   );
-  const queue = createPrintQueue(
-    combinePrinters([{ print: (event) => primary.print(event) }, ...filePrinters]),
-  );
+  // Explicit --help runs before the live interactive renderer starts.
+  const display: Printer = {
+    print(event) {
+      if (interactiveEnabled && event.type === "usage" && event.stream === "stdout") {
+        return import("@hacksh/printer/interactive").then(({ renderHelp }) => {
+          const text = renderHelp(
+            event.usage,
+            usageSections(event.usage, true),
+            mode.color.stdout,
+            env,
+          );
+          return primary.print({ type: "output", kind: "text", text: text + "\n" });
+        });
+      }
+      return primary.print(event);
+    },
+  };
+  const queue = createPrintQueue(combinePrinters([display, ...filePrinters]));
   const startInteractive = async (signal: AbortSignal): Promise<void> => {
     const { createInteractivePrinter } = await import("@hacksh/printer/interactive");
     signal.throwIfAborted();

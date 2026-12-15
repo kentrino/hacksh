@@ -4,12 +4,38 @@ import { render, renderToString, type Instance } from "ink";
 import { createElement } from "react";
 import { basename } from "node:path";
 import { stripVTControlCharacters } from "node:util";
-import { ThemeProvider, RunView, reduceRun, type RunAction, type RunStore } from "@hacksh/ui";
+import {
+  HelpView,
+  type HelpSection,
+  ThemeProvider,
+  RunView,
+  reduceRun,
+  type RunAction,
+  type RunStore,
+} from "@hacksh/ui";
 import { normalizeJson } from "./serialization.ts";
 import { execGroup } from "./exec-group.ts";
-import type { PromptState, PromptPrintEvent, WaitPrintEvent } from "./printer.ts";
+import type { UsageSummary, PromptState, PromptPrintEvent, WaitPrintEvent } from "./printer.ts";
 import { createPrettyPrinter } from "./pretty.ts";
 import { eventStream, type Printer } from "./printer.ts";
+
+export function renderHelp(
+  usage: UsageSummary,
+  sections: readonly HelpSection[],
+  color: boolean,
+  env: Readonly<Record<string, string | undefined>>,
+) {
+  const columns = process.stdout.columns || 80;
+  const theme = createTheme({ background: terminalBackground(env) });
+  return renderToString(
+    createElement(
+      ThemeProvider,
+      { theme },
+      createElement(HelpView, { ...usage, sections, columns, color }),
+    ),
+    { columns },
+  );
+}
 
 export type MouseReportObserver = (chunk: Uint8Array | string) => void;
 
