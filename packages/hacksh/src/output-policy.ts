@@ -5,8 +5,7 @@ import {
   type TerminalMode,
   type TerminalOutput,
 } from "@hacksh/printer";
-import type { LogDestination } from "./log-file.ts";
-import type { LogLevel } from "./logger.ts";
+import type { LogDestination, LogLevel } from "@hacksh/logging";
 import { createPrettyPrinter } from "./printer-api.ts";
 
 export interface OutputOptions {

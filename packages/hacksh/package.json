@@ -56,7 +56,9 @@
   },
   "devDependencies": {
     "@hacksh/errors": "workspace:*",
+    "@hacksh/logging": "workspace:*",
     "@hacksh/parser": "workspace:*",
+    "@hacksh/pipe": "workspace:*",
     "@hacksh/printer": "workspace:*",
     "@hacksh/runtime": "workspace:*",
     "@hacksh/schema": "workspace:*"

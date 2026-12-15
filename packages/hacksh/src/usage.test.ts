@@ -1,7 +1,8 @@
 import { expect, it } from "vite-plus/test";
 import { z } from "zod";
 import { defineCommand } from "./command.ts";
-import { summarizeUsage, usageSections } from "./usage.ts";
+import { usageSections } from "@hacksh/printer";
+import { summarizeUsage } from "./usage.ts";
 
 it("shows only non-obvious flag defaults and marks enum defaults across command levels", () => {
   const root = defineCommand({

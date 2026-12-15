@@ -1,7 +1,5 @@
 import type { LogKind, LogLevel, LogProperties, LogRecord, Printer } from "@hacksh/printer";
-import { runtimeEnvNames } from "@hacksh/parser";
-import type { AnyCommandDef } from "./command.ts";
-import { HackshError, setUsageCommand, summarizeErrors } from "./errors.ts";
+import { summarizeErrors } from "@hacksh/errors";
 
 export type { LogKind, LogLevel, LogProperties, LogRecord };
 
@@ -31,7 +29,7 @@ export function meetsLogLevel(level: LogLevel, threshold: LogLevel): boolean {
   return LOG_LEVEL_RANK[level] >= LOG_LEVEL_RANK[threshold];
 }
 
-function formatInvalidValue(value: unknown): string {
+export function formatInvalidValue(value: unknown): string {
   try {
     return String(value);
   } catch {
@@ -39,12 +37,12 @@ function formatInvalidValue(value: unknown): string {
   }
 }
 
-function parseLogLevel(value: unknown): LogLevel | undefined {
+export function parseLogLevel(value: unknown): LogLevel | undefined {
   if (value === "warn") return "warning";
   return isLogLevel(value) ? value : undefined;
 }
 
-function invalidLogLevelMessage(source: string, value: string): string {
+export function invalidLogLevelMessage(source: string, value: string): string {
   return `Invalid ${source} value ${value}; expected ${LOG_LEVELS.join(", ")} (or warn)`;
 }
 
@@ -54,48 +52,6 @@ export function validateLogLevel(value: unknown, source: string): LogLevel | und
     throw new TypeError(invalidLogLevelMessage(source, formatInvalidValue(value)));
   }
   return parsed;
-}
-
-function readEnvironment(
-  env: Readonly<Record<string, string | undefined>>,
-  key: string,
-): string | undefined {
-  try {
-    return env[key];
-  } catch {
-    return undefined;
-  }
-}
-
-/** Resolve the primary output log level threshold from options and `<PREFIX>_LOG_LEVEL`. */
-export function resolveLogLevel(
-  command: AnyCommandDef,
-  configured: LogLevel | undefined,
-  env: Readonly<Record<string, string | undefined>>,
-  envPrefix?: string,
-): LogLevel | undefined {
-  const validatedConfigured = validateLogLevel(configured, "logLevel");
-  if (envPrefix !== undefined) {
-    const name = runtimeEnvNames(envPrefix).logLevel;
-    const value = readEnvironment(env, name);
-    if (value !== undefined && value !== "") {
-      const parsed = parseLogLevel(value);
-      if (parsed === undefined) {
-        const display =
-          typeof value === "string" ? JSON.stringify(value) : formatInvalidValue(value);
-        throw setUsageCommand(
-          new HackshError(invalidLogLevelMessage(name, display), {
-            kind: "usage",
-            reason: "invalid-environment",
-            route: { commandPath: [] },
-          }),
-          command,
-        );
-      }
-      return parsed;
-    }
-  }
-  return validatedConfigured;
 }
 
 /** Wrap a printer so only log events at or above `minLevel` are forwarded; non-log events always pass through. */

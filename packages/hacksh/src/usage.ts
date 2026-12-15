@@ -1,36 +1,26 @@
 import {
-  builtinFlags,
   commandEnvPath,
-  describeOptions,
+  describeCommand,
+  commandBuiltins,
+  displayVersion,
   envEncoding,
-  optionEnvNames,
 } from "@hacksh/parser";
+import { BOOLEAN_SPELLINGS, type ArgsSchema, type InputValueType } from "@hacksh/schema";
 import {
   assertRootCommandTree,
   resolveCommandPath,
   type AnyCommandDef,
   type RootCommandDef,
 } from "./command.ts";
-import { summarizeErrors } from "./errors.ts";
 import {
-  BOOLEAN_SPELLINGS,
-  POSITIONALS_KEY,
-  readArgInfo,
-  readInputShape,
-  readPositionals,
-  schemaCarriesConstraint,
-  schemaShape,
-  type ArgsSchema,
-  type InputValueType,
-} from "@hacksh/schema";
-import type {
-  Printer,
-  PrintStream,
-  UsageArgumentSummary,
-  UsageBuiltinFlagSummary,
-  UsageCommandSummary,
-  UsageOptionSummary,
-  UsageSummary,
+  formatUsage as formatHelp,
+  type Printer,
+  type PrintStream,
+  type UsageArgumentSummary,
+  type UsageBuiltinFlagSummary,
+  type UsageCommandSummary,
+  type UsageOptionSummary,
+  type UsageSummary,
 } from "@hacksh/printer";
 import { createPrettyPrinter } from "./printer-api.ts";
 
@@ -42,57 +32,6 @@ export type {
   UsageOptionSummary,
   UsageSummary,
 };
-
-function details(
-  item: UsageArgumentSummary | UsageOptionSummary,
-  compact: boolean,
-  envName?: string,
-  note?: string,
-) {
-  const { required, defaultValue, choices } = item;
-  const flag = "takesValue" in item && !item.takesValue;
-  const candidates = flag && defaultValue === true ? ["true", "false"] : choices;
-  const values = compact && candidates?.length ? candidates : undefined;
-  const value = flag && defaultValue === true ? "true" : defaultValue;
-  const selected = typeof value === "string" && values?.includes(value) ? value : undefined;
-  const parts = note ? [note] : [];
-  if (choices && !values) parts.push(`Choices: ${choices.join(", ")}`);
-  if (required) parts.push("Required");
-  const implicitFalse = compact && flag && defaultValue === false;
-  if (!implicitFalse && defaultValue !== undefined && selected === undefined)
-    parts.push(`Default: ${formatDefault(defaultValue)}`);
-  if (envName !== undefined) parts.push(`Env: ${envName}`);
-  return { notes: parts, choices: values, selected };
-}
-
-function optionNote(
-  repeatable: boolean,
-  valueType: InputValueType | undefined,
-): string | undefined {
-  if (repeatable) return "Repeatable";
-  if (valueType === "json") return "JSON object";
-  return undefined;
-}
-
-function defaultField(info: { secret: boolean; defaultValue: unknown }): {
-  defaultValue?: unknown;
-} {
-  if (info.secret || info.defaultValue === undefined) return {};
-  return { defaultValue: summarizeErrors(info.defaultValue) };
-}
-
-function formatDefault(value: unknown): string {
-  if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") {
-    return value.toString();
-  }
-  if (value === null) return "null";
-  try {
-    return JSON.stringify(value) ?? "undefined";
-  } catch {
-    return "[Unserializable]";
-  }
-}
 
 /**
  * One command and its descendants.
@@ -122,22 +61,6 @@ export interface CommandTreeNode {
   commands: readonly CommandTreeNode[];
 }
 
-interface DescribedCommand {
-  name: string;
-  version?: string;
-  description?: string;
-  hidden: boolean;
-  runnable: boolean;
-  opaque: boolean;
-  arguments: readonly UsageArgumentSummary[];
-  options: readonly UsageOptionSummary[];
-}
-
-/** The version to display, or `undefined` for none and for `"auto"`. */
-function displayVersion(command: AnyCommandDef): string | undefined {
-  return command.version === "auto" ? undefined : command.version;
-}
-
 function heading(command: AnyCommandDef, name: string | undefined): string | undefined {
   const version = displayVersion(command);
   const identity = name
@@ -147,109 +70,6 @@ function heading(command: AnyCommandDef, name: string | undefined): string | und
       : undefined;
   if (command.description && identity) return `${command.description} (${identity})`;
   return command.description ?? identity;
-}
-
-function inputFields(
-  schema: Parameters<typeof readInputShape>[0],
-  extraOpaque = false,
-): { valueType?: InputValueType; opaque: boolean } {
-  const shape = readInputShape(schema);
-  return {
-    ...(shape.valueType === undefined ? {} : { valueType: shape.valueType }),
-    opaque: shape.opaque || extraOpaque,
-  };
-}
-
-/** Read one command node. `summarizeUsage` and `describeCommandTree` both use this. */
-function describeCommand(
-  command: AnyCommandDef,
-  envPath: readonly string[] | undefined,
-  name = command.name ?? "command",
-): DescribedCommand {
-  const shape = command.args ? schemaShape(command.args) : {};
-  const positionals = readPositionals(shape);
-  const positionalItems = positionals?.items ?? [];
-  const positionalsField = shape[POSITIONALS_KEY];
-  const restOpaque =
-    positionalsField === undefined ? false : schemaCarriesConstraint(positionalsField);
-
-  const args: UsageArgumentSummary[] = positionalItems.map(({ schema, label }) => {
-    const info = readArgInfo(schema);
-    return {
-      name: label,
-      required: info.required,
-      variadic: false,
-      ...inputFields(schema),
-      ...(info.description === undefined ? {} : { description: info.description }),
-      ...(info.choices === undefined ? {} : { choices: info.choices }),
-      ...defaultField(info),
-      secret: info.secret,
-    };
-  });
-  if (positionals?.rest) {
-    const info = readArgInfo(positionals.rest.schema);
-    args.push({
-      name: positionals.rest.label,
-      required: false,
-      variadic: true,
-      ...inputFields(positionals.rest.schema, restOpaque),
-      ...(info.description === undefined ? {} : { description: info.description }),
-      ...(info.choices === undefined ? {} : { choices: info.choices }),
-      ...defaultField(info),
-      secret: info.secret,
-    });
-  }
-
-  const envNames = optionEnvNames(command, envPath);
-  const options = describeOptions(command).map((option): UsageOptionSummary => {
-    const { key, kebabName: name, aliases, takesValue, form, schema, info } = option;
-    const fields = inputFields(schema);
-    const valueType = form === "json" ? "json" : fields.valueType;
-    const valueName = info.valueName ?? (form === "json" ? "JSON" : name);
-    const envName = envNames.get(key);
-    return {
-      name,
-      flags: [...aliases.map((item) => `-${item}`), `--${name}`],
-      takesValue,
-      negatable: !takesValue,
-      ...(takesValue ? { valueName } : {}),
-      ...(valueType === undefined ? {} : { valueType }),
-      opaque: fields.opaque,
-      required: info.required,
-      repeatable: form === "repeatable",
-      ...(info.description === undefined ? {} : { description: info.description }),
-      ...(info.choices === undefined ? {} : { choices: info.choices }),
-      ...defaultField(info),
-      ...(envName === undefined ? {} : { env: envName }),
-      secret: info.secret,
-    };
-  });
-
-  const version = displayVersion(command);
-  return {
-    name,
-    ...(version === undefined ? {} : { version }),
-    ...(command.description === undefined ? {} : { description: command.description }),
-    hidden: command.hidden === true,
-    runnable: typeof command.run === "function",
-    opaque: command.args ? schemaCarriesConstraint(command.args) : false,
-    arguments: args,
-    options,
-  };
-}
-
-/** Only the root accepts `--version`, and only when it declares `version`. */
-function commandBuiltins(
-  root: AnyCommandDef,
-  command: AnyCommandDef,
-  commandPath: readonly string[],
-): readonly UsageBuiltinFlagSummary[] {
-  const isRoot = commandPath.length === 0;
-  // Root options stay visible below the root, so its aliases claim short flags there too.
-  return builtinFlags(command, {
-    version: isRoot && command.version !== undefined,
-    ancestors: isRoot ? [] : [root],
-  });
 }
 
 function describeLevel(
@@ -342,92 +162,22 @@ export function summarizeUsage(root: AnyCommandDef, options?: UsageOptions): Usa
   };
 }
 
-function envDetail(option: UsageOptionSummary): string | undefined {
-  if (option.env === undefined) return undefined;
+function annotateEnv(option: UsageOptionSummary): UsageOptionSummary {
+  if (option.env === undefined) return option;
   const form = option.repeatable ? "repeatable" : option.valueType === "json" ? "json" : "single";
   const encoding = envEncoding(form);
-  if (encoding) return `${option.env}=<${encoding.label}>`;
-  if (option.takesValue) return option.env;
-  return `${option.env}=${BOOLEAN_SPELLINGS.join("|")}`;
-}
-
-interface HelpRow {
-  label: string;
-  description: string | undefined;
-  notes: string[];
-  choices?: readonly string[];
-  selected?: string;
-  env?: string;
-}
-
-function optionRows(
-  compact: boolean,
-  options: readonly UsageOptionSummary[],
-  builtins: readonly UsageBuiltinFlagSummary[] = [],
-): HelpRow[] {
-  const rows: HelpRow[] = options.map((option) => {
-    const flags = option.flags.map((flag) => {
-      if (!flag.startsWith("--")) return flag;
-      if (option.takesValue)
-        return `${flag}=<${option.valueName}>${option.repeatable ? "..." : ""}`;
-      return option.negatable ? `--[no-]${flag.slice(2)}` : flag;
-    });
-    return {
-      label: flags.join(", "),
-      description: option.description,
-      env: compact ? option.env : undefined,
-      ...details(
-        option,
-        compact,
-        compact ? undefined : envDetail(option),
-        optionNote(option.repeatable, option.valueType),
-      ),
-    };
-  });
-  for (const builtin of builtins)
-    rows.push({ label: builtin.flags.join(", "), description: builtin.description, notes: [] });
-  return rows;
-}
-
-export function usageSections(summary: UsageSummary, compact = false) {
-  return [
-    {
-      title: "ARGUMENTS",
-      rows: summary.arguments.map((arg) => ({
-        label: arg.name + (arg.variadic ? "..." : ""),
-        description: arg.description,
-        ...details(arg, compact),
-      })),
-    },
-    { title: "OPTIONS", rows: optionRows(compact, summary.options, summary.builtins) },
-    { title: "ROOT OPTIONS", rows: optionRows(compact, summary.rootOptions) },
-    {
-      title: "COMMANDS",
-      rows: summary.commands.map((cmd) => ({
-        label: cmd.name,
-        description: cmd.description,
-        notes: [],
-      })),
-    },
-  ].filter((section) => section.rows.length);
+  if (encoding) return { ...option, env: `${option.env}=<${encoding.label}>` };
+  if (option.takesValue) return option;
+  return { ...option, env: `${option.env}=${BOOLEAN_SPELLINGS.join("|")}` };
 }
 
 function formatUsage(summary: UsageSummary): string {
-  const lines: string[] = [];
-  if (summary.heading) lines.push(summary.heading, "");
-  lines.push(`USAGE ${summary.synopsis}`);
-  for (const { title, rows } of usageSections(summary)) {
-    lines.push("", title, "");
-    for (const row of rows) {
-      const body = [row.description, ...row.notes.map((note) => `(${note})`)]
-        .filter(Boolean)
-        .join(" ");
-      lines.push(`  ${row.label}  ${body}`.trimEnd());
-    }
-  }
-  return lines.join("\n");
+  return formatHelp({
+    ...summary,
+    options: summary.options.map(annotateEnv),
+    rootOptions: summary.rootOptions.map(annotateEnv),
+  });
 }
-
 export interface ShowUsageOptions extends UsageOptions {
   /** Defaults to the built-in pretty printer on process stdout and stderr. */
   printer?: Printer;

@@ -32,13 +32,13 @@ import {
 } from "./errors.ts";
 import { assertExitCode, isExitCode } from "./exit-code.ts";
 import { invocationConfig } from "./explain.ts";
-import { createLogger, filterLogPrinter } from "./logger.ts";
+import { createLogger, filterLogPrinter } from "@hacksh/logging";
 import type { OutputOptions } from "./output-policy.ts";
 import { resolvePackageVersion } from "./package-version.ts";
 import { parseCommandArgs } from "./parser.ts";
 import { resolveAppPaths } from "./paths.ts";
 import { readPipeContract, readPipeRun } from "./pipe.ts";
-import { runPipeCommand } from "./pipe-run.ts";
+import { runPipeCommand } from "@hacksh/pipe";
 import { resolveCommand, visibleCommandKeys, type CommandSegment } from "./route.ts";
 import type {
   ConfigRunOptions,
@@ -366,8 +366,7 @@ async function executeCommand<Data>(
     invoke = () =>
       runPipeCommand({
         contract,
-        run: readPipeRun(resolved.command)!,
-        base,
+        invoke: (fields) => readPipeRun(resolved.command)!(Object.assign(base, fields)),
         stdin,
         stdout: output.stdout,
         ...(records === undefined ? {} : { records }),

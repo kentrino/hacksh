@@ -2,8 +2,13 @@ import { mkdir, open, type FileHandle } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { inspect, stripVTControlCharacters } from "node:util";
 import { normalizeJson, type Printer, type PrintEvent } from "@hacksh/printer";
-import { runtimeEnvNames } from "@hacksh/parser";
-import { meetsLogLevel, validateLogLevel, type LogLevel, type LogRecord } from "./logger.ts";
+import {
+  formatInvalidValue,
+  meetsLogLevel,
+  validateLogLevel,
+  type LogLevel,
+  type LogRecord,
+} from "./logger.ts";
 
 export type LogFileFormat = "jsonl" | "text";
 
@@ -55,14 +60,6 @@ export interface FileLogPrinterOptions {
 
 const MAX_COLLISION_ATTEMPTS = 1000;
 
-function formatInvalidValue(value: unknown): string {
-  try {
-    return String(value);
-  } catch {
-    return "[Unserializable]";
-  }
-}
-
 function validateFormat(value: unknown, source: string): LogFileFormat {
   if (value === undefined) return "jsonl";
   if (value === "jsonl" || value === "text") return value;
@@ -83,7 +80,7 @@ function validateFilename(value: unknown, source: string): string {
   return value;
 }
 
-function validateDestination(destination: unknown, index?: number): LogDestination {
+export function validateDestination(destination: unknown, index?: number): LogDestination {
   const prefix = index === undefined ? "log" : `log[${index}]`;
   if (typeof destination !== "object" || destination === null || Array.isArray(destination)) {
     throw new TypeError(`Invalid ${prefix} destination; expected an object with file or dir`);
@@ -139,50 +136,6 @@ function validateDestination(destination: unknown, index?: number): LogDestinati
     format,
     level,
   };
-}
-
-function readEnvironment(
-  env: Readonly<Record<string, string | undefined>>,
-  key: string,
-): string | undefined {
-  try {
-    return env[key];
-  } catch {
-    return undefined;
-  }
-}
-
-/** Validate configured log destinations and append any from `<PREFIX>_LOG_FILE` / `<PREFIX>_LOG_DIR`. */
-export function resolveLogDestinations(
-  configured: LogDestination | readonly LogDestination[] | undefined,
-  env: Readonly<Record<string, string | undefined>>,
-  envPrefix?: string,
-): LogDestination[] {
-  const destinations: LogDestination[] = [];
-  if (configured !== undefined) {
-    if (Array.isArray(configured)) {
-      for (let i = 0; i < configured.length; i += 1) {
-        destinations.push(validateDestination(configured[i], i));
-      }
-    } else {
-      destinations.push(validateDestination(configured));
-    }
-  }
-
-  if (envPrefix !== undefined) {
-    const names = runtimeEnvNames(envPrefix);
-    const envFile = readEnvironment(env, names.logFile);
-    if (envFile !== undefined && envFile.trim() !== "") {
-      destinations.push({ file: envFile, append: true, format: "jsonl", level: "trace" });
-    }
-
-    const envDir = readEnvironment(env, names.logDir);
-    if (envDir !== undefined && envDir.trim() !== "") {
-      destinations.push({ dir: envDir, format: "jsonl", level: "trace" });
-    }
-  }
-
-  return destinations;
 }
 
 function sanitizeSegment(segment: string): string {

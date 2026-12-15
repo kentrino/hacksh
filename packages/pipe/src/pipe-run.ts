@@ -1,20 +1,21 @@
 import { safeParseAsync } from "zod/v4/core";
-import type { BaseCommandContext } from "./command.ts";
-import { HackshError, issuesFromZod } from "./errors.ts";
-import type { PipeContract, PipeEnd, readPipeRun } from "./pipe.ts";
+import { HackshError } from "@hacksh/errors";
+import { issuesFromZod, type Stdin } from "@hacksh/runtime";
+import type { PipeContract, PipeEnd } from "./contract.ts";
 import { createPipeSink, type PipeSink } from "./pipe-sink.ts";
 import type { OutputWriter } from "@hacksh/printer";
-import type { ArgsSchema } from "@hacksh/schema";
-import type { Stdin } from "@hacksh/runtime";
 import { stringifyStrictJson } from "./strict-json.ts";
 
-export interface PipeInvocation {
+interface PipeFields {
+  input?: unknown;
+  emit?: (value: unknown) => Promise<void>;
+}
+
+interface PipeInvocation {
   contract: PipeContract;
-  run: NonNullable<ReturnType<typeof readPipeRun>>;
-  /** Shared context fields. `input` and `emit` are added to this object. */
-  base: BaseCommandContext<ArgsSchema, unknown, unknown>;
+  invoke(fields: PipeFields): unknown;
   /** Set when the contract declares `input`. */
-  stdin: Stdin | undefined;
+  stdin: Pick<Stdin, "readJson" | "readJsonLines"> | undefined;
   stdout: OutputWriter;
   /** Receives the wire value of each written record when set. */
   records?: unknown[];
@@ -141,8 +142,8 @@ function causedBy(error: unknown, disconnect: HackshError): boolean {
  * output with the `disconnected` error. An explicit nonzero exit code and other errors stay.
  */
 export async function runPipeCommand(invocation: PipeInvocation): Promise<unknown> {
-  const { contract, base, stdin, signal } = invocation;
-  const context: Record<string, unknown> = base as unknown as Record<string, unknown>;
+  const { contract, stdin, signal } = invocation;
+  const context: PipeFields = {};
   if (contract.input !== undefined) {
     const { schema } = contract.input;
     context.input =
@@ -168,7 +169,7 @@ export async function runPipeCommand(invocation: PipeInvocation): Promise<unknow
   let threw = false;
   let thrown: unknown;
   try {
-    result = await invocation.run(base);
+    result = await invocation.invoke(context);
   } catch (error) {
     threw = true;
     thrown = error;

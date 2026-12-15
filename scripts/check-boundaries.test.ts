@@ -297,3 +297,29 @@ describe("checkWorkspaceBoundaries", () => {
     ).toBe(true);
   });
 });
+
+it.each([
+  ["logging", "@hacksh/parser"],
+  ["pipe", "hacksh"],
+  ["printer", "@hacksh/logging"],
+])("rejects type imports from %s to %s", (source, target) => {
+  const root = createFixtureWorkspace({
+    [`packages/${source}/package.json`]: JSON.stringify({
+      name: `@hacksh/${source}`,
+      private: true,
+      exports: { ".": "./src/index.ts" },
+    }),
+    [`packages/${source}/src/index.ts`]: `export type { Forbidden } from "${target}";`,
+    [`packages/${target.split("/").at(-1)}/package.json`]: JSON.stringify({
+      name: target,
+      private: target !== "hacksh",
+      exports: { ".": "./src/index.ts" },
+    }),
+  });
+  expect(checkWorkspaceBoundaries(root)).toContainEqual(
+    expect.objectContaining({
+      message: expect.stringContaining(`not allowed to import "${target}"`),
+      line: 1,
+    }),
+  );
+});

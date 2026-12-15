@@ -8,7 +8,7 @@ import {
   type Wait,
   type WaitContext,
 } from "@hacksh/runtime";
-import type { Logger } from "./logger.ts";
+import type { Logger } from "@hacksh/logging";
 
 /**
  * Invocation-scoped execution context returned by {@link getContext}.

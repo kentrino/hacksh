@@ -11,7 +11,11 @@ export const ALLOWED_INTERNAL_DEPS: Readonly<Record<string, readonly string[]>> 
   "@hacksh/ui": ["@hacksh/theme"],
   "@hacksh/printer": ["@hacksh/errors", "@hacksh/theme", "@hacksh/ui"],
   "@hacksh/runtime": ["@hacksh/errors", "@hacksh/printer"],
+  "@hacksh/logging": ["@hacksh/errors", "@hacksh/printer"],
+  "@hacksh/pipe": ["@hacksh/errors", "@hacksh/printer", "@hacksh/runtime"],
   hacksh: [
+    "@hacksh/pipe",
+    "@hacksh/logging",
     "@hacksh/errors",
     "@hacksh/schema",
     "@hacksh/parser",

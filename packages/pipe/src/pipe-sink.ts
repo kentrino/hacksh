@@ -1,4 +1,4 @@
-import { HackshError } from "./errors.ts";
+import { HackshError } from "@hacksh/errors";
 import type { OutputWriter } from "@hacksh/printer";
 
 export interface PipeSinkOptions {
@@ -150,7 +150,11 @@ function createStreamSink(stream: EventOutput, options: PipeSinkOptions): PipeSi
         done = true;
         pending -= 1;
         if (error) failWith(error);
-        else wake();
+        else {
+          // A stream can accept a write and later report EPIPE through its callback.
+          options.onWritten?.(line);
+          wake();
+        }
       };
       pending += 1;
       let accepted: unknown;
@@ -162,7 +166,6 @@ function createStreamSink(stream: EventOutput, options: PipeSinkOptions): PipeSi
       }
       if (accepted === false) needDrain = true;
       await settle(() => !needDrain);
-      options.onWritten?.(line);
     },
     async close() {
       // After a failed or unfinished write, the listener stays: an `'error'` event can follow.

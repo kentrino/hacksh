@@ -1,7 +1,7 @@
-import { usageSections } from "./usage.ts";
 import { commandEnvPrefix } from "@hacksh/parser";
 import {
   createPrintQueue,
+  usageSections,
   resolveTerminalMode,
   type NonInteractiveReason,
   type Printer,
@@ -16,10 +16,10 @@ import type { AnyCommandDef } from "./command.ts";
 import {
   combinePrinters,
   createFileLogPrinter,
-  resolveLogDestinations,
+  filterLogPrinter,
   type LogRunInfo,
-} from "./log-file.ts";
-import { filterLogPrinter, resolveLogLevel } from "./logger.ts";
+} from "@hacksh/logging";
+import { resolveLogLevel, resolveLogDestinations } from "./log-options.ts";
 import { selectOutputPrinter, type OutputOptions } from "./output-policy.ts";
 
 export interface PreparedOutput extends PrintQueue {
