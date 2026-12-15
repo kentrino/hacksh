@@ -1,7 +1,7 @@
 import type { AnyCommandDef, RootCommandDef, ResolvedRootNamedArgs } from "./command.ts";
+import { activeExecContext, markStubExec } from "./context-store.ts";
 import type { HackshError } from "./errors.ts";
 import {
-  activeExecContext,
   createExecWithRunner,
   formatExecCommand,
   parsePlan,
@@ -126,6 +126,7 @@ export function createStubExec(handler?: StubExecHandler): StubExec {
     return invoke(file, args, options);
   }) as StubExec;
   Object.defineProperty(exec, "calls", { get: () => calls, enumerable: true });
+  markStubExec(exec);
   return exec;
 }
 

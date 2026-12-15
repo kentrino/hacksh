@@ -5,10 +5,10 @@ import {
   createStdin,
   createWait,
   PromptController,
-  runWithExecContext,
   type Exec,
   type ExecContext,
   type Prompter,
+  type WaitContext,
 } from "@hacksh/runtime";
 import { POSITIONALS_KEY, type ArgsSchema } from "@hacksh/schema";
 import type {
@@ -22,6 +22,7 @@ import type {
 } from "./command.ts";
 import { commandErrorExitCode, reportCommandError } from "./command-error.ts";
 import { createOutput } from "./command-output.ts";
+import { runWithInvocationContext } from "./context-store.ts";
 import {
   attachUsageCommand,
   HackshError,
@@ -157,6 +158,7 @@ interface BaseContextParts<Data> {
   rawArgs: RawArgs;
   output: PreparedOutput;
   execContext: ExecContext;
+  waitContext: WaitContext;
   /** Replaces the `exec` built from `execContext`. */
   exec?: Exec;
   signal: AbortSignal;
@@ -179,12 +181,7 @@ function createBaseContext<Data>(
     rootArgs: parts.rootArgs,
     rawArgs: parts.rawArgs,
     logger: createLogger(output.printer, parts.category),
-    wait: createWait({
-      interactive: output.interactive,
-      print: (event) => output.printChecked(event),
-      terminal: output.terminal,
-      signal,
-    }),
+    wait: createWait(parts.waitContext),
     exec: parts.exec ?? createExec(parts.execContext),
     signal,
     data: parts.data,
@@ -311,6 +308,12 @@ async function executeCommand<Data>(
     ...(contract?.output === undefined ? {} : { blocksInheritedStdout: () => true }),
     signal: commandSignal,
   };
+  const waitContext: WaitContext = {
+    interactive: output.interactive,
+    print: (event) => output.printChecked(event),
+    terminal: output.terminal,
+    signal: commandSignal,
+  };
   const base = createBaseContext({
     root,
     command: resolved.command,
@@ -325,6 +328,7 @@ async function executeCommand<Data>(
     },
     output,
     execContext,
+    waitContext,
     ...(hooks?.exec === undefined ? {} : { exec: hooks.exec }),
     signal: commandSignal,
     data,
@@ -373,7 +377,20 @@ async function executeCommand<Data>(
   }
   let result: unknown;
   try {
-    result = await runWithExecContext(execContext, invoke);
+    result = await runWithInvocationContext(
+      {
+        logger: base.logger,
+        signal: base.signal,
+        exec: base.exec,
+        wait: base.wait,
+      },
+      {
+        execContext,
+        waitContext,
+        customExec: hooks?.exec !== undefined,
+      },
+      invoke,
+    );
   } catch (error) {
     if (error instanceof HackshError) {
       attachUsageCommand(error, resolved.command, resolved.commandPath);

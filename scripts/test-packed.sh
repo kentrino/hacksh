@@ -26,6 +26,8 @@ npm pkg set 'dependencies.hacksh=file:../hacksh.tgz'
 # Resolve like a new consumer. The repository lockfile links hacksh to the workspace package.
 pnpm install --no-frozen-lockfile
 test -d node_modules/hacksh/dist
+test -f node_modules/hacksh/dist/context.js
+test -f node_modules/hacksh/dist/context.d.ts
 test -f node_modules/hacksh/README.md
 test -f node_modules/hacksh/LICENSE
 # skipLibCheck can hide unresolved internal imports in bundled declarations.
@@ -40,12 +42,16 @@ if grep -r -n --include='*.js' --exclude='interactive-*.js' -E "(from|import|req
 fi
 pnpm exec tsc --noEmit
 pnpm test
-# Verify packed HackshError narrowing and shared constructor identity across entry points.
+# Verify packed HackshError narrowing, shared constructor identity, and shared execution context across entry points.
 node --input-type=module -e '
   import assert from "node:assert/strict";
-  import { defineCommand, HackshError } from "hacksh";
+  import { defineCommand, getContext as getMainContext, HackshError, runCommand, withContext } from "hacksh";
+  import * as contextEntry from "hacksh/context";
   import { createPrettyPrinter } from "hacksh/printer";
   import { runTestCommand } from "hacksh/testing";
+
+  const { getContext: getSubpathContext } = contextEntry;
+  assert.deepEqual(Object.keys(contextEntry).sort(), ["getContext", "withContext"]);
 
   const cli = defineCommand({
     name: "packed-check",
@@ -58,6 +64,34 @@ node --input-type=module -e '
   assert.ok(missing.error instanceof HackshError, "testing entry point shares HackshError");
   assert.equal(missing.error.detail.kind, "usage");
   assert.equal(missing.error.detail.reason, "unknown-command");
+
+  let sharedInsideRun = false;
+  let sharedInsideWith = false;
+  const ctxCli = defineCommand({
+    name: "ctx-check",
+    async run(ctx) {
+      const fromMain = getMainContext();
+      const fromSubpath = getSubpathContext();
+      sharedInsideRun =
+        fromMain === fromSubpath &&
+        fromSubpath.logger === ctx.logger &&
+        fromSubpath.signal === ctx.signal &&
+        fromSubpath.exec === ctx.exec &&
+        fromSubpath.wait === ctx.wait;
+      const childLogger = ctx.logger.getChild("sub");
+      await withContext({ logger: childLogger }, async () => {
+        sharedInsideWith =
+          getMainContext().logger === childLogger && getSubpathContext().logger === childLogger;
+      });
+    },
+  });
+  assert.equal(await runCommand(ctxCli, []), 0);
+  assert.ok(sharedInsideRun, "hacksh and hacksh/context share the same invocation context");
+  assert.ok(sharedInsideWith, "withContext propagates across hacksh and hacksh/context");
+
+  const fallback = getSubpathContext();
+  assert.equal(fallback.signal.aborted, false);
+  fallback.logger.info("silent fallback");
 
   const stdout = [];
   const pretty = createPrettyPrinter({

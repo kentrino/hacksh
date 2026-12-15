@@ -37,6 +37,10 @@ export default defineConfig({
         replacement: fileURLToPath(new URL("./packages/hacksh/src/index.ts", import.meta.url)),
       },
       {
+        find: /^hacksh\/context$/,
+        replacement: fileURLToPath(new URL("./packages/hacksh/src/context.ts", import.meta.url)),
+      },
+      {
         find: /^hacksh\/printer$/,
         replacement: fileURLToPath(
           new URL("./packages/hacksh/src/printer-api.ts", import.meta.url),

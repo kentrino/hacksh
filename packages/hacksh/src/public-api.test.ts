@@ -6,10 +6,13 @@ import {
   checkPipe,
   defineCommand,
   definePipeCommand,
+  getContext,
   pipe,
   runCommand,
   runMain,
+  withContext,
   HackshError,
+  type HackshContext,
   parseArgs,
   renderUsage,
   showUsage,
@@ -81,6 +84,11 @@ import {
   type WaitState,
   type NonInteractiveReason as PrinterNonInteractiveReason,
 } from "./printer-api.ts";
+import {
+  getContext as getSubpathContext,
+  withContext as withSubpathContext,
+  type HackshContext as SubpathHackshContext,
+} from "./context.ts";
 import { createStubPrompter, runTestCommand, type StubPrompter } from "./testing.ts";
 
 describe("argument metadata types", () => {
@@ -1401,5 +1409,23 @@ describe("public selectPrinter API", () => {
       void wrapRunMainSpread;
     };
     void checkTypes;
+  });
+});
+
+describe("public context API", () => {
+  it("exports getContext, withContext, and HackshContext from both hacksh and hacksh/context", () => {
+    expectTypeOf<HackshContext>().toEqualTypeOf<SubpathHackshContext>();
+    expectTypeOf(getContext).toEqualTypeOf<() => HackshContext>();
+    expectTypeOf(getSubpathContext).toEqualTypeOf<() => HackshContext>();
+    expectTypeOf(withContext).toEqualTypeOf(withSubpathContext);
+    expectTypeOf(getContext().logger).toEqualTypeOf<Logger>();
+    expectTypeOf(getContext().signal).toEqualTypeOf<AbortSignal>();
+    expectTypeOf(getContext().exec).toEqualTypeOf<Exec>();
+    expectTypeOf(withContext({ logger: getContext().logger }, () => 42)).toEqualTypeOf<number>();
+    expectTypeOf(withContext({}, async () => "ok")).toEqualTypeOf<Promise<string>>();
+
+    // @ts-expect-error internal store helpers are not exported on hacksh/context
+    type InternalHelper = typeof import("./context.ts").runWithInvocationContext;
+    expectTypeOf<InternalHelper>().toBeAny();
   });
 });

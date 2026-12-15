@@ -1,10 +1,8 @@
 export {
-  activeExecContext,
   createExec,
   createExecWithRunner,
   formatExecCommand,
   parsePlan,
-  runWithExecContext,
   type Exec,
   type ExecCommand,
   type ExecContext,
