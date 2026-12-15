@@ -53,23 +53,24 @@ export interface HackshContext {
 - `logger`: 何も出力しない no-op logger（`with` / `getChild` の連鎖も無出力）。
 - `signal`: 中断されない既定の `AbortSignal`。
 - `exec`: 表示なし（`print` は破棄、`interactive: false`、専用 `TerminalLock`、コンテキストの `signal`）で実際に子プロセスを実行する `createExec`。既定インスタンスは初回利用時に遅延生成する。
-- `wait`: 表示なし（`print` は破棄、`interactive: false`、上記の専用 `TerminalLock`、コンテキストの `signal`）の `createWait` を使い、引数検証・実行中の abort 検出を含め通常の `wait` と同じ契約を保つ。
+- `wait`: 表示なし（`print` は破棄、`interactive: false`、呼び出しごとに独立した `TerminalLock`、コンテキストの `signal`）の `createWait` を使い、並行フォールバック `wait` が衝突しないようにしつつ、引数検証・実行中の abort 検出を含め通常の `wait` と同じ契約を保つ。
 - `createStubExec` は引き続き非公開スロットの `execContext` を参照し、`runCommand` / `runTestCommand` の外で呼ばれた場合は従来どおり例外を投げる。
 
 `withContext(patch, fn)` の規則:
 
 - `patch.signal` が指定された場合、親のキャンセル（Ctrl-C や broken pipe）を失わないよう `nextSignal = AbortSignal.any([parent.signal, patch.signal])` で合成する。
 - `patch.signal` が指定され、かつ `patch.exec` が未指定の場合:
+  - 実行元の `exec` が `createStubExec` 由来（内部ブランドで識別）ならラッパーで包まずそのまま引き継ぎ、非公開スロットの `execContext` 経由で `nextSignal` に追従させる（`exec.calls[n].options` を汚染しない）。
   - 実行元の `exec` が `createExec` 由来の既定実装なら `createExec({ ...execContext, signal: nextSignal })` で派生させる。
-  - 利用者が差し替えたカスタム `exec`（`RunCommandOptions.exec` や親の `withContext({ exec })`）の場合は、呼び出し時の `options.signal` と `nextSignal` を合成して渡すラッパーで追従させる。
-  - 非公開スロットの `execContext` がある場合は `{ ...execContext, signal: nextSignal }` を引き継ぐ（これにより `createStubExec` も `nextSignal` に追従する）。
+  - 利用者が差し替えた不透明なカスタム `exec`（`RunCommandOptions.exec` や親の `withContext({ exec })`）の場合は、呼び出し時の `options.signal` と `nextSignal` を合成して渡すラッパーで追従させる。
+  - 非公開スロットの `execContext` がある場合は `{ ...execContext, signal: nextSignal }` を引き継ぐ（コマンド外では非公開スロットに `execContext` を入れない）。
 - `patch.signal` が指定され、かつ `patch.wait` が未指定の場合:
   - 非公開スロットの `waitContext`（コマンド外ならフォールバック用の `WaitContext`）を使って `createWait({ ...waitContext, signal: nextSignal })` で派生させる。
   - 親が `withContext({ wait })` で差し替えたカスタム `wait` がある場合は、`nextSignal` の事前・事後中断を尊重するラッパーで追従させる。
 
 ## 実行ライフサイクルとの接続
 
-[0070](../../closed/0070-invocation-lifecycle/issue.md) の `packages/hacksh/src/invocation.ts` のハンドラ呼び出し箇所で、コマンドに渡す `{ logger, signal, exec, wait }` と内部スロット `{ execContext, waitContext }` を 1 回のストア実行で設定する。
+[0070](../0070-invocation-lifecycle/issue.md) の `packages/hacksh/src/invocation.ts` のハンドラ呼び出し箇所で、コマンドに渡す `{ logger, signal, exec, wait }` と内部スロット `{ execContext, waitContext }` を 1 回のストア実行で設定する。
 
 ```ts
 await runWithInvocationContext(
@@ -81,9 +82,9 @@ await runWithInvocationContext(
 
 # 完了条件
 
-- [ ] `hacksh` と `hacksh/context` の両方から `getContext` / `withContext` / `HackshContext` を利用できる。配布物（`pnpm run test:packed`）で `hacksh` と `hacksh/context` が同一の実行コンテキストを共有すること、および `hacksh/context` が `ink` / `react` を静的 import しないことを検証する。
-- [ ] `runCommand` / `runTestCommand` 内で `getContext()` からハンドラと同一の `logger` / `signal` / `exec` / `wait` が取得でき、ログレベル・ファイル出力・キャンセル・`createStubExec` が反映される。
-- [ ] `await` 後の継承、並行実行の分離、入れ子での部分上書き（`withContext({ logger: logger.getChild("sub") })` や `withContext({ signal })` による親キャンセル維持と `exec` / `wait` への追従）、正常終了・例外・Promise 拒否後の親スコープ復帰をテストする。
-- [ ] コマンド外で `getContext()` の `logger`（`with` / `getChild` 連鎖含む）・`signal`・`exec`・`wait` がフォールバック動作し、`createStubExec` は引き続きコマンド外で例外になることを確認する。
-- [ ] `packages/runtime/src/exec.ts` の独立した `execContexts`（`AsyncLocalStorage`）を廃止し、単一ストアへ統合する。
-- [ ] README と JSDoc に `hacksh/context` の使い方、コマンド外の挙動、テストでの差し替え例を記載し、`pnpm run ready`・`pnpm run test:packed`・`pnpm run test:prompt-pty` を通す。
+- [x] `hacksh` と `hacksh/context` の両方から `getContext` / `withContext` / `HackshContext` を利用できる。配布物（`pnpm run test:packed`）で `hacksh` と `hacksh/context` が同一の実行コンテキストを共有すること、および `hacksh/context` が `ink` / `react` を静的 import しないことを検証する。
+- [x] `runCommand` / `runTestCommand` 内で `getContext()` からハンドラと同一の `logger` / `signal` / `exec` / `wait` が取得でき、ログレベル・ファイル出力・キャンセル・`createStubExec` が反映される。
+- [x] `await` 後の継承、並行実行の分離、入れ子での部分上書き（`withContext({ logger: logger.getChild("sub") })` や `withContext({ signal })` による親キャンセル維持と `exec` / `wait` への追従）、正常終了・例外・Promise 拒否後の親スコープ復帰をテストする。
+- [x] コマンド外で `getContext()` の `logger`（`with` / `getChild` 連鎖含む）・`signal`・`exec`・`wait` がフォールバック動作し、`createStubExec` は引き続きコマンド外で例外になることを確認する。
+- [x] `packages/runtime/src/exec.ts` の独立した `execContexts`（`AsyncLocalStorage`）を廃止し、単一ストアへ統合する。
+- [x] README と JSDoc に `hacksh/context` の使い方、コマンド外の挙動、テストでの差し替え例を記載し、`pnpm run ready`・`pnpm run test:packed`・`pnpm run test:prompt-pty` を通す。

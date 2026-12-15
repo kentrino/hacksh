@@ -43,7 +43,7 @@ flowchart TD
 
 現在は両ファイルが parser の `runtimeEnvNames` を参照する。prefix と env を解釈する処理を本体に集め、logging には候補値とエラー表示用の取得元を渡す。明示指定、環境変数、既定値の優先順位を維持する。画面の閾値でファイル向けレコードまで落とさないよう、出力先ごとにフィルタを適用する。
 
-イベントの契約は printer に残す。printer は logger やファイル出力を生成しない。[0072](../../closed/0072-printer-selection/issue.md) の Printer 選択と [0074](../../open/0074-hacksh-context/issue.md) の実行コンテキスト（`hacksh/context`）は本体側の責務とする。公開エントリの型宣言には内部パッケージ `@hacksh/logging` の参照を残さずバンドルする。
+イベントの契約は printer に残す。printer は logger やファイル出力を生成しない。[0072](../../closed/0072-printer-selection/issue.md) の Printer 選択と [0074](../../closed/0074-hacksh-context/issue.md) の実行コンテキスト（`hacksh/context`）は本体側の責務とする。公開エントリの型宣言には内部パッケージ `@hacksh/logging` の参照を残さずバンドルする。
 
 ## 2. pipe
 
