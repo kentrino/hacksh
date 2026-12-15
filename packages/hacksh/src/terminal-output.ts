@@ -6,6 +6,7 @@ import {
   type Printer,
   type PrintQueue,
   type TerminalInput,
+  type TerminalMode,
   type TerminalOutput,
 } from "@hacksh/printer";
 import type { InteractivePrinter, InteractiveTerminal } from "@hacksh/printer/interactive";
@@ -21,8 +22,10 @@ import { filterLogPrinter, resolveLogLevel } from "./logger.ts";
 import { selectOutputPrinter, type OutputOptions } from "./output-policy.ts";
 
 export interface PreparedOutput extends PrintQueue {
+  readonly mode?: TerminalMode;
   onCommandEnd: InteractivePrinter["onCommandEnd"];
   startInteractive?: (signal: AbortSignal) => Promise<void>;
+  setPrimaryPrinter?: (printer: Printer) => void;
   finish(success: boolean): Promise<void>;
   interactive: boolean;
   nonInteractiveReason?: NonInteractiveReason;
@@ -72,6 +75,7 @@ export function prepareOutput(
     stdout === process.stdout &&
     stdout.isTTY &&
     (options.stderr ?? process.stderr) === process.stderr;
+  let interactiveEnabled = eligible;
   let interactivePrinter: InteractivePrinter | undefined;
   let primary = filterLogPrinter(
     selectOutputPrinter(options, options.printer, mode),
@@ -83,7 +87,36 @@ export function prepareOutput(
   const queue = createPrintQueue(
     combinePrinters([{ print: (event) => primary.print(event) }, ...filePrinters]),
   );
+  const startInteractive = async (signal: AbortSignal): Promise<void> => {
+    const { createInteractivePrinter } = await import("@hacksh/printer/interactive");
+    signal.throwIfAborted();
+    const interactiveTerminal: InteractiveTerminal = {
+      get owner() {
+        return terminal.owner;
+      },
+      get onChange() {
+        return terminal.onChange;
+      },
+      set onChange(listener) {
+        terminal.onChange = listener;
+      },
+      startMouseObservation() {
+        const mouse = new MouseReports();
+        terminal.mouseReports = mouse;
+        return mouse.observe;
+      },
+    };
+    interactivePrinter = createInteractivePrinter(
+      interactiveTerminal,
+      signal,
+      mode.color.stderr,
+      logLevel === undefined,
+      env,
+    );
+    primary = filterLogPrinter(interactivePrinter, logLevel ?? "trace");
+  };
   return {
+    mode,
     printer: queue.printer,
     printChecked: (event) => queue.printChecked(event),
     async drain() {
@@ -118,36 +151,13 @@ export function prepareOutput(
     stdout,
     terminal,
     onCommandEnd: (id, success) => interactivePrinter?.onCommandEnd(id, success),
-    startInteractive: eligible
-      ? async (signal) => {
-          const { createInteractivePrinter } = await import("@hacksh/printer/interactive");
-          signal.throwIfAborted();
-          const interactiveTerminal: InteractiveTerminal = {
-            get owner() {
-              return terminal.owner;
-            },
-            get onChange() {
-              return terminal.onChange;
-            },
-            set onChange(listener) {
-              terminal.onChange = listener;
-            },
-            startMouseObservation() {
-              const mouse = new MouseReports();
-              terminal.mouseReports = mouse;
-              return mouse.observe;
-            },
-          };
-          interactivePrinter = createInteractivePrinter(
-            interactiveTerminal,
-            signal,
-            mode.color.stderr,
-            logLevel === undefined,
-            env,
-          );
-          primary = filterLogPrinter(interactivePrinter, logLevel ?? "trace");
-        }
-      : undefined,
+    get startInteractive() {
+      return interactiveEnabled ? startInteractive : undefined;
+    },
+    setPrimaryPrinter(printer) {
+      interactiveEnabled = false;
+      primary = filterLogPrinter(printer, logLevel ?? "info");
+    },
     async finish(success) {
       await interactivePrinter?.finish(success);
     },

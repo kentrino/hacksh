@@ -1381,6 +1381,24 @@ await runCommand(main, ["--help"], { printer });
 // events[0] is { type: "usage", usage, text, stream: "stdout" }
 ```
 
+To choose a printer from validated root options and the resolved terminal mode (for example an
+`--ascii` or `--events` flag), pass `selectPrinter({ rootArgs, mode })` to `runMain` or
+`runCommand` instead of `printer` (combining both is a type error and throws `TypeError` at
+runtime). `rootArgs` is inferred from the root command's named options without positional
+arguments. `selectPrinter` runs synchronously once after all root and subcommand arguments
+validate, and before interactive output or the command handler starts; it is not called for
+`--help`, `--version`, or routing and validation failures. Returning `undefined` keeps automatic
+output selection (including the interactive run view), while returning a `Printer` replaces the
+primary printer (with `logLevel` reapplied and interactive mode disabled) without duplicating file
+logs:
+
+```ts
+await runMain(cli, {
+  selectPrinter: ({ rootArgs }) =>
+    rootArgs.ascii ? createPrettyPrinter({ symbols: "ascii" }) : undefined,
+});
+```
+
 Use `eventStream` from `hacksh/printer` to follow the built-in printer's `stdout` and `stderr`
 routing while choosing your own format:
 

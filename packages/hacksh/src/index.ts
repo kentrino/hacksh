@@ -87,6 +87,8 @@ export type {
   ExitCodeCategory,
   ExitCodeOverrides,
   ExplainCommandOptions,
+  PrinterSelectionContext,
+  PrinterSelector,
   RunCommandOptions,
   RunMainOptions,
 } from "./run.ts";

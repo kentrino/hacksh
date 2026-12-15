@@ -1,5 +1,5 @@
 import { commandEnvPath } from "@hacksh/parser";
-import type { Printer } from "@hacksh/printer";
+import { resolveTerminalMode, type Printer } from "@hacksh/printer";
 import {
   createExec,
   createStdin,
@@ -43,6 +43,7 @@ import type {
   ConfigRunOptions,
   ExitCodeCategory,
   ExitCodeOverrides,
+  PrinterSelector,
   RunCommandOptions,
 } from "./run.ts";
 import { withPreparedOutput, type PreparedOutput } from "./terminal-output.ts";
@@ -70,6 +71,19 @@ export function validateExitCodes(value: unknown): ExitCodeOverrides {
     }
   }
   return value as ExitCodeOverrides;
+}
+
+export function validateSelectPrinter(
+  options: { printer?: unknown; selectPrinter?: unknown } | undefined,
+): PrinterSelector<any> | undefined {
+  if (options === undefined) return undefined;
+  if (options.printer !== undefined && options.selectPrinter !== undefined) {
+    throw new TypeError("Options `printer` and `selectPrinter` cannot both be set");
+  }
+  if (options.selectPrinter !== undefined && typeof options.selectPrinter !== "function") {
+    throw new TypeError("Option `selectPrinter` must be a function");
+  }
+  return options.selectPrinter as PrinterSelector<any> | undefined;
 }
 
 export function invocationData<Data>(options: { data?: Data } | undefined): Data {
@@ -120,6 +134,7 @@ export interface Invocation<Data> {
   location?: ConfigRunOptions;
   onError?: (error: HackshError) => void | Promise<void>;
   exitCodes: ExitCodeOverrides;
+  selectPrinter?: PrinterSelector<any>;
   /** Collect the records a pipe command writes into `CommandOutcome.records`. */
   collectRecords?: boolean;
   /** Report errors that are not `HackshError` and exit with the `unexpected` code instead of rejecting. */
@@ -195,6 +210,7 @@ async function executeCommand<Data>(
   hooks?: { prompt?: Prompter; exec?: Exec },
   location: ConfigRunOptions = {},
   recording?: RecordCollector,
+  selectPrinter?: PrinterSelector<any>,
 ): Promise<number> {
   const { printer } = output;
   const argEnv = env ?? process.env;
@@ -259,6 +275,18 @@ async function executeCommand<Data>(
   const commandPath = [...resolved.commandPath];
   const category = [...(root.name === undefined ? [] : [root.name]), ...commandPath];
   output.setCategory(category);
+  if (selectPrinter) {
+    const mode =
+      output.mode ??
+      resolveTerminalMode({
+        env: argEnv,
+        stdinIsTTY: output.input.isTTY,
+        stdoutIsTTY: output.stdout.isTTY,
+        stderrIsTTY: output.interactive,
+      });
+    const selected = selectPrinter({ rootArgs, mode });
+    if (selected !== undefined) output.setPrimaryPrinter?.(selected);
+  }
   const contract = readPipeContract(resolved.command);
   if (contract === undefined && output.startInteractive) {
     await output.startInteractive(signal);
@@ -422,6 +450,7 @@ export async function invokeCommand<Data>(
       invocation.hooks,
       invocation.location,
       recording,
+      invocation.selectPrinter,
     );
     return withRecords({ exitCode }, recording);
   } catch (error) {
@@ -482,10 +511,11 @@ export async function runCommandOutcome<
 >(
   root: RootCommandDef<S, Children, Data, ResolvedRootNamedArgs<S>>,
   argv: readonly string[],
-  options: RunCommandOptions<NoInfer<Data>> | undefined,
+  options: RunCommandOptions<NoInfer<Data>, any> | undefined,
   internal?: { collectRecords?: boolean },
 ): Promise<CommandOutcome> {
   const exitCodes = validateExitCodes(options?.exitCodes);
+  const selectPrinter = validateSelectPrinter(options);
   return invokeWithOutput(root, argv, options ?? {}, {
     env: options?.env,
     signal: options?.signal ?? new AbortController().signal,
@@ -494,6 +524,7 @@ export async function runCommandOutcome<
     location: options,
     onError: options?.onError,
     exitCodes,
+    ...(selectPrinter === undefined ? {} : { selectPrinter }),
     ...(internal?.collectRecords ? { collectRecords: true } : {}),
   });
 }

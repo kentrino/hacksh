@@ -1,3 +1,6 @@
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
 import { z } from "zod";
 import { reportCommandError } from "./command-error.ts";
@@ -2264,5 +2267,222 @@ describe("exitCodes", () => {
     expect(gammaUsage?.type === "usage" ? gammaUsage.usage.synopsis : undefined).toContain(
       "tool gamma",
     );
+  });
+});
+
+describe("selectPrinter", () => {
+  it("rejects combining printer and selectPrinter or a non-function selectPrinter with TypeError before running", async () => {
+    const run = vi.fn();
+    const onError = vi.fn();
+    const print = vi.fn();
+    const command = defineCommand({ name: "tool", run });
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+
+    const invalidCases = [
+      { printer: { print }, selectPrinter: () => undefined },
+      { selectPrinter: null },
+      { selectPrinter: 123 },
+      { selectPrinter: {} },
+    ];
+    for (const bad of invalidCases) {
+      await expect(
+        runCommand(command, [], { onError, ...(bad as Record<string, unknown>) }),
+      ).rejects.toBeInstanceOf(TypeError);
+      await expect(
+        runMain(command, { argv: [], onError, ...(bad as Record<string, unknown>) }),
+      ).rejects.toBeInstanceOf(TypeError);
+    }
+    expect(exit).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+    expect(print).not.toHaveBeenCalled();
+  });
+
+  it("never calls selectPrinter for help, version, routing failures, or validation failures", async () => {
+    const root = defineCommand({
+      name: "tool",
+      version: "1.0.0",
+      args: z.object({ count: z.coerce.number().default(1) }),
+      subCommands: {
+        sub: defineCommand({
+          args: z.object({ name: z.string() }),
+          run() {},
+        }),
+      },
+    });
+    const selectPrinter = vi.fn(() => undefined);
+    const stdout = { isTTY: false, write: () => undefined };
+    const stderr = { isTTY: false, write: () => undefined };
+
+    await expect(runCommand(root, ["--help"], { selectPrinter, stdout, stderr })).resolves.toBe(0);
+    await expect(
+      runCommand(root, ["sub", "--help"], { selectPrinter, stdout, stderr }),
+    ).resolves.toBe(0);
+    await expect(runCommand(root, ["--version"], { selectPrinter, stdout, stderr })).resolves.toBe(
+      0,
+    );
+    await expect(runCommand(root, ["unknown"], { selectPrinter, stdout, stderr })).resolves.toBe(2);
+    await expect(runCommand(root, [], { selectPrinter, stdout, stderr })).resolves.toBe(2);
+    await expect(
+      runCommand(root, ["--count", "nope", "sub", "--name", "ok"], {
+        selectPrinter,
+        stdout,
+        stderr,
+      }),
+    ).resolves.toBe(2);
+    await expect(runCommand(root, ["sub"], { selectPrinter, stdout, stderr })).resolves.toBe(2);
+
+    expect(selectPrinter).not.toHaveBeenCalled();
+  });
+
+  it("calls selectPrinter once with validated rootArgs (without positionals) and terminal mode, and switches primary with logLevel applied", async () => {
+    const root = defineCommand({
+      name: "tool",
+      args: z.object({
+        positionals: z.tuple([z.string()]).optional(),
+        custom: z.boolean().default(false),
+      }),
+      subCommands: {
+        emit: defineCommand({
+          run({ logger, output }) {
+            logger.debug("debug hidden");
+            logger.info("info shown");
+            output.println("hello");
+          },
+        }),
+      },
+    });
+    const events: PrintEvent[] = [];
+    const customPrinter: Printer = { print: (event) => void events.push(event) };
+    const selectPrinter = vi.fn(({ rootArgs, mode }) => {
+      expect(rootArgs).toEqual({ custom: true });
+      expect("positionals" in rootArgs).toBe(false);
+      expect(mode).toMatchObject({ interactive: false });
+      return rootArgs.custom ? customPrinter : undefined;
+    });
+    const stdoutChunks: string[] = [];
+    const stderrChunks: string[] = [];
+    const stdout = { isTTY: false, write: (chunk: string) => void stdoutChunks.push(chunk) };
+    const stderr = { isTTY: false, write: (chunk: string) => void stderrChunks.push(chunk) };
+
+    await expect(
+      runCommand(root, ["--custom", "emit"], { selectPrinter, stdout, stderr }),
+    ).resolves.toBe(0);
+    expect(selectPrinter).toHaveBeenCalledTimes(1);
+    expect(stdoutChunks).toEqual([]);
+    expect(stderrChunks).toEqual([]);
+    expect(events).toEqual([
+      expect.objectContaining({
+        type: "log",
+        record: expect.objectContaining({ level: "info", message: "info shown" }),
+      }),
+      { type: "output", kind: "text", text: "hello\n" },
+    ]);
+  });
+
+  it("keeps automatic output when selectPrinter returns undefined", async () => {
+    const root = defineCommand({
+      name: "tool",
+      args: z.object({ custom: z.boolean().default(false) }),
+      run({ output }) {
+        output.println("auto-output");
+      },
+    });
+    const selectPrinter = vi.fn(() => undefined);
+    const stdoutChunks: string[] = [];
+    const stderrChunks: string[] = [];
+    const stdout = { isTTY: false, write: (chunk: string) => void stdoutChunks.push(chunk) };
+    const stderr = { isTTY: false, write: (chunk: string) => void stderrChunks.push(chunk) };
+
+    await expect(runCommand(root, [], { selectPrinter, stdout, stderr })).resolves.toBe(0);
+    expect(selectPrinter).toHaveBeenCalledTimes(1);
+    expect(stdoutChunks.join("")).toBe("auto-output\n");
+    expect(stderrChunks).toEqual([]);
+  });
+
+  it("routes HackshError and unexpected errors thrown by selectPrinter through existing error paths without re-selecting", async () => {
+    const run = vi.fn();
+    const root = defineCommand({ name: "tool", run });
+    const stdout = { isTTY: false, write: () => undefined };
+    const stderrChunks: string[] = [];
+    const stderr = { isTTY: false, write: (chunk: string) => void stderrChunks.push(chunk) };
+
+    const hackshSelector = vi.fn(() => {
+      throw new HackshError("bad printer choice", { kind: "error" });
+    });
+    const onError = vi.fn();
+    await expect(
+      runCommand(root, [], { selectPrinter: hackshSelector, onError, stdout, stderr }),
+    ).resolves.toBe(1);
+    expect(hackshSelector).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledExactlyOnceWith(expect.any(HackshError));
+    expect(run).not.toHaveBeenCalled();
+
+    const boom = new Error("selector exploded");
+    const boomSelector = vi.fn(() => {
+      throw boom;
+    });
+    await expect(
+      runCommand(root, [], { selectPrinter: boomSelector, onError, stdout, stderr }),
+    ).rejects.toBe(boom);
+    expect(boomSelector).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledTimes(1);
+
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    const mainSelector = vi.fn(() => {
+      throw boom;
+    });
+    await runMain(root, {
+      argv: [],
+      selectPrinter: mainSelector,
+      stdout,
+      stderr,
+      env: { NO_COLOR: "1" },
+    });
+    expect(mainSelector).toHaveBeenCalledTimes(1);
+    expect(exit).toHaveBeenCalledExactlyOnceWith(1);
+    expect(stderrChunks.join("")).toContain("selector exploded");
+  });
+
+  it("writes each log record once to file logs when selectPrinter switches the primary printer", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "hacksh-select-printer-"));
+    const logFile = join(dir, "run.jsonl");
+    try {
+      const root = defineCommand({
+        name: "tool",
+        args: z.object({ custom: z.boolean().default(false) }),
+        run({ logger }) {
+          logger.debug("debug line");
+          logger.info("info line");
+        },
+      });
+      const events: PrintEvent[] = [];
+      const customPrinter: Printer = { print: (event) => void events.push(event) };
+
+      await expect(
+        runCommand(root, ["--custom"], {
+          log: { file: logFile, format: "jsonl", level: "debug" },
+          logLevel: "info",
+          selectPrinter: ({ rootArgs }) => (rootArgs.custom ? customPrinter : undefined),
+        }),
+      ).resolves.toBe(0);
+
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({
+        type: "log",
+        record: { level: "info", message: "info line" },
+      });
+
+      const fileLines = (await readFile(logFile, "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { level: string; message: string });
+      expect(fileLines.map((record) => `${record.level}:${record.message}`)).toEqual([
+        "debug:debug line",
+        "info:info line",
+      ]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

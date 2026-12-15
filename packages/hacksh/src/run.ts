@@ -1,4 +1,5 @@
 import type { LoadedConfig } from "@hacksh/parser";
+import type { Printer, TerminalMode } from "@hacksh/printer";
 import type { Exec, Prompter } from "@hacksh/runtime";
 import type { ArgsSchema, EmptyArgs } from "@hacksh/schema";
 import type { AnyCommandDef, ResolvedRootNamedArgs, RootCommandDef } from "./command.ts";
@@ -9,6 +10,7 @@ import {
   invokeWithOutput,
   runCommandOutcome,
   validateExitCodes,
+  validateSelectPrinter,
 } from "./invocation.ts";
 import type { OutputOptions } from "./output-policy.ts";
 import { resolveCommandRoute, type CommandRoute } from "./route.ts";
@@ -69,7 +71,41 @@ interface ExitCodesOption {
   exitCodes?: ExitCodeOverrides;
 }
 
-export type RunCommandOptions<Data = unknown> = OutputOptions &
+export interface PrinterSelectionContext<RootArgs = Record<string, never>> {
+  readonly rootArgs: RootArgs;
+  readonly mode: TerminalMode;
+}
+
+/**
+ * Synchronously select a primary printer from validated root options and the resolved terminal
+ * mode. Return `undefined` to keep automatic output selection (including interactive mode).
+ */
+export type PrinterSelector<RootArgs = Record<string, never>> = (
+  context: PrinterSelectionContext<RootArgs>,
+) => Printer | undefined;
+
+type PrinterSelectionOptions<RootArgs> =
+  | {
+      /** Printer for all output. When set, it replaces the built-in pretty output. */
+      printer?: Printer;
+      selectPrinter?: never;
+    }
+  | {
+      printer?: never;
+      /**
+       * Select a primary printer synchronously after all root and subcommand arguments validate,
+       * before interactive output or the command handler starts. Not called for `--help`,
+       * `--version`, or routing/validation failures. Return `undefined` to keep automatic
+       * output selection (including interactive mode).
+       */
+      selectPrinter?: PrinterSelector<RootArgs>;
+    };
+
+export type RunCommandOptions<Data = unknown, RootArgs = Record<string, never>> = Omit<
+  OutputOptions,
+  "printer"
+> &
+  PrinterSelectionOptions<RootArgs> &
   RunCommandFields &
   ConfigRunOptions &
   ErrorHandlerOption &
@@ -80,11 +116,15 @@ export interface ExplainCommandOptions extends ConfigRunOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
-// NoInfer reads `Data` from the command. Inferring it from options would accept a payload for `unknown`.
+// NoInfer reads `Data` and root args from the command. Inferring them from options would accept a
+// payload for `unknown` or widen the root schema from `selectPrinter`.
 /**
  * Run a command and resolve to its exit code from 0 to 255, reporting a thrown `HackshError`.
- * Rejects with `TypeError` when `run` returns an invalid exit code or `exitCodes` is invalid, and
- * with any other thrown value unchanged; none of these calls `onError`.
+ * Rejects with `TypeError` when `run` returns an invalid exit code, `exitCodes` is invalid, or
+ * `printer` and `selectPrinter` are combined (or `selectPrinter` is not a function), and with any
+ * other thrown value unchanged; none of these calls `onError`. When `selectPrinter` is set, it runs
+ * synchronously once after all command arguments validate and before interactive output or the
+ * handler starts (never for `--help`, `--version`, or routing/validation failures).
  */
 export async function runCommand<
   S extends ArgsSchema = EmptyArgs,
@@ -93,12 +133,16 @@ export async function runCommand<
 >(
   root: RootCommandDef<S, Children, Data, ResolvedRootNamedArgs<S>>,
   argv: readonly string[],
-  ...[options]: OptionsArg<RunCommandOptions<NoInfer<Data>>>
+  ...[options]: OptionsArg<RunCommandOptions<NoInfer<Data>, NoInfer<ResolvedRootNamedArgs<S>>>>
 ): Promise<number> {
   return (await runCommandOutcome(root, argv, options)).exitCode;
 }
 
-export type RunMainOptions<Data = unknown> = OutputOptions &
+export type RunMainOptions<Data = unknown, RootArgs = Record<string, never>> = Omit<
+  OutputOptions,
+  "printer"
+> &
+  PrinterSelectionOptions<RootArgs> &
   ConfigRunOptions &
   ErrorHandlerOption &
   ExitCodesOption & {
@@ -128,16 +172,25 @@ function listenForExitSignals() {
   };
 }
 
-// NoInfer reads `Data` from the command. Inferring it from options would accept a payload for `unknown`.
+// NoInfer reads `Data` and root args from the command. Inferring them from options would accept a
+// payload for `unknown` or widen the root schema from `selectPrinter`.
+/**
+ * Run a command as a CLI entry point, reading `process.argv` by default and applying the exit code.
+ * Rejects with `TypeError` when `exitCodes` is invalid or `printer` and `selectPrinter` are
+ * combined (or `selectPrinter` is not a function). When `selectPrinter` is set, it runs
+ * synchronously once after all command arguments validate and before interactive output or the
+ * handler starts (never for `--help`, `--version`, or routing/validation failures).
+ */
 export async function runMain<
   S extends ArgsSchema = EmptyArgs,
   Children extends Record<string, AnyCommandDef> = Record<string, AnyCommandDef>,
   Data = unknown,
 >(
   command: RootCommandDef<S, Children, Data, ResolvedRootNamedArgs<S>>,
-  ...[options]: OptionsArg<RunMainOptions<NoInfer<Data>>>
+  ...[options]: OptionsArg<RunMainOptions<NoInfer<Data>, NoInfer<ResolvedRootNamedArgs<S>>>>
 ): Promise<void> {
   const exitCodes = validateExitCodes(options?.exitCodes);
+  const selectPrinter = validateSelectPrinter(options);
   const signals = listenForExitSignals();
   let exitCode: number;
   try {
@@ -152,6 +205,7 @@ export async function runMain<
         location: options,
         onError: options?.onError,
         exitCodes,
+        ...(selectPrinter === undefined ? {} : { selectPrinter }),
         reportUnexpected: true,
       },
     ));

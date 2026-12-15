@@ -34,6 +34,8 @@ import {
   type LogLevel,
   type LogRunInfo,
   type Output,
+  type PrinterSelectionContext,
+  type PrinterSelector,
   type RunCommandOptions,
   type RunMainOptions,
   type CommandDef,
@@ -1326,5 +1328,71 @@ describe("public pipe check API", () => {
     expectTypeOf(checkPipe(listPackages, onlyPublic)).toEqualTypeOf<void>();
     // @ts-expect-error list-packages declares no input
     checkPipe(onlyPublic, listPackages);
+  });
+});
+
+describe("public selectPrinter API", () => {
+  it("infers root named args without positionals on runCommand and runMain and rejects fixed printer combinations", () => {
+    const rootSchema = z.object({
+      positionals: z.tuple([z.string()]).optional(),
+      ascii: z.boolean().default(false),
+      format: z.enum(["text", "json"]).default("text"),
+    });
+    const child = defineCommand({
+      args: z.object({ target: z.string().default("all") }),
+      run() {},
+    });
+    const root = defineCommand({
+      name: "tool",
+      args: rootSchema,
+      subCommands: { child },
+      run() {},
+    });
+    const fixed: Printer = { print: () => undefined };
+
+    type ExpectedRootArgs = { ascii: boolean; format: "text" | "json" };
+    expectTypeOf<PrinterSelectionContext<ExpectedRootArgs>>().toEqualTypeOf<{
+      readonly rootArgs: ExpectedRootArgs;
+      readonly mode: TerminalMode;
+    }>();
+    expectTypeOf<PrinterSelector<ExpectedRootArgs>>().toEqualTypeOf<
+      (context: PrinterSelectionContext<ExpectedRootArgs>) => Printer | undefined
+    >();
+
+    const checkTypes = () => {
+      void runCommand(root, ["child"], {
+        selectPrinter({ rootArgs, mode }) {
+          expectTypeOf(rootArgs).toEqualTypeOf<ExpectedRootArgs>();
+          expectTypeOf<Extract<keyof typeof rootArgs, "positionals">>().toEqualTypeOf<never>();
+          expectTypeOf(mode).toEqualTypeOf<TerminalMode>();
+          return rootArgs.ascii ? createPrettyPrinter({ symbols: "ascii" }) : undefined;
+        },
+      });
+      void runMain(root, {
+        argv: ["child"],
+        selectPrinter({ rootArgs, mode }) {
+          expectTypeOf(rootArgs).toEqualTypeOf<ExpectedRootArgs>();
+          expectTypeOf<Extract<keyof typeof rootArgs, "positionals">>().toEqualTypeOf<never>();
+          expectTypeOf(mode).toEqualTypeOf<TerminalMode>();
+          return undefined;
+        },
+      });
+      void runCommand(root, ["child"], {
+        printer: fixed,
+        // @ts-expect-error printer and selectPrinter cannot both be set
+        selectPrinter: () => undefined,
+      });
+      void runMain(root, {
+        argv: ["child"],
+        printer: fixed,
+        // @ts-expect-error printer and selectPrinter cannot both be set
+        selectPrinter: () => undefined,
+      });
+      void showUsage(root, {
+        // @ts-expect-error showUsage only accepts a fixed printer
+        selectPrinter: () => undefined,
+      });
+    };
+    void checkTypes;
   });
 });

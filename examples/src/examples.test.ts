@@ -1,6 +1,6 @@
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   createStubExec,
   createStubPrompter,
@@ -8,10 +8,16 @@ import {
   runTestCommand,
 } from "hacksh/testing";
 import { cliOptions } from "./cli-options.ts";
-import { promptsCli } from "./prompts-cli.ts";
-import { stdinForwardCli } from "./stdin-forward-cli.ts";
+import { promptsCli, runPromptsCli } from "./prompts-cli.ts";
+import { runStdinForwardCli, stdinForwardCli } from "./stdin-forward-cli.ts";
 
 const exampleDir = dirname(fileURLToPath(import.meta.url));
+const initialExitCode = process.exitCode;
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  process.exitCode = initialExitCode;
+});
 
 describe("hacksh examples", () => {
   it("runs cli-options types with positionals, arrays, objects, and records", async () => {
@@ -157,6 +163,121 @@ describe("hacksh examples", () => {
       argv: ["-p", "wrap", "--extra", "pos", "--", "--raw-flag", "value"],
       unknown: ["--extra", "pos"],
       passthrough: ["--raw-flag", "value"],
+    });
+  });
+
+  it("selects ASCII or default printer in prompts-cli from parsed root options and env", async () => {
+    const capturePrompts = async (
+      argv: readonly string[],
+      env: Readonly<Record<string, string | undefined>> = {},
+    ) => {
+      const logs: string[] = [];
+      const errors: string[] = [];
+      const logSpy = vi.spyOn(console, "log").mockImplementation((...args) => {
+        logs.push(args.map(String).join(" "));
+      });
+      const errorSpy = vi.spyOn(console, "error").mockImplementation((...args) => {
+        errors.push(args.map(String).join(" "));
+      });
+      try {
+        await runPromptsCli(argv, { env: { NO_COLOR: "1", ...env } });
+      } finally {
+        logSpy.mockRestore();
+        errorSpy.mockRestore();
+      }
+      return { stdout: logs.join("\n"), stderr: errors.join("\n") };
+    };
+
+    const viaFlag = await capturePrompts(["--ascii=1", "wait", "--duration-ms", "0"]);
+    expect(viaFlag.stderr).toContain("|  Running final step");
+    expect(viaFlag.stderr).not.toContain("│  Running final step");
+
+    const viaEnv = await capturePrompts(["wait", "--duration-ms", "0"], {
+      PROMPTS_CLI_ASCII: "1",
+    });
+    expect(viaEnv.stderr).toContain("|  Running final step");
+    expect(viaEnv.stderr).not.toContain("│  Running final step");
+
+    const explicitFalse = await capturePrompts(["--ascii=false", "wait", "--duration-ms", "0"], {
+      PROMPTS_CLI_ASCII: "1",
+    });
+    expect(explicitFalse.stderr).toContain("│  Running final step");
+    expect(explicitFalse.stderr).not.toContain("|  Running final step");
+
+    const afterSeparator = await capturePrompts(["wait", "--duration-ms", "0", "--", "--ascii"]);
+    expect(afterSeparator.stderr).toContain("│  Running final step");
+    expect(afterSeparator.stderr).not.toContain("|  Running final step");
+  });
+
+  it("selects event JSON or default printer in stdin-forward-cli from parsed root options and env", async () => {
+    const captureStdinForward = async (
+      argv: readonly string[],
+      env: Readonly<Record<string, string | undefined>> = {},
+    ) => {
+      const stdoutChunks: string[] = [];
+      const stderrChunks: string[] = [];
+      const logSpy = vi.spyOn(console, "log").mockImplementation((...args) => {
+        stdoutChunks.push(`${args.map(String).join(" ")}\n`);
+      });
+      const errorSpy = vi.spyOn(console, "error").mockImplementation((...args) => {
+        stderrChunks.push(`${args.map(String).join(" ")}\n`);
+      });
+      const stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation(((chunk: unknown) => {
+        stdoutChunks.push(String(chunk));
+        return true;
+      }) as typeof process.stdout.write);
+      const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(((chunk: unknown) => {
+        stderrChunks.push(String(chunk));
+        return true;
+      }) as typeof process.stderr.write);
+      try {
+        await runStdinForwardCli(argv, { env: { NO_COLOR: "1", ...env } });
+      } finally {
+        logSpy.mockRestore();
+        errorSpy.mockRestore();
+        stdoutSpy.mockRestore();
+        stderrSpy.mockRestore();
+      }
+      return { stdout: stdoutChunks.join(""), stderr: stderrChunks.join("") };
+    };
+
+    const viaFlag = await captureStdinForward(["--events=1", "allow-unknown-args"]);
+    expect(JSON.parse(viaFlag.stdout.trim())).toMatchObject({
+      type: "output",
+      kind: "json",
+      data: { prefix: "forwarded" },
+    });
+    expect(JSON.parse(viaFlag.stderr.trim())).toMatchObject({
+      type: "log",
+      record: { level: "info" },
+    });
+
+    const viaEnv = await captureStdinForward(["allow-unknown-args"], {
+      STDIN_FORWARD_CLI_EVENTS: "1",
+    });
+    expect(JSON.parse(viaEnv.stdout.trim())).toMatchObject({
+      type: "output",
+      kind: "json",
+      data: { prefix: "forwarded" },
+    });
+
+    const explicitFalse = await captureStdinForward(["--events=false", "allow-unknown-args"], {
+      STDIN_FORWARD_CLI_EVENTS: "1",
+    });
+    expect(JSON.parse(explicitFalse.stdout.trim())).toEqual({
+      prefix: "forwarded",
+      argv: [],
+      unknown: [],
+      passthrough: [],
+    });
+    expect(explicitFalse.stderr).toContain("Forwarding arguments with prefix forwarded");
+
+    const afterSeparator = await captureStdinForward(["allow-unknown-args", "--", "--events"]);
+    expect(JSON.parse(afterSeparator.stdout.trim())).toEqual({
+      prefix: "forwarded",
+      argv: ["--", "--events"],
+      unknown: [],
+      passthrough: ["--events"],
     });
   });
 });
