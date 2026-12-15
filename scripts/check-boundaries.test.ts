@@ -25,6 +25,20 @@ afterEach(() => {
 });
 
 describe("checkWorkspaceBoundaries", () => {
+  it("allows the shared terminal driver only from tests", () => {
+    const driver = 'import "../../../scripts/test-support/terminal.ts";';
+    const root = createFixtureWorkspace({
+      "packages/ui/package.json": JSON.stringify({
+        name: "@hacksh/ui",
+        private: true,
+        exports: { ".": "./src/view.ts" },
+      }),
+      "packages/ui/src/view.test.ts": driver,
+      "packages/ui/src/view.ts": driver,
+    });
+    expect(checkWorkspaceBoundaries(root).map((v) => path.basename(v.file))).toEqual(["view.ts"]);
+  });
+
   it("passes on the real workspace", () => {
     const workspaceRoot = path.resolve(import.meta.dirname, "..");
     const violations = checkWorkspaceBoundaries(workspaceRoot);

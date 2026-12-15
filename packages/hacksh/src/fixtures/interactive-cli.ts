@@ -20,13 +20,6 @@ await runMain(
         );
         return;
       }
-      if (process.env.HISTORY) {
-        for (let i = 0; i < 2000; i++) logger.info("history " + i);
-        await exec(process.execPath, ["-e", "console.log('日本語'.repeat(10))"], {
-          stdout: "print",
-          display: false,
-        });
-      }
       logger.info("ready log");
       output.print("first ");
       output.println("result");

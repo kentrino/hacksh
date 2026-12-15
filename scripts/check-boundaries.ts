@@ -393,6 +393,11 @@ export function checkWorkspaceBoundaries(workspaceRoot: string): BoundaryViolati
           const resolved = specifier.startsWith(".")
             ? path.resolve(path.dirname(filePath), specifier)
             : path.resolve(specifier);
+          if (
+            filePath.endsWith(".test.ts") &&
+            resolved === path.resolve(workspaceRoot, "scripts/test-support/terminal.ts")
+          )
+            continue;
           const rel = path.relative(pkg.dir, resolved);
           if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
             violations.push({
