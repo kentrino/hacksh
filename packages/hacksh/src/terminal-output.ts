@@ -19,8 +19,7 @@ import {
   filterLogPrinter,
   type LogRunInfo,
 } from "@hacksh/logging";
-import { resolveLogLevel, resolveLogDestinations } from "./log-options.ts";
-import { selectOutputPrinter, type OutputOptions } from "./output-policy.ts";
+import { resolveCommandLogging, selectOutputPrinter, type OutputOptions } from "./output-policy.ts";
 
 export interface PreparedOutput extends PrintQueue {
   readonly mode?: TerminalMode;
@@ -61,8 +60,7 @@ export function prepareOutput(
     stdoutIsTTY: stdout.isTTY,
     stderrIsTTY: (options.stderr ?? process.stderr).isTTY,
   });
-  const logLevel = resolveLogLevel(root, options.logLevel, env, envPrefix);
-  const logDestinations = resolveLogDestinations(options.log, env, envPrefix);
+  const { logLevel, logDestinations } = resolveCommandLogging(root, options, env, envPrefix);
   let runInfo: LogRunInfo = {
     category: [],
     startedAt: new Date(),

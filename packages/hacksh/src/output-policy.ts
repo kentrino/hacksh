@@ -5,7 +5,17 @@ import {
   type TerminalMode,
   type TerminalOutput,
 } from "@hacksh/printer";
-import type { LogDestination, LogLevel } from "@hacksh/logging";
+import { runtimeEnvNames } from "@hacksh/parser";
+import type { AnyCommandDef } from "./command.ts";
+import { HackshError, setUsageCommand } from "./errors.ts";
+import {
+  validateLogLevel,
+  parseLogLevelOverride,
+  validateLogDestinations,
+  validateDestination,
+  type LogDestination,
+  type LogLevel,
+} from "@hacksh/logging";
 import { createPrettyPrinter } from "./printer-api.ts";
 
 export interface OutputOptions {
@@ -44,4 +54,50 @@ export function selectOutputPrinter(
     return createPrettyPrinter({ color: mode.color });
   }
   return createPrettyPrinter({ color: mode.color, stdout, stderr });
+}
+
+function readEnvironment(
+  env: Readonly<Record<string, string | undefined>>,
+  key: string,
+): string | undefined {
+  try {
+    return env[key];
+  } catch {
+    return undefined;
+  }
+}
+
+/** Apply command-scoped environment overrides only after validating each configured option. */
+export function resolveCommandLogging(
+  root: AnyCommandDef,
+  options: OutputOptions,
+  env: Readonly<Record<string, string | undefined>>,
+  prefix: string | undefined,
+) {
+  let logLevel = validateLogLevel(options.logLevel, "logLevel");
+  const names = prefix === undefined ? undefined : runtimeEnvNames(prefix);
+  if (names) {
+    const value = readEnvironment(env, names.logLevel);
+    if (value !== undefined && value !== "") {
+      const override = parseLogLevelOverride(value, names.logLevel);
+      if ("message" in override)
+        throw setUsageCommand(
+          new HackshError(override.message, {
+            kind: "usage",
+            reason: "invalid-environment",
+            route: { commandPath: [] },
+          }),
+          root,
+        );
+      logLevel = override.level;
+    }
+  }
+  const logDestinations = validateLogDestinations(options.log);
+  if (names) {
+    const file = readEnvironment(env, names.logFile);
+    if (file?.trim()) logDestinations.push(validateDestination({ file }));
+    const dir = readEnvironment(env, names.logDir);
+    if (dir?.trim()) logDestinations.push(validateDestination({ dir }));
+  }
+  return { logLevel, logDestinations };
 }
