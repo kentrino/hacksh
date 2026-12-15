@@ -29,5 +29,5 @@ hacksh は Zod スキーマからオプション名・選択肢・環境変数�
 - `src/schema.ts` — Zod スキーマ解析とメタデータ
 - `src/prompts.ts` — 対話プロンプト API
 - `src/environment.ts` — オプションと環境変数名の対応
-- `docs/issues/parked/0040-prompt-password-multiselect/issue.md`
+- `docs/issues/open/0040-prompt-password-multiselect/issue.md`
 - `docs/issues/closed/0039-value-provenance/issue.md`

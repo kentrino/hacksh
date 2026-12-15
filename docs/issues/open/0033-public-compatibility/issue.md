@@ -1,7 +1,6 @@
 ---
 title: 利用者が更新時の互換性と対応環境を判断できない
 theme: oss-readiness
-parked: needs-decision
 ---
 
 # Problem
@@ -24,14 +23,18 @@ parked: needs-decision
 - JSONイベントへの項目追加・削除、未知のイベント種別、エラーコードの安定性を定義する。
 - 代表的な公開契約をパッケージ利用側の回帰テストで確認する。
 
-# Open Decisions
+# 互換性方針
 
-- JSONの独立したschemaVersionが必要か、パッケージバージョンの方針で十分か。
-- Windowsを初期対応に含めるか。対応する場合のCIと端末・プロセス機能の制限。
+- パッケージの要件は Node.js 22.18 以上、ESM、Zod ^4.0.0。CI で検証する Ubuntu 上の Node.js 22・24 と最小版 22.18.0 の検証内容を区別して記載する。Windows、macOS、Deno、Bun は初期の動作保証に含めない。
+- 0.x では API や CLI の使いやすさを改善するため、必要な破壊的変更を 1.0 まで先送りしない。破壊的変更が比較的頻繁に発生することを README に明記し、マイナー更新の前にリリースノートを確認するよう案内する。
+- 破壊的変更はマイナー更新（例：0.34.0 → 0.35.0）に限定し、リリースノートに影響範囲と移行例を載せる。パッチ更新（例：0.34.0 → 0.34.1）では公開契約を維持する。
+- JSON はパッケージと同じバージョン方針を使い、独立した schemaVersion は導入しない。利用者は未知のフィールドやイベント種別を読み飛ばせるようにする。公開型の網羅的な分岐を壊すイベント種別の追加はマイナー更新で扱う。
+- 既存の公開フィールドの削除・改名・型や意味の変更、エラーコードや終了コードの変更は破壊的変更とする。人間向けの文言、色、レイアウトは固定しない。
 
-# Related Files
+# 関連ファイル
 
-- `package.json`
-- `src/index.ts`
+- `packages/hacksh/package.json`
+- `packages/hacksh/src/index.ts`
+- `.github/workflows/ci.yml`
 - `docs/issues/closed/0013-release-workflow/issue.md`
 - `docs/issues/closed/0014-ci-packed-consumers/issue.md`

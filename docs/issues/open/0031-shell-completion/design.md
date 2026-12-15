@@ -2,13 +2,19 @@
 
 ## 構成
 
-hacksh はすべてのCLIに次のサブコマンドを用意する。
+CLI 作者が補完を有効にした場合だけ次のサブコマンドを追加する。同名の定義があれば有効化時に定義エラーとし、上書きしない。初版は zsh のみを扱う。
 
 - `completion install` は、利用者のシェル向けの補完ファイルをCLIごとに1つ配置する。
 - `completion <shell>` は、補完ファイルの内容を標準出力へ書く。Homebrew の `generate_completions_from_executable` のようなパッケージマネージャからの配布や、手動での配置に使う。
 - `__complete` は、入力途中の引数列を受け取り、候補を返す。hidden とし、補完ファイルからだけ呼ぶ。
 
 補完ファイルには候補を埋め込まない。TAB のたびにCLI自身の `__complete` を呼ぶ薄いスクリプトにする。候補が常に現在の定義と一致し、CLIを更新しても補完ファイルを置き直す必要がない。代わりに、補完ごとにCLIが起動する。
+
+## 問い合わせ形式
+
+`__complete v1 -- <words...>` に、実行ファイル名を除いた確定済みの単語とカーソル位置までの入力中の単語を個別の引数として渡す。末尾が空でも最後の引数を渡す。標準出力は候補ごとに NUL で区切り、説明やログを混ぜない。zsh 側は候補を配列として扱い、再評価せずに compadd に渡す。失敗時は候補を表示しない。
+
+補完ファイルは生成時の形式を指定する。将来形式を追加しても v1 の読み取りを維持する。未知の形式は標準出力を空にして非ゼロで終了する。
 
 ## 配置先
 
@@ -17,19 +23,17 @@ hacksh はすべてのCLIに次のサブコマンドを用意する。
 | シェル | 配置先                                                           | 利用者の設定                                |
 | ------ | ---------------------------------------------------------------- | ------------------------------------------- |
 | zsh    | `${XDG_DATA_HOME:-~/.local/share}/hacksh/completions/zsh/_<cli>` | 最初の1回だけ `fpath` への追加と `compinit` |
-| bash   | `${XDG_DATA_HOME:-~/.local/share}/hacksh/completions/bash/<cli>` | 最初の1回だけディレクトリ内を読み込む設定   |
-| fish   | `${XDG_CONFIG_HOME:-~/.config}/fish/completions/<cli>.fish`      | 不要                                        |
 
 zsh で利用者が一度だけ追加する設定は次のとおり。
 
 ```zsh
-fpath+=~/.local/share/hacksh/completions/zsh
+fpath+=("${XDG_DATA_HOME:-$HOME/.local/share}/hacksh/completions/zsh")
 autoload -Uz compinit && compinit
 ```
 
-`compinit` を既に呼んでいる環境では2行目は不要。fish は標準の補完ディレクトリを設定なしで読み込むため、共通ディレクトリを使わない。
+`compinit` を既に呼んでいる場合は、その前に fpath の設定を置く。
 
-`completion install` はシェル設定ファイルを変更しない。共通ディレクトリがシェル設定に入っていない場合は、追加すべき設定を表示する。
+`completion install` は親シェルの設定を推測せず、毎回配置先と初回のみ必要な設定を表示する。設定ファイルは変更しない。削除は表示したファイルの手動削除とし、専用コマンドは設けない。
 
 ## 採らなかった案
 

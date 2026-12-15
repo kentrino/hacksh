@@ -1,7 +1,6 @@
 ---
 title: コマンド定義の候補をシェル補完に利用できない
 theme: ai-native
-parked: blocked
 ---
 
 # Problem
@@ -29,18 +28,14 @@ parked: blocked
 - 2つ目以降のhacksh製CLIは、シェル設定を追加せずに補完を導入できる。
 - 使っている hacksh のバージョンが異なるCLIを併用しても、互いの補完を壊さない。
 
-# Open Decisions
+# 初期対応
 
-- 最初に対応するシェル（zsh/bash/fish）。
-- 補完問い合わせの入出力形式と、hacksh のバージョン間での互換性の扱い。
-- 補完ごとのCLI起動時間が許容範囲か。実測して判断する。
-- 共通ディレクトリがシェル設定に入っているかの判定方法。
-- 補完ファイルの削除手段を提供するか。
-- lazyな定義0004や配列オプション0007を導入した際の情報取得範囲。
+- zsh に限定し、CLI 作者の明示的な有効化で提供する。既存のサブコマンド名を予約しない。詳細は [設計](design.md) を参照。
+- `describeCommandTree` と共通の定義読み取り処理を使う。配列は各出現で要素の選択肢を返す。遅延定義の導入は前提にしない。
+- hidden は候補から除く。短縮 alias は有効なものだけを含め、`--` 以降は候補なしとする。
+- 実際の zsh で検証し、最小 CLI とサブコマンド付きの例でプロセス起動から応答完了までを各30回計測する。環境、中央値、95パーセンタイルを PR に記す。中央値100msを超える場合は公開前に起動コストを調査する。
 
-# Related Files
+# 関連ファイル
 
-- `src/usage.ts`
-- `src/schema.ts`
+- `packages/hacksh/src/usage.ts`
 - `docs/issues/closed/0008-machine-readable-definition/issue.md`
-- `docs/issues/parked/0004-lazy-command-definitions/issue.md`
