@@ -1598,6 +1598,42 @@ describe("runMain", () => {
     );
   });
 
+  it("reports only the error without usage for invalid-environment", async () => {
+    const root = defineCommand({ name: "demo", subCommands: { deploy: defineCommand({}) } });
+    const print = vi.fn<Printer["print"]>();
+    const failure = new HackshUsageError("Invalid log level", {
+      command: root,
+      commandPath: [],
+      reason: "invalid-environment",
+    });
+
+    await reportCommandError(failure, { print }, root);
+    expect(print).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        type: "error",
+        error: expect.objectContaining({
+          kind: "usage",
+          reason: "invalid-environment",
+          message: "Invalid log level",
+        }),
+      }),
+    );
+
+    print.mockClear();
+    await expect(
+      runCommand(root, [], { env: { DEMO_LOG_LEVEL: "verbose" }, printer: { print } }),
+    ).resolves.toBe(2);
+    expect(print).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        type: "error",
+        error: expect.objectContaining({
+          kind: "usage",
+          reason: "invalid-environment",
+        }),
+      }),
+    );
+  });
+
   it("uses the same pretty error mark regardless of error class name", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
     vi.spyOn(process, "exit").mockImplementation((() => {
@@ -1659,6 +1695,16 @@ describe("HackshExitError", () => {
     await expect(runCommand(command, [], { onError })).resolves.toBe(3);
     expect(onError).toHaveBeenCalledExactlyOnceWith(failure);
     expect(failure).toMatchObject({ name: "HackshExitError", exitCode: 3 });
+
+    events.length = 0;
+    const silentCommand = defineCommand({
+      name: "command",
+      run() {
+        throw new HackshExitError(3);
+      },
+    });
+    await expect(runCommand(silentCommand, [], { printer })).resolves.toBe(3);
+    expect(events).toEqual([]);
   });
 
   it("accepts only integer exit codes from 0 to 255", () => {
@@ -2032,6 +2078,7 @@ describe("exitCodes", () => {
     await expect(
       runCommand(failing(new HackshExitError(7)), [], { printer: silent, exitCodes: overrides }),
     ).resolves.toBe(7);
+    await expect(runCommand(failing(cancelled), [], { printer: silent })).resolves.toBe(130);
     await expect(
       runCommand(failing(cancelled), [], { printer: silent, exitCodes: overrides }),
     ).resolves.toBe(130);

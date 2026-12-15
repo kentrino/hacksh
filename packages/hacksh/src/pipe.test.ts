@@ -723,10 +723,12 @@ describe("pipe output streams", () => {
         throw outcome.rejections[0];
       },
     });
-    const result = await runTestCommand(command, [], { stdout });
+    const onError = vi.fn();
+    const result = await runTestCommand(command, [], { stdout, onError });
     expect(result.exitCode).toBe(0);
     expect(result.error).toBeUndefined();
     expect(result.events.filter((event) => event.type === "error")).toEqual([]);
+    expect(onError).not.toHaveBeenCalled();
     expect(outcome!.rejections).toHaveLength(3);
     for (const rejection of outcome!.rejections) {
       expect(pipeError(rejection).reason).toBe("disconnected");
@@ -790,6 +792,15 @@ describe("pipe output streams", () => {
     expect(result.exitCode).toBe(1);
     expect(result.error?.message).toBe("downstream gone");
     expect(result.events.some((event) => event.type === "error")).toBe(true);
+
+    const onError = vi.fn();
+    const withOnError = await runTestCommand(command, [], {
+      stdout: failingStdout(brokenPipeError),
+      onError,
+    });
+    expect(withOnError.exitCode).toBe(1);
+    expect(withOnError.error?.message).toBe("downstream gone");
+    expect(onError).toHaveBeenCalledExactlyOnceWith(withOnError.error);
   });
 
   it("reports other stream errors as write-error", async () => {
