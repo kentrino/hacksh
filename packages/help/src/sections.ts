@@ -114,7 +114,10 @@ export function usageSections(summary: UsageSummary, compact = false) {
     {
       title: "COMMANDS",
       rows: summary.commands.map((cmd) => ({
-        label: cmd.name,
+        label:
+          cmd.aliases && cmd.aliases.length > 0
+            ? `${cmd.name} (${cmd.aliases.join(", ")})`
+            : cmd.name,
         description: cmd.description,
         notes: [],
       })),

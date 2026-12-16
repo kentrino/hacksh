@@ -1,4 +1,4 @@
-import { commandEnvPath, resolveCommandPath } from "@hacksh/parser";
+import { commandAliases, commandEnvPath, resolveCommandPath } from "@hacksh/parser";
 import type { UsageSummary } from "@hacksh/printer";
 import { commandBuiltins, describeCommand, displayVersion, type HelpCommand } from "./describe.ts";
 
@@ -23,8 +23,8 @@ export interface UsageOptions {
  * It does not validate the command tree.
  */
 export function summarizeUsage(root: HelpCommand, options?: UsageOptions): UsageSummary {
-  const commandPath = options?.commandPath ?? [];
-  const { command, unknownToken } = resolveCommandPath(root, commandPath);
+  const requestedPath = options?.commandPath ?? [];
+  const { command, commandPath, unknownToken } = resolveCommandPath(root, requestedPath);
   if (unknownToken === "") throw new TypeError("Command path contains an empty segment");
   if (unknownToken !== undefined) throw new TypeError(`Unknown command \`${unknownToken}\``);
   const name = commandPath.length > 0 ? commandPath.at(-1) : command.name;
@@ -41,10 +41,14 @@ export function summarizeUsage(root: HelpCommand, options?: UsageOptions): Usage
   );
   const commands = Object.entries(command.subCommands ?? {})
     .filter(([, child]) => !child.hidden)
-    .map(([name, child]) => ({
-      name,
-      ...(child.description === undefined ? {} : { description: child.description }),
-    }));
+    .map(([name, child]) => {
+      const aliases = commandAliases(child);
+      return {
+        name,
+        ...(aliases.length > 0 ? { aliases } : {}),
+        ...(child.description === undefined ? {} : { description: child.description }),
+      };
+    });
   const title = heading(command, name);
   const invocation = [root.name ?? "command", ...commandPath].join(" ");
   let synopsisTail = "";

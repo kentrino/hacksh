@@ -1,4 +1,4 @@
-import { assertRootCommandTree, commandEnvPath } from "@hacksh/parser";
+import { assertRootCommandTree, commandAliases, commandEnvPath } from "@hacksh/parser";
 import type {
   UsageArgumentSummary,
   UsageBuiltinFlagSummary,
@@ -20,6 +20,7 @@ import { commandBuiltins, describeCommand, type HelpCommand } from "./describe.t
  */
 export interface CommandTreeNode {
   name: string;
+  aliases?: readonly string[];
   commandPath: readonly string[];
   version?: string;
   description?: string;
@@ -45,8 +46,10 @@ function describeLevel(
     describeLevel(child, [...commandPath, key], root, allowUnknownArgs),
   );
   const name = commandPath.length > 0 ? commandPath.at(-1) : command.name;
+  const aliases = commandPath.length > 0 ? commandAliases(command) : [];
   return {
     ...describeCommand(command, commandEnvPath(root.name, commandPath), name),
+    ...(aliases.length > 0 ? { aliases } : {}),
     builtins: commandBuiltins(root, command, commandPath),
     allowUnknownArgs,
     commandPath,

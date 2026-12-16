@@ -165,3 +165,22 @@ it("renders a variadic argument as trailing and not as a named option", () => {
   expect(usage).toContain("OPTIONS\n\n  -h, --help  Show help");
   expect(usage).not.toContain("--positionals");
 });
+
+it("formats subcommand aliases inline on one line and hides hidden aliases", () => {
+  const command = {
+    name: "pkg",
+    subCommands: {
+      install: { alias: ["i", "add"], description: "Install packages" },
+      remove: { alias: "rm" },
+      list: { description: "List packages" },
+      secret: { hidden: true, alias: ["s", "sec"], description: "Internal" },
+    },
+  };
+
+  const usage = renderUsage(command);
+  expect(usage).toContain("  install (i, add)  Install packages");
+  expect(usage).toContain("  remove (rm)\n");
+  expect(usage).toContain("  list  List packages");
+  expect(usage).not.toContain("secret");
+  expect(usage).not.toContain("(s, sec)");
+});

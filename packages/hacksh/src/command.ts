@@ -75,6 +75,8 @@ export interface CommandDef<
   in Root = unknown,
 > extends CommandSpec<S, Children> {
   name?: string;
+  /** Alternative names for this command when registered under a parent's `subCommands`. Ignored on the root command. */
+  alias?: string | readonly string[];
   /**
    * On the root command, enables `--version` (and `-v` unless a user option claims the alias `v`).
    * Without it, `--version` is an unknown option.

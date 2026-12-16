@@ -121,6 +121,7 @@ export interface UsageBuiltinFlagSummary {
 
 export interface UsageCommandSummary {
   name: string;
+  aliases?: readonly string[];
   description?: string;
 }
 

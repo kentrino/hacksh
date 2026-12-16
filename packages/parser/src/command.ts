@@ -42,6 +42,8 @@ export interface CommandSpec<
   Children extends Record<string, AnyCommandSpec> = Record<string, AnyCommandSpec>,
 > {
   name?: string;
+  /** Alternative names for this command when registered under a parent's `subCommands`. Ignored on the root command. */
+  alias?: string | readonly string[];
   version?: string;
   description?: string;
   hidden?: boolean;
@@ -67,24 +69,100 @@ export function assertValidCommandName(name: unknown, label = "Command name"): s
   return name;
 }
 
-export function findSubcommand<T extends AnyCommandSpec>(command: T, key: string): T | undefined {
+export interface MatchedSubcommand<T extends AnyCommandSpec> {
+  readonly key: string;
+  readonly command: T;
+}
+
+/** Return a command's declared aliases as a normalized array without mutating the command. */
+export function commandAliases(command: AnyCommandSpec): readonly string[] {
+  if (command.alias === undefined) return [];
+  return typeof command.alias === "string" ? [command.alias] : [...command.alias];
+}
+
+function validateCommandAliases(alias: unknown): readonly string[] {
+  if (alias === undefined) return [];
+  if (typeof alias !== "string" && !Array.isArray(alias)) {
+    throw new TypeError("Subcommand alias must be a string or an array of strings");
+  }
+  const list = typeof alias === "string" ? [alias] : alias;
+  const seen = new Set<string>();
+  for (const entry of list) {
+    assertValidCommandName(entry, "Subcommand alias");
+    if (seen.has(entry)) {
+      throw new TypeError(`Duplicate subcommand alias \`${entry}\``);
+    }
+    seen.add(entry);
+  }
+  return [...seen];
+}
+
+function validateSubCommands(subCommands: Record<string, AnyCommandSpec>): void {
+  const entries = Object.entries(subCommands);
+  const owners = new Map<string, { kind: "canonical" | "alias"; owner: string }>();
+  for (const [key] of entries) {
+    assertValidCommandName(key, "Subcommand name");
+    owners.set(key, { kind: "canonical", owner: key });
+  }
+  for (const [key, child] of entries) {
+    if (child === undefined) continue;
+    for (const alias of validateCommandAliases(child.alias)) {
+      const existing = owners.get(alias);
+      if (existing !== undefined) {
+        if (existing.kind === "canonical" && existing.owner === key) {
+          throw new TypeError(
+            `Subcommand alias \`${alias}\` on \`${key}\` duplicates its canonical name`,
+          );
+        }
+        if (existing.kind === "canonical") {
+          throw new TypeError(
+            `Subcommand alias \`${alias}\` on \`${key}\` collides with subcommand \`${existing.owner}\``,
+          );
+        }
+        throw new TypeError(
+          `Subcommand alias \`${alias}\` on \`${key}\` collides with alias on \`${existing.owner}\``,
+        );
+      }
+      owners.set(alias, { kind: "alias", owner: key });
+    }
+  }
+}
+
+export function findSubcommandEntry<T extends AnyCommandSpec>(
+  command: T,
+  token: string,
+): MatchedSubcommand<T> | undefined {
   const children = command.subCommands;
-  return key !== "" && children && Object.hasOwn(children, key)
-    ? (children[key] as T | undefined)
-    : undefined;
+  if (token === "" || !children) return undefined;
+  if (Object.hasOwn(children, token)) {
+    const child = children[token] as T | undefined;
+    if (child !== undefined) return { key: token, command: child };
+  }
+  for (const [key, child] of Object.entries(children)) {
+    if (child !== undefined && commandAliases(child).includes(token)) {
+      return { key, command: child as T };
+    }
+  }
+  return undefined;
+}
+
+export function findSubcommand<T extends AnyCommandSpec>(command: T, key: string): T | undefined {
+  return findSubcommandEntry(command, key)?.command;
 }
 
 export function resolveCommandPath<T extends AnyCommandSpec>(
   root: T,
   commandPath: readonly string[],
-): { command: T; unknownToken?: string } {
+): { command: T; commandPath: readonly string[]; unknownToken?: string } {
   let command = root;
-  for (const key of commandPath) {
-    const child = findSubcommand(command, key);
-    if (child === undefined) return { command, unknownToken: key };
-    command = child;
+  const canonicalPath: string[] = [];
+  for (const token of commandPath) {
+    const match = findSubcommandEntry(command, token);
+    if (match === undefined) return { command, commandPath: canonicalPath, unknownToken: token };
+    canonicalPath.push(match.key);
+    command = match.command;
   }
-  return { command };
+  return { command, commandPath: canonicalPath };
 }
 
 function validateArgsSchema(
@@ -202,10 +280,11 @@ export function validateCommand<T extends AnyCommandSpec>(def: T): T {
   if (def.name !== undefined) {
     assertValidCommandName(def.name, "Command name");
   }
+  if (def.alias !== undefined) {
+    validateCommandAliases(def.alias);
+  }
   if (def.subCommands !== undefined) {
-    for (const key of Object.keys(def.subCommands)) {
-      assertValidCommandName(key, "Subcommand name");
-    }
+    validateSubCommands(def.subCommands);
   }
   if (def.allowUnknownArgs !== undefined && typeof def.allowUnknownArgs !== "boolean") {
     throw new TypeError("allowUnknownArgs must be a boolean");
@@ -320,6 +399,9 @@ export function assertRootCommandTree<T extends AnyCommandSpec>(root: T): void {
           );
         }
       }
+    }
+    if (command.subCommands !== undefined) {
+      validateSubCommands(command.subCommands);
     }
     for (const [key, child] of Object.entries(command.subCommands ?? {})) {
       visit(child, [...path, key]);
