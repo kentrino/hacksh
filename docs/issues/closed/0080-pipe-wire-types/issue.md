@@ -13,5 +13,5 @@ theme: composable-output
 
 # 完了条件
 
-- [ ] Date → Date と bigint → bigint を型エラーにし、上流で明示的に ISO 文字列に変換した出力 → string と通常の JSON レコードは通す。入れ子と union、jsonLines → json の否定テストを含める。
-- [ ] 実際の入出力と型テストを対にし、型だけでは保証できない範囲を JSDoc に示す。既存の呼び出しが型エラーになる変更はマイナー更新で移行例を添える。
+- [x] Date → Date と bigint → bigint を型エラーにし、上流で明示的に ISO 文字列に変換した出力 → string と通常の JSON レコードは通す。入れ子と union、jsonLines → json の否定テストを含める。
+- [x] 実際の入出力と型テストを対にし、型だけでは保証できない範囲を JSDoc に示す。既存の呼び出しが型エラーになる変更はマイナー更新で移行例を添える。

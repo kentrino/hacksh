@@ -6,12 +6,15 @@ import {
   defineCommandWith,
   definePipeCommand,
   definePipeCommandWith,
+  HackshError,
   pipe,
   runCommand,
   type CommandDef,
   type NamedCommandDef,
   type RootCommandDef,
 } from "./index.ts";
+import type { TerminalOutput } from "@hacksh/printer";
+import { runTestCommand } from "./testing.ts";
 
 const Package = z.object({ name: z.string(), version: z.string() });
 const Name = z.object({ name: z.string() });
@@ -24,6 +27,31 @@ const readOnePackage = definePipeCommand({ input: pipe.json(Package), run() {} }
 const plain = defineCommand({ name: "plain", run() {} });
 
 type Mismatch<Reason extends string> = { error: Reason };
+
+function capturedStdout(): TerminalOutput & { text(): string } {
+  const chunks: string[] = [];
+  return {
+    isTTY: false,
+    write(chunk: string) {
+      chunks.push(chunk);
+    },
+    text() {
+      return chunks.join("");
+    },
+  };
+}
+
+/** Run `upstream` and pipe its captured stdout into `downstream`'s stdin. */
+async function runPiped(
+  upstream: Parameters<typeof runTestCommand>[0],
+  downstream: Parameters<typeof runTestCommand>[0],
+) {
+  const stdout = capturedStdout();
+  const up = await runTestCommand(upstream, [], { stdout });
+  if (up.exitCode !== 0) return { up, down: undefined, wire: stdout.text() };
+  const down = await runTestCommand(downstream, [], { stdin: stdout.text() });
+  return { up, down, wire: stdout.text() };
+}
 
 describe("checkPipe", () => {
   it("does nothing at runtime", () => {
@@ -232,5 +260,390 @@ describe("checkPipe", () => {
     const cli = defineCommand({ name: "tool", subCommands: { list: named, root } });
     expect(await runCommand(list, [])).toBe(0);
     expect(await runCommand(cli, ["list"])).toBe(0);
+  });
+
+  it("rejects Date -> Date and bigint -> bigint at compile time and runtime", async () => {
+    const emitDate = definePipeCommand({
+      name: "emit-date",
+      output: pipe.json(z.date()),
+      async run({ emit }) {
+        await emit(new Date(0));
+      },
+    });
+    const readDate = definePipeCommand({
+      name: "read-date",
+      input: pipe.json(z.date()),
+      run() {},
+    });
+    // @ts-expect-error Date cannot be serialized as strict JSON
+    checkPipe(emitDate, readDate);
+    expectTypeOf(checkPipe<typeof emitDate, typeof readDate>)
+      .parameter(1)
+      .toMatchTypeOf<Mismatch<"upstream output cannot be serialized as strict JSON">>();
+
+    const dateRun = await runPiped(emitDate, readDate);
+    expect(dateRun.up.exitCode).toBe(1);
+    expect(dateRun.up.error).toBeInstanceOf(HackshError);
+    expect(dateRun.up.error?.detail).toMatchObject({ kind: "pipe", reason: "not-serializable" });
+    expect(dateRun.wire).toBe("");
+
+    const emitBigInt = definePipeCommand({
+      name: "emit-bigint",
+      output: pipe.json(z.bigint()),
+      async run({ emit }) {
+        await emit(42n);
+      },
+    });
+    const readBigInt = definePipeCommand({
+      name: "read-bigint",
+      input: pipe.json(z.bigint()),
+      run() {},
+    });
+    // @ts-expect-error bigint cannot be serialized as strict JSON
+    checkPipe(emitBigInt, readBigInt);
+    expectTypeOf(checkPipe<typeof emitBigInt, typeof readBigInt>)
+      .parameter(1)
+      .toMatchTypeOf<Mismatch<"upstream output cannot be serialized as strict JSON">>();
+
+    const bigIntRun = await runPiped(emitBigInt, readBigInt);
+    expect(bigIntRun.up.exitCode).toBe(1);
+    expect(bigIntRun.up.error).toBeInstanceOf(HackshError);
+    expect(bigIntRun.up.error?.detail).toMatchObject({ kind: "pipe", reason: "not-serializable" });
+    expect(bigIntRun.wire).toBe("");
+  });
+
+  it("accepts explicit ISO string transforms and plain JSON records at compile time and runtime", async () => {
+    const IsoDate = z.date().transform((value) => value.toISOString());
+    const emitIso = definePipeCommand({
+      name: "emit-iso",
+      output: pipe.json(IsoDate),
+      async run({ emit }) {
+        await emit(new Date(0));
+      },
+    });
+    const receivedIso: string[] = [];
+    const readIso = definePipeCommand({
+      name: "read-iso",
+      input: pipe.json(z.string()),
+      run({ input }) {
+        receivedIso.push(input);
+      },
+    });
+    checkPipe(emitIso, readIso);
+
+    const isoRun = await runPiped(emitIso, readIso);
+    expect(isoRun.up.exitCode).toBe(0);
+    expect(isoRun.down?.exitCode).toBe(0);
+    expect(isoRun.wire).toBe('"1970-01-01T00:00:00.000Z"\n');
+    expect(receivedIso).toEqual(["1970-01-01T00:00:00.000Z"]);
+
+    const PlainRecord = z.object({
+      name: z.string(),
+      count: z.number(),
+      active: z.boolean(),
+      note: z.string().nullable(),
+      tag: z.string().optional(),
+      nested: z.object({ items: z.array(z.string()), scores: z.record(z.string(), z.number()) }),
+    });
+    const emitRecord = definePipeCommand({
+      name: "emit-record",
+      output: pipe.json(PlainRecord),
+      async run({ emit }) {
+        await emit({
+          name: "hacksh",
+          count: 3,
+          active: true,
+          note: null,
+          tag: undefined,
+          nested: { items: ["a", "b"], scores: { x: 1 } },
+        });
+      },
+    });
+    const receivedRecords: z.output<typeof PlainRecord>[] = [];
+    const readRecord = definePipeCommand({
+      name: "read-record",
+      input: pipe.json(PlainRecord),
+      run({ input }) {
+        receivedRecords.push(input);
+      },
+    });
+    checkPipe(emitRecord, readRecord);
+
+    const recordRun = await runPiped(emitRecord, readRecord);
+    expect(recordRun.up.exitCode).toBe(0);
+    expect(recordRun.down?.exitCode).toBe(0);
+    expect(recordRun.wire).toBe(
+      '{"name":"hacksh","count":3,"active":true,"note":null,"nested":{"items":["a","b"],"scores":{"x":1}}}\n',
+    );
+    expect(receivedRecords).toEqual([
+      {
+        name: "hacksh",
+        count: 3,
+        active: true,
+        note: null,
+        nested: { items: ["a", "b"], scores: { x: 1 } },
+      },
+    ]);
+
+    const emitEmpty = definePipeCommand({ output: pipe.json(z.object({})), run() {} });
+    const readEmpty = definePipeCommand({ input: pipe.json(z.object({})), run() {} });
+    checkPipe(emitEmpty, readEmpty);
+
+    const emitJson = definePipeCommand({ output: pipe.json(z.json()), run() {} });
+    const readJson = definePipeCommand({ input: pipe.json(z.json()), run() {} });
+    checkPipe(emitJson, readJson);
+  });
+
+  it("rejects nested unsendable types in objects, arrays, tuples, and records", async () => {
+    const emitNestedDate = definePipeCommand({
+      name: "emit-nested-date",
+      output: pipe.json(z.object({ meta: z.object({ at: z.date() }) })),
+      async run({ emit }) {
+        await emit({ meta: { at: new Date(0) } });
+      },
+    });
+    const readNestedDate = definePipeCommand({
+      name: "read-nested-date",
+      input: pipe.json(z.object({ meta: z.object({ at: z.date() }) })),
+      run() {},
+    });
+    // @ts-expect-error nested Date is not strict JSON
+    checkPipe(emitNestedDate, readNestedDate);
+    expect((await runPiped(emitNestedDate, readNestedDate)).up.error?.detail).toMatchObject({
+      kind: "pipe",
+      reason: "not-serializable",
+    });
+
+    const emitOptionalDate = definePipeCommand({
+      output: pipe.json(z.object({ at: z.date().optional() })),
+      run() {},
+    });
+    const readOptionalDate = definePipeCommand({
+      input: pipe.json(z.object({ at: z.date().optional() })),
+      run() {},
+    });
+    // @ts-expect-error optional Date property is still unsendable when present
+    checkPipe(emitOptionalDate, readOptionalDate);
+
+    const emitBigIntArray = definePipeCommand({
+      name: "emit-bigint-array",
+      output: pipe.json(z.object({ ids: z.array(z.bigint()) })),
+      async run({ emit }) {
+        await emit({ ids: [1n, 2n] });
+      },
+    });
+    const readBigIntArray = definePipeCommand({
+      name: "read-bigint-array",
+      input: pipe.json(z.object({ ids: z.array(z.bigint()) })),
+      run() {},
+    });
+    // @ts-expect-error bigint inside array is not strict JSON
+    checkPipe(emitBigIntArray, readBigIntArray);
+    expect((await runPiped(emitBigIntArray, readBigIntArray)).up.error?.detail).toMatchObject({
+      kind: "pipe",
+      reason: "not-serializable",
+    });
+
+    const emitTupleDate = definePipeCommand({
+      output: pipe.json(z.tuple([z.string(), z.date()])),
+      run() {},
+    });
+    const readTupleDate = definePipeCommand({
+      input: pipe.json(z.tuple([z.string(), z.date()])),
+      run() {},
+    });
+    // @ts-expect-error Date inside tuple is not strict JSON
+    checkPipe(emitTupleDate, readTupleDate);
+
+    const emitRecordDate = definePipeCommand({
+      output: pipe.json(z.record(z.string(), z.date())),
+      run() {},
+    });
+    const readRecordDate = definePipeCommand({
+      input: pipe.json(z.record(z.string(), z.date())),
+      run() {},
+    });
+    // @ts-expect-error Date inside Record value is not strict JSON
+    checkPipe(emitRecordDate, readRecordDate);
+  });
+
+  it("rejects unions containing unsendable members without collapsing them to never", async () => {
+    const StringOrDate = z.union([z.string(), z.date()]);
+    const emitUnionDate = definePipeCommand({
+      name: "emit-union-date",
+      output: pipe.json(StringOrDate),
+      async run({ emit }) {
+        await emit(new Date(0));
+      },
+    });
+    const readUnionDate = definePipeCommand({
+      name: "read-union-date",
+      input: pipe.json(StringOrDate),
+      run() {},
+    });
+    const readString = definePipeCommand({ input: pipe.json(z.string()), run() {} });
+    // @ts-expect-error union member Date is not strict JSON
+    checkPipe(emitUnionDate, readUnionDate);
+    // @ts-expect-error union member Date must not collapse to never
+    checkPipe(emitUnionDate, readString);
+    expect((await runPiped(emitUnionDate, readUnionDate)).up.error?.detail).toMatchObject({
+      kind: "pipe",
+      reason: "not-serializable",
+    });
+
+    const EventWithBadBranch = z.union([
+      z.object({ kind: z.literal("ok"), value: z.string() }),
+      z.object({ kind: z.literal("bad"), count: z.bigint() }),
+    ]);
+    const emitBadBranch = definePipeCommand({
+      output: pipe.jsonLines(EventWithBadBranch),
+      run() {},
+    });
+    const readBadBranch = definePipeCommand({
+      input: pipe.jsonLines(EventWithBadBranch),
+      run() {},
+    });
+    // @ts-expect-error one union branch contains bigint
+    checkPipe(emitBadBranch, readBadBranch);
+
+    const emitUnionArray = definePipeCommand({
+      output: pipe.json(z.array(z.union([z.string(), z.bigint()]))),
+      run() {},
+    });
+    const readUnionArray = definePipeCommand({
+      input: pipe.json(z.array(z.union([z.string(), z.bigint()]))),
+      run() {},
+    });
+    // @ts-expect-error array element union contains bigint
+    checkPipe(emitUnionArray, readUnionArray);
+
+    const emitString = definePipeCommand({
+      name: "emit-string",
+      output: pipe.json(z.string()),
+      async run({ emit }) {
+        await emit("ok");
+      },
+    });
+    const receivedUnion: (string | Date)[] = [];
+    const readStringOrDate = definePipeCommand({
+      name: "read-string-or-date",
+      input: pipe.json(StringOrDate),
+      run({ input }) {
+        receivedUnion.push(input);
+      },
+    });
+    checkPipe(emitString, readStringOrDate);
+    const stringToUnionRun = await runPiped(emitString, readStringOrDate);
+    expect(stringToUnionRun.up.exitCode).toBe(0);
+    expect(stringToUnionRun.down?.exitCode).toBe(0);
+    expect(receivedUnion).toEqual(["ok"]);
+  });
+
+  it("rejects other strict-json unsendable types and keeps jsonLines -> json framing errors", async () => {
+    const emitUndefined = definePipeCommand({ output: pipe.json(z.undefined()), run() {} });
+    const readUndefined = definePipeCommand({ input: pipe.json(z.undefined()), run() {} });
+    // @ts-expect-error top-level undefined is not strict JSON
+    checkPipe(emitUndefined, readUndefined);
+
+    const emitOptionalTop = definePipeCommand({
+      output: pipe.json(z.string().optional()),
+      run() {},
+    });
+    const readOptionalTop = definePipeCommand({
+      input: pipe.json(z.string().optional()),
+      run() {},
+    });
+    // @ts-expect-error top-level string | undefined is not strict JSON
+    checkPipe(emitOptionalTop, readOptionalTop);
+
+    const emitArrayUndefined = definePipeCommand({
+      name: "emit-array-undefined",
+      output: pipe.json(z.array(z.string().optional())),
+      async run({ emit }) {
+        await emit(["a", undefined]);
+      },
+    });
+    const readArrayUndefined = definePipeCommand({
+      name: "read-array-undefined",
+      input: pipe.json(z.array(z.string().optional())),
+      run() {},
+    });
+    // @ts-expect-error undefined inside array is not strict JSON
+    checkPipe(emitArrayUndefined, readArrayUndefined);
+    expect((await runPiped(emitArrayUndefined, readArrayUndefined)).up.error?.detail).toMatchObject(
+      {
+        kind: "pipe",
+        reason: "not-serializable",
+      },
+    );
+
+    const emitSymbol = definePipeCommand({ output: pipe.json(z.symbol()), run() {} });
+    const readSymbol = definePipeCommand({ input: pipe.json(z.symbol()), run() {} });
+    // @ts-expect-error symbol is not strict JSON
+    checkPipe(emitSymbol, readSymbol);
+
+    const FnSchema = z.custom<() => void>((value) => typeof value === "function");
+    const emitFn = definePipeCommand({ output: pipe.json(FnSchema), run() {} });
+    const readFn = definePipeCommand({ input: pipe.json(FnSchema), run() {} });
+    // @ts-expect-error function is not strict JSON
+    checkPipe(emitFn, readFn);
+
+    const emitMap = definePipeCommand({
+      output: pipe.json(z.map(z.string(), z.number())),
+      run() {},
+    });
+    const readMap = definePipeCommand({
+      input: pipe.json(z.map(z.string(), z.number())),
+      run() {},
+    });
+    // @ts-expect-error Map is not strict JSON
+    checkPipe(emitMap, readMap);
+
+    const emitSet = definePipeCommand({ output: pipe.json(z.set(z.string())), run() {} });
+    const readSet = definePipeCommand({ input: pipe.json(z.set(z.string())), run() {} });
+    // @ts-expect-error Set is not strict JSON
+    checkPipe(emitSet, readSet);
+
+    const ToJsonSchema = z.object({ toJSON: z.string() });
+    const emitToJson = definePipeCommand({ output: pipe.json(ToJsonSchema), run() {} });
+    const readToJson = definePipeCommand({ input: pipe.json(ToJsonSchema), run() {} });
+    // @ts-expect-error objects with a toJSON key are rejected by strict-json
+    checkPipe(emitToJson, readToJson);
+
+    const emitUnknown = definePipeCommand({ output: pipe.json(z.unknown()), run() {} });
+    const readUnknown = definePipeCommand({ input: pipe.json(z.unknown()), run() {} });
+    // @ts-expect-error unknown is not guaranteed to be strict JSON
+    checkPipe(emitUnknown, readUnknown);
+
+    const emitLinesIso = definePipeCommand({
+      output: pipe.jsonLines(z.date().transform((value) => value.toISOString())),
+      run() {},
+    });
+    const readOneString = definePipeCommand({ input: pipe.json(z.string()), run() {} });
+    // @ts-expect-error jsonLines cannot feed json even when the wire type is valid
+    checkPipe(emitLinesIso, readOneString);
+    expectTypeOf(checkPipe<typeof emitLinesIso, typeof readOneString>)
+      .parameter(1)
+      .toMatchTypeOf<Mismatch<"upstream jsonLines output cannot feed a downstream json input">>();
+  });
+
+  it("leaves runtime-only strict-json failures like NaN and Infinity to runtime", async () => {
+    const emitNonFinite = definePipeCommand({
+      name: "emit-non-finite",
+      output: pipe.json(z.number().transform(() => Number.POSITIVE_INFINITY)),
+      async run({ emit }) {
+        await emit(1);
+      },
+    });
+    const readNumber = definePipeCommand({
+      name: "read-number",
+      input: pipe.json(z.number()),
+      run() {},
+    });
+    checkPipe(emitNonFinite, readNumber);
+    const result = await runPiped(emitNonFinite, readNumber);
+    expect(result.up.exitCode).toBe(1);
+    expect(result.up.error).toBeInstanceOf(HackshError);
+    expect(result.up.error?.detail).toMatchObject({ kind: "pipe", reason: "not-serializable" });
   });
 });
