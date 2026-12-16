@@ -255,6 +255,7 @@ async function executeCommand<Data>(
     }
     parsed = await parseSegment(resolved, resolved.commandPath);
   }
+  const pipeCommand = readPipeCommand(resolved.command);
   if (!resolved.command.run) {
     throw setUsageCommand(
       new HackshError("No command specified", {
@@ -284,7 +285,6 @@ async function executeCommand<Data>(
     const selected = selectPrinter({ rootArgs, mode });
     if (selected !== undefined) output.setPrimaryPrinter?.(selected);
   }
-  const pipeCommand = readPipeCommand(resolved.command);
   const contract = pipeCommand?.contract;
   if (contract === undefined && output.startInteractive) {
     await output.startInteractive(signal);

@@ -532,6 +532,25 @@ describe("pipe command execution", () => {
     await expect(runTestCommand(cli, ["guard"], { stdin })).rejects.toThrow(TypeError);
     expect(originalRun).not.toHaveBeenCalled();
     expect(replacementRun).not.toHaveBeenCalled();
+
+    const otherRun = vi.fn();
+    const other = definePipeCommand({
+      name: "other",
+      input: pipe.json(HookInput),
+      output: pipe.json(HookResponse),
+      run: otherRun,
+    });
+    const swapped = { ...original, run: Reflect.get(other, "run") as typeof original.run };
+    await expect(runTestCommand(swapped, [], { stdin, onError })).rejects.toThrow(TypeError);
+    expect(originalRun).not.toHaveBeenCalled();
+    expect(otherRun).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+    expect(stdin.touched).toBe(false);
+
+    const cleared = { ...original, run: undefined };
+    await expect(runTestCommand(cleared, [], { stdin, onError })).rejects.toThrow(TypeError);
+    expect(originalRun).not.toHaveBeenCalled();
+    expect(stdin.touched).toBe(false);
   });
 
   it("hides internal pipe metadata from JSON.stringify, Object.keys, and describeCommandTree while keeping plain commands working", async () => {

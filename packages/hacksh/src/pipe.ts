@@ -31,12 +31,13 @@ type PipeRun = (context: BaseCommandContext<ArgsSchema, any, any> & object) => u
 interface PipeCommandEntry {
   readonly contract: PipeContract;
   readonly run: PipeRun;
+  readonly guard: () => never;
 }
 
 const pipeEntry = Symbol("hacksh.pipe");
 
 interface PipeTaggedCommand extends AnyCommandDef {
-  readonly [pipeEntry]?: PipeCommandEntry;
+  [pipeEntry]?: PipeCommandEntry;
 }
 
 function readPipeEntry(command: AnyCommandDef): PipeCommandEntry | undefined {
@@ -55,7 +56,7 @@ export function readPipeContract(command: AnyCommandDef): PipeContract | undefin
 export function readPipeCommand(command: AnyCommandDef): PipeCommandEntry | undefined {
   const entry = readPipeEntry(command);
   if (entry === undefined) return undefined;
-  if (command.run !== runOutsideInvocation) {
+  if (command.run !== entry.guard) {
     throw new TypeError(
       "Pipe command `run` cannot be replaced directly; redefine the command with definePipeCommand or definePipeCommandWith",
     );
@@ -151,14 +152,16 @@ function definePipe(def: Record<string, unknown>): AnyCommandDef {
   delete rest.input;
   delete rest.output;
   delete rest[pipeEntry];
-  const command = validateCommand<AnyCommandDef>({ ...rest, run: runOutsideInvocation });
+  const guard = (): never => runOutsideInvocation();
+  const command = validateCommand<AnyCommandDef>({ ...rest, run: guard });
   const contract: PipeContract = Object.freeze({
     ...(input === undefined ? {} : { input }),
     ...(output === undefined ? {} : { output }),
   });
-  Object.defineProperty(command, pipeEntry, {
-    value: Object.freeze({ contract, run: run as PipeRun }),
-    enumerable: true,
+  (command as PipeTaggedCommand)[pipeEntry] = Object.freeze({
+    contract,
+    run: run as PipeRun,
+    guard,
   });
   return command;
 }
