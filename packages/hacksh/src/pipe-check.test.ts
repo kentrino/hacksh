@@ -1,5 +1,6 @@
 import { describe, expect, expectTypeOf, it } from "vite-plus/test";
 import { z } from "zod";
+import type { $brand } from "zod/v4/core";
 import {
   checkPipe,
   defineCommand,
@@ -445,7 +446,9 @@ describe("checkPipe", () => {
     const emitEnvelope = definePipeCommand({ output: pipe.json(Envelope), run() {} });
     const readEnvelope = definePipeCommand({ input: pipe.json(Envelope), run() {} });
     checkPipe(emitEnvelope, readEnvelope);
+  });
 
+  it("rejects branded open types, branded unsendable schemas, and real $brand properties", async () => {
     const BrandedBadObject = z.object({ at: z.date() }).brand<"Event">();
     const emitBadBrandedObject = definePipeCommand({
       output: pipe.json(BrandedBadObject),
@@ -473,6 +476,88 @@ describe("checkPipe", () => {
     // @ts-expect-error branded array still fails when elements are Date
     checkPipe(emitBadBrandedArray, readBadBrandedArray);
     expectTypeOf(checkPipe<typeof emitBadBrandedArray, typeof readBadBrandedArray>)
+      .parameter(1)
+      .toMatchTypeOf<Mismatch<"upstream output cannot be serialized as strict JSON">>();
+
+    const BrandedUnknown = z.unknown().brand<"AnyPayload">();
+    const emitBrandedUnknown = definePipeCommand({
+      name: "emit-branded-unknown",
+      output: pipe.json(BrandedUnknown),
+      async run({ emit }) {
+        await emit(new Date(0));
+      },
+    });
+    const readBrandedUnknown = definePipeCommand({
+      name: "read-branded-unknown",
+      input: pipe.json(BrandedUnknown),
+      run() {},
+    });
+    // @ts-expect-error branding unknown does not make it provably strict JSON
+    checkPipe(emitBrandedUnknown, readBrandedUnknown);
+    expectTypeOf(checkPipe<typeof emitBrandedUnknown, typeof readBrandedUnknown>)
+      .parameter(1)
+      .toMatchTypeOf<Mismatch<"upstream output cannot be serialized as strict JSON">>();
+    expect((await runPiped(emitBrandedUnknown, readBrandedUnknown)).up.error?.detail).toMatchObject(
+      {
+        kind: "pipe",
+        reason: "not-serializable",
+      },
+    );
+
+    const BrandedObject = z.custom<object>((value) => typeof value === "object").brand<"Obj">();
+    const emitBrandedObject = definePipeCommand({ output: pipe.json(BrandedObject), run() {} });
+    const readBrandedObject = definePipeCommand({ input: pipe.json(BrandedObject), run() {} });
+    // @ts-expect-error branding bare object does not make it provably strict JSON
+    checkPipe(emitBrandedObject, readBrandedObject);
+    expectTypeOf(checkPipe<typeof emitBrandedObject, typeof readBrandedObject>)
+      .parameter(1)
+      .toMatchTypeOf<Mismatch<"upstream output cannot be serialized as strict JSON">>();
+
+    const BrandedVoid = z.void().brand<"Void">();
+    const emitBrandedVoid = definePipeCommand({ output: pipe.json(BrandedVoid), run() {} });
+    const readBrandedVoid = definePipeCommand({ input: pipe.json(BrandedVoid), run() {} });
+    // @ts-expect-error branding void does not make it provably strict JSON
+    checkPipe(emitBrandedVoid, readBrandedVoid);
+    expectTypeOf(checkPipe<typeof emitBrandedVoid, typeof readBrandedVoid>)
+      .parameter(1)
+      .toMatchTypeOf<Mismatch<"upstream output cannot be serialized as strict JSON">>();
+
+    const NestedBrandedUnknown = z.object({ x: BrandedUnknown });
+    const emitNestedBrandedUnknown = definePipeCommand({
+      output: pipe.json(NestedBrandedUnknown),
+      run() {},
+    });
+    const readNestedBrandedUnknown = definePipeCommand({
+      input: pipe.json(NestedBrandedUnknown),
+      run() {},
+    });
+    // @ts-expect-error nested branded unknown is still rejected
+    checkPipe(emitNestedBrandedUnknown, readNestedBrandedUnknown);
+    expectTypeOf(checkPipe<typeof emitNestedBrandedUnknown, typeof readNestedBrandedUnknown>)
+      .parameter(1)
+      .toMatchTypeOf<Mismatch<"upstream output cannot be serialized as strict JSON">>();
+
+    const ArrayBrandedUnknown = z.array(BrandedUnknown);
+    const emitArrayBrandedUnknown = definePipeCommand({
+      output: pipe.json(ArrayBrandedUnknown),
+      run() {},
+    });
+    const readArrayBrandedUnknown = definePipeCommand({
+      input: pipe.json(ArrayBrandedUnknown),
+      run() {},
+    });
+    // @ts-expect-error array of branded unknown is still rejected
+    checkPipe(emitArrayBrandedUnknown, readArrayBrandedUnknown);
+    expectTypeOf(checkPipe<typeof emitArrayBrandedUnknown, typeof readArrayBrandedUnknown>)
+      .parameter(1)
+      .toMatchTypeOf<Mismatch<"upstream output cannot be serialized as strict JSON">>();
+
+    const RealBrandProp = z.custom<{ [$brand]: Date }>(() => true);
+    const emitRealBrandProp = definePipeCommand({ output: pipe.json(RealBrandProp), run() {} });
+    const readRealBrandProp = definePipeCommand({ input: pipe.json(RealBrandProp), run() {} });
+    // @ts-expect-error a non-brand $brand property is still rejected as a symbol key
+    checkPipe(emitRealBrandProp, readRealBrandProp);
+    expectTypeOf(checkPipe<typeof emitRealBrandProp, typeof readRealBrandProp>)
       .parameter(1)
       .toMatchTypeOf<Mismatch<"upstream output cannot be serialized as strict JSON">>();
   });
@@ -791,6 +876,9 @@ describe("checkPipe", () => {
     const readSymbolKey = definePipeCommand({ input: pipe.json(SymbolKeySchema), run() {} });
     // @ts-expect-error objects with non-brand symbol keys are rejected by strict-json
     checkPipe(emitSymbolKey, readSymbolKey);
+    expectTypeOf(checkPipe<typeof emitSymbolKey, typeof readSymbolKey>)
+      .parameter(1)
+      .toMatchTypeOf<Mismatch<"upstream output cannot be serialized as strict JSON">>();
 
     const emitUnknown = definePipeCommand({ output: pipe.json(z.unknown()), run() {} });
     const readUnknown = definePipeCommand({ input: pipe.json(z.unknown()), run() {} });
@@ -801,6 +889,9 @@ describe("checkPipe", () => {
     const readAny = definePipeCommand({ input: pipe.json(z.any()), run() {} });
     // @ts-expect-error any is not guaranteed to be strict JSON
     checkPipe(emitAny, readAny);
+    expectTypeOf(checkPipe<typeof emitAny, typeof readAny>)
+      .parameter(1)
+      .toMatchTypeOf<Mismatch<"upstream output cannot be serialized as strict JSON">>();
 
     const emitLoose = definePipeCommand({
       output: pipe.json(z.looseObject({ name: z.string() })),
@@ -812,6 +903,9 @@ describe("checkPipe", () => {
     });
     // @ts-expect-error looseObject allows unknown extra keys that may not be strict JSON
     checkPipe(emitLoose, readLoose);
+    expectTypeOf(checkPipe<typeof emitLoose, typeof readLoose>)
+      .parameter(1)
+      .toMatchTypeOf<Mismatch<"upstream output cannot be serialized as strict JSON">>();
 
     const emitLinesIso = definePipeCommand({
       output: pipe.jsonLines(z.date().transform((value) => value.toISOString())),

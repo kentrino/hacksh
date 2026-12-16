@@ -21,6 +21,14 @@ type ExplicitKeys<T> = {
         : K]: T[K];
 };
 
+type HasZodBrand<T> = typeof $brand extends keyof T
+  ? T[typeof $brand] extends Record<PropertyKey, true>
+    ? true
+    : false
+  : false;
+
+type NonBrandKeys<T> = HasZodBrand<T> extends true ? Exclude<keyof T, typeof $brand> : keyof T;
+
 type StrictJsonMismatch<T, Seen extends readonly unknown[] = []> = 0 extends 1 & T
   ? true
   : [T] extends [never]
@@ -36,7 +44,7 @@ type StrictJsonMismatch<T, Seen extends readonly unknown[] = []> = 0 extends 1 &
             : T extends readonly unknown[]
               ? InSeen<T, Seen> extends true
                 ? never
-                : [Exclude<keyof T, keyof unknown[] | `${number}` | typeof $brand>] extends [never]
+                : [Exclude<NonBrandKeys<T>, keyof unknown[] | `${number}`>] extends [never]
                   ? StrictJsonMismatch<T[number], [...Seen, T]>
                   : true
               : T extends object
@@ -46,14 +54,25 @@ type StrictJsonMismatch<T, Seen extends readonly unknown[] = []> = 0 extends 1 &
                     ? never
                     : "toJSON" extends keyof ExplicitKeys<T>
                       ? true
-                      : [Extract<Exclude<keyof T, typeof $brand>, symbol>] extends [never]
-                        ? {
-                            [K in Exclude<keyof T, typeof $brand>]-?: StrictJsonMismatch<
-                              Exclude<T[K], undefined>,
-                              [...Seen, T]
-                            >;
-                          }[Exclude<keyof T, typeof $brand>]
-                        : true
+                      : HasZodBrand<T> extends true
+                        ? [NonBrandKeys<T>] extends [never]
+                          ? true
+                          : [Extract<NonBrandKeys<T>, symbol>] extends [never]
+                            ? {
+                                [K in NonBrandKeys<T>]-?: StrictJsonMismatch<
+                                  Exclude<T[K], undefined>,
+                                  [...Seen, T]
+                                >;
+                              }[NonBrandKeys<T>]
+                            : true
+                        : [Extract<keyof T, symbol>] extends [never]
+                          ? {
+                              [K in keyof T]-?: StrictJsonMismatch<
+                                Exclude<T[K], undefined>,
+                                [...Seen, T]
+                              >;
+                            }[keyof T]
+                          : true
                 : true;
 
 type EndMismatch<Out, In> = Out extends PipeEnd

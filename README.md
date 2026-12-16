@@ -1207,6 +1207,7 @@ before piping:
 
 ```ts
 // Before: z.date() -> z.date() (rejected by checkPipe and strict JSON serialization)
+// After:  transform Date to an ISO string upstream and accept string downstream
 const emitAt = definePipeCommand({
   output: pipe.json(z.date().transform((value) => value.toISOString())),
   async run({ emit }) {
