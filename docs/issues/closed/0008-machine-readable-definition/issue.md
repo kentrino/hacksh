@@ -49,5 +49,5 @@ terminal-output の実装により、`summarizeUsage` と JSON の `usage` イ�
 - `docs/issues/closed/0009-structured-cli-errors/issue.md`
 - `docs/issues/closed/0030-argument-environment/issue.md`
 - `docs/issues/parked/0004-lazy-command-definitions/issue.md`
-- `docs/issues/open/0031-shell-completion/issue.md`
+- `docs/issues/closed/0031-shell-completion/issue.md`
 - `docs/issues/open/0033-public-compatibility/issue.md`

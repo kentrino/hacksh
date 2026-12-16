@@ -36,6 +36,8 @@ export type ResolvedRootNamedArgs<S extends ArgsSchema> = [S] extends [EmptyArgs
     : Omit<output<S>, typeof POSITIONALS_KEY>
   : Omit<output<S>, typeof POSITIONALS_KEY>;
 
+export const BUILTIN_COMPLETION_COMMAND = Symbol.for("hacksh.builtin.completion");
+
 /** Pure command declaration needed for parsing, routing, validation, and provenance. */
 export interface CommandSpec<
   S extends ArgsSchema = ArgsSchema,
@@ -51,10 +53,13 @@ export interface CommandSpec<
   allowUnknownArgs?: boolean;
   /** Interactively pick subcommands and prompt for arguments when none are given on a TTY. Inherits from the parent; defaults to true. */
   autoPrompt?: boolean;
+  /** On the root command, opt in to built-in zsh shell completion (`completion install`, `completion zsh`, and hidden `__complete`). */
+  completion?: boolean;
   args?: S;
   /** Root schema this command reads. */
   rootArgs?: ArgsSchema;
   subCommands?: Children;
+  [BUILTIN_COMPLETION_COMMAND]?: true;
 }
 
 export type AnyCommandSpec = CommandSpec<ArgsSchema, Record<string, any>>;
@@ -278,6 +283,25 @@ function assertHybridArgsConstraint(command: AnyCommandSpec, hasPositionals: boo
   }
 }
 
+function validateCompletionCollision(subCommands: Record<string, AnyCommandSpec>): void {
+  for (const [key, child] of Object.entries(subCommands)) {
+    if (child === undefined) continue;
+    if (key === "completion" && child[BUILTIN_COMPLETION_COMMAND] !== true) {
+      throw new TypeError("Subcommand `completion` collides with built-in shell completion");
+    }
+    if (key === "__complete") {
+      throw new TypeError("Subcommand `__complete` collides with built-in shell completion");
+    }
+    for (const alias of commandAliases(child)) {
+      if (alias === "completion" || alias === "__complete") {
+        throw new TypeError(
+          `Subcommand alias \`${alias}\` on \`${key}\` collides with built-in shell completion`,
+        );
+      }
+    }
+  }
+}
+
 export function validateCommand<T extends AnyCommandSpec>(def: T): T {
   if (def.name !== undefined) {
     assertValidCommandName(def.name, "Command name");
@@ -285,8 +309,14 @@ export function validateCommand<T extends AnyCommandSpec>(def: T): T {
   if (def.alias !== undefined) {
     validateCommandAliases(def.alias);
   }
+  if (def.completion !== undefined && typeof def.completion !== "boolean") {
+    throw new TypeError("completion must be a boolean");
+  }
   if (def.subCommands !== undefined) {
     validateSubCommands(def.subCommands);
+    if (def.completion === true) {
+      validateCompletionCollision(def.subCommands);
+    }
   }
   if (def.allowUnknownArgs !== undefined && typeof def.allowUnknownArgs !== "boolean") {
     throw new TypeError("allowUnknownArgs must be a boolean");
@@ -386,6 +416,9 @@ export function assertRootCommandTree<T extends AnyCommandSpec>(root: T): void {
       assertHybridArgsConstraint(command, Boolean(readPositionals(schemaShape(command.args))));
     }
     if (path.length > 0) {
+      if (command.completion !== undefined) {
+        throw new TypeError("Only the root command can enable completion");
+      }
       const label = commandLabel(path, command);
       for (const flag of optionFlags(command)) {
         if (!rootFlags.has(flag)) continue;
@@ -407,6 +440,9 @@ export function assertRootCommandTree<T extends AnyCommandSpec>(root: T): void {
     }
     if (command.subCommands !== undefined) {
       validateSubCommands(command.subCommands);
+      if (path.length === 0 && command.completion === true) {
+        validateCompletionCollision(command.subCommands);
+      }
     }
     for (const [key, child] of Object.entries(command.subCommands ?? {})) {
       visit(child, [...path, key]);

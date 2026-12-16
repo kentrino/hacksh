@@ -23,6 +23,11 @@ import type {
 import { isAutoPromptEligible, pickSubcommand, promptMissingArgs } from "./auto-prompt.ts";
 import { commandErrorExitCode, reportCommandError } from "./command-error.ts";
 import { createOutput } from "./command-output.ts";
+import {
+  handleCompleteInvocation,
+  isBuiltinCompletionCommand,
+  withCompletionSupport,
+} from "./completion.ts";
 import { runWithInvocationContext } from "@hacksh/context";
 import {
   attachUsageCommand,
@@ -253,7 +258,10 @@ async function executeCommand<Data>(
     resolved = resolveCommand(root, effectiveArgv);
   }
 
-  const loadedConfig = await invocationConfig(root, argEnv, location);
+  const isBuiltinCompletion = isBuiltinCompletionCommand(resolved.command);
+  const loadedConfig = isBuiltinCompletion
+    ? undefined
+    : await invocationConfig(root, argEnv, location);
   const parseSegment = (
     segment: CommandSegment,
     path: readonly string[],
@@ -325,6 +333,9 @@ async function executeCommand<Data>(
     const overrides = await resolveTerminalOverrides();
     parsed = await parseSegment(resolved, resolved.commandPath, true, overrides);
     rootArgs = namedOptionValues(parsed.args);
+  } else if (isBuiltinCompletion) {
+    rootArgs = {};
+    parsed = await parseSegment(resolved, resolved.commandPath, true);
   } else {
     const rootParsed = await parseSegment(rootSegment, [], false);
     rootArgs = namedOptionValues(rootParsed.args);
@@ -353,7 +364,7 @@ async function executeCommand<Data>(
   const commandPath = [...resolved.commandPath];
   const category = [...(root.name === undefined ? [] : [root.name]), ...commandPath];
   output.setCategory(category);
-  if (selectPrinter) {
+  if (selectPrinter && !isBuiltinCompletion) {
     const mode =
       output.mode ??
       resolveTerminalMode({
@@ -366,7 +377,7 @@ async function executeCommand<Data>(
     if (selected !== undefined) output.setPrimaryPrinter?.(selected);
   }
   const contract = pipeCommand?.contract;
-  if (contract === undefined && output.startInteractive) {
+  if (contract === undefined && !isBuiltinCompletion && output.startInteractive) {
     await output.startInteractive(signal);
     signal.throwIfAborted();
   }
@@ -565,27 +576,32 @@ export function invokeWithOutput<Data>(
   options: OutputOptions,
   invocation: Invocation<Data>,
 ): Promise<CommandOutcome> {
+  const effectiveRoot = withCompletionSupport(root);
+  if (effectiveRoot.completion === true && argv[0] === "__complete") {
+    const exitCode = handleCompleteInvocation(effectiveRoot, argv, options);
+    return Promise.resolve({ exitCode });
+  }
   return withPreparedOutput(
-    root,
+    effectiveRoot,
     options,
     {
       signal: invocation.signal,
       isSuccess: (outcome) => outcome.exitCode === 0 && !outcome.error,
       onPrepareError: (error, fallback) => {
         if (error instanceof HackshError) {
-          return handleCommandError(error, fallback, root, invocation);
+          return handleCommandError(error, fallback, effectiveRoot, invocation);
         }
         if (!invocation.reportUnexpected) throw error;
         // The log level may be what failed to resolve, so the fallback uses the default level.
         return reportUnexpectedError(
           error,
           filterLogPrinter(fallback, "info"),
-          root,
+          effectiveRoot,
           invocation.exitCodes,
         );
       },
     },
-    (output) => invokeCommand(root, argv, output, invocation),
+    (output) => invokeCommand(effectiveRoot, argv, output, invocation),
   );
 }
 

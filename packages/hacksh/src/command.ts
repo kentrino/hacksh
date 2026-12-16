@@ -13,6 +13,7 @@ import type { Printer, PrintStream } from "@hacksh/printer";
 import type { Exec, Prompter, Stdin, WaitOptions } from "@hacksh/runtime";
 import type { ArgsSchema, EmptyArgs } from "@hacksh/schema";
 import type { Output } from "./command-output.ts";
+import { withCompletionSupport } from "./completion.ts";
 import type { Logger } from "@hacksh/logging";
 import type { AppPaths } from "@hacksh/config";
 
@@ -92,6 +93,8 @@ export interface CommandDef<
   allowUnknownArgs?: boolean;
   /** Interactively pick subcommands and prompt for arguments when none are given on a TTY. Inherits from the parent; defaults to true. */
   autoPrompt?: boolean;
+  /** On the root command, opt in to built-in zsh shell completion (`completion install`, `completion zsh`, and hidden `__complete`). */
+  completion?: boolean;
   args?: S;
   /** Root schema this command reads. Omit it to type `ctx.rootArgs` as `unknown`. */
   rootArgs?: ArgsSchema;
@@ -234,7 +237,7 @@ export interface DefineCommand<Data> {
 }
 
 function define(def: AnyCommandDef): AnyCommandDef {
-  return validateCommand(def);
+  return withCompletionSupport(validateCommand(def));
 }
 
 export const defineCommand = define as DefineCommand<unknown>;
