@@ -447,6 +447,133 @@ describe("pipe command execution", () => {
     const result = await runTestCommand(cli, ["guard"], { stdin: '{"tool":"rm"}' });
     expect(result).toMatchObject({ exitCode: 0, records: [{ decision: "block" }] });
   });
+
+  it("preserves the pipe contract, transforms, validation, exit codes, and direct-run guard across shallow copies", async () => {
+    const Input = z.object({ tool: z.string().transform((value) => value.trim().toUpperCase()) });
+    const Output = z.object({
+      decision: z.enum(["allow", "block"]),
+      tool: z.string().transform((value) => value.toLowerCase()),
+    });
+    const original = definePipeCommand({
+      name: "guard",
+      input: pipe.json(Input),
+      output: pipe.json(Output),
+      async run({ input, emit }) {
+        if (input.tool === "BAD-OUT") {
+          await emit({ decision: "invalid" as never, tool: input.tool });
+          return 0;
+        }
+        await emit({ decision: input.tool === "RM" ? "block" : "allow", tool: input.tool });
+        return input.tool === "RM" ? 2 : 0;
+      },
+    });
+    const copy = { ...original, name: "guard-copy" };
+
+    expect(readPipeContract(copy)).toEqual(readPipeContract(original));
+    expect(() => copy.run?.({} as never)).toThrow(
+      new TypeError("Pipe commands must run through runCommand, runMain, or runTestCommand"),
+    );
+
+    const origOk = await runTestCommand(original, [], { stdin: '{"tool":" rm "}' });
+    const copyOk = await runTestCommand(copy, [], { stdin: '{"tool":" rm "}' });
+    expect(copyOk.exitCode).toBe(origOk.exitCode);
+    expect(copyOk.exitCode).toBe(2);
+    expect(copyOk.records).toEqual(origOk.records);
+    expect(copyOk.records).toEqual([{ decision: "block", tool: "rm" }]);
+
+    const origBadIn = await runTestCommand(original, [], {
+      stdin: '{"tool":123}',
+      exitCodes: { stdin: 4 },
+    });
+    const copyBadIn = await runTestCommand(copy, [], {
+      stdin: '{"tool":123}',
+      exitCodes: { stdin: 4 },
+    });
+    expect(copyBadIn.exitCode).toBe(origBadIn.exitCode);
+    expect(copyBadIn.exitCode).toBe(4);
+    expect(copyBadIn.error?.detail).toEqual(origBadIn.error?.detail);
+
+    const origBadOut = await runTestCommand(original, [], {
+      stdin: '{"tool":"bad-out"}',
+      exitCodes: { pipe: 5 },
+    });
+    const copyBadOut = await runTestCommand(copy, [], {
+      stdin: '{"tool":"bad-out"}',
+      exitCodes: { pipe: 5 },
+    });
+    expect(copyBadOut.exitCode).toBe(origBadOut.exitCode);
+    expect(copyBadOut.exitCode).toBe(5);
+    expect(copyBadOut.error?.detail).toEqual(origBadOut.error?.detail);
+  });
+
+  it("rejects replaced run on a copied pipe command before invoking either handler or reading stdin", async () => {
+    const originalRun = vi.fn();
+    const replacementRun = vi.fn();
+    const onError = vi.fn();
+    const stdin = untouchableStdin();
+    const original = definePipeCommand({
+      name: "guard",
+      input: pipe.json(HookInput),
+      output: pipe.json(HookResponse),
+      run: originalRun,
+    });
+    const replaced = { ...original, run: replacementRun };
+
+    await expect(runTestCommand(replaced, [], { stdin, onError })).rejects.toThrow(
+      /definePipeCommand/,
+    );
+    await expect(runTestCommand(replaced, [], { stdin, onError })).rejects.toThrow(TypeError);
+    expect(originalRun).not.toHaveBeenCalled();
+    expect(replacementRun).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+    expect(stdin.touched).toBe(false);
+
+    const cli = defineCommand({ name: "cli", subCommands: { guard: replaced } });
+    await expect(runTestCommand(cli, ["guard"], { stdin })).rejects.toThrow(TypeError);
+    expect(originalRun).not.toHaveBeenCalled();
+    expect(replacementRun).not.toHaveBeenCalled();
+  });
+
+  it("hides internal pipe metadata from JSON.stringify, Object.keys, and describeCommandTree while keeping plain commands working", async () => {
+    const command = definePipeCommand({
+      name: "guard",
+      description: "Check tool calls",
+      input: pipe.json(HookInput),
+      output: pipe.json(HookResponse),
+      run() {},
+    });
+    const copy = { ...command };
+
+    expect(Object.keys(command)).toEqual(["name", "description", "run"]);
+    expect(Object.keys(copy)).toEqual(["name", "description", "run"]);
+    expect(JSON.parse(JSON.stringify(command))).toEqual({
+      name: "guard",
+      description: "Check tool calls",
+    });
+    expect(JSON.parse(JSON.stringify(copy))).toEqual({
+      name: "guard",
+      description: "Check tool calls",
+    });
+
+    const plain = defineCommand({
+      name: "guard",
+      description: "Check tool calls",
+      run() {},
+    });
+    const pipeTree = describeCommandTree(command);
+    const copyTree = describeCommandTree(copy);
+    const plainTree = describeCommandTree(plain);
+    expect(pipeTree).toEqual(plainTree);
+    expect(copyTree).toEqual(plainTree);
+    expect(Object.getOwnPropertySymbols(pipeTree)).toEqual([]);
+    expect(Object.getOwnPropertySymbols(copyTree)).toEqual([]);
+
+    const ran = vi.fn();
+    const replacedPlain = { ...plain, run: ran };
+    const result = await runTestCommand(replacedPlain, []);
+    expect(result.exitCode).toBe(0);
+    expect(ran).toHaveBeenCalledOnce();
+  });
 });
 
 function brokenPipeError(): Error {

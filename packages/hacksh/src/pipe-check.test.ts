@@ -27,9 +27,10 @@ type Mismatch<Reason extends string> = { error: Reason };
 
 describe("checkPipe", () => {
   it("does nothing at runtime", () => {
+    const before = Object.getOwnPropertySymbols(packages);
     expectTypeOf(checkPipe(packages, readPackages)).toEqualTypeOf<void>();
     expect(checkPipe(packages, readPackages)).toBeUndefined();
-    expect(Object.getOwnPropertySymbols(packages)).toEqual([]);
+    expect(Object.getOwnPropertySymbols(packages)).toEqual(before);
   });
 
   it("accepts every framing pair except jsonLines into json", () => {

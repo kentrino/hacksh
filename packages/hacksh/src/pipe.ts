@@ -33,16 +33,34 @@ interface PipeCommandEntry {
   readonly run: PipeRun;
 }
 
-const pipeCommands = new WeakMap<AnyCommandDef, PipeCommandEntry>();
+const pipeEntry = Symbol("hacksh.pipe");
+
+interface PipeTaggedCommand extends AnyCommandDef {
+  readonly [pipeEntry]?: PipeCommandEntry;
+}
+
+function readPipeEntry(command: AnyCommandDef): PipeCommandEntry | undefined {
+  return (command as PipeTaggedCommand)[pipeEntry];
+}
 
 /** The pipe contract of a command made by `definePipeCommand`, or `undefined` for other commands. */
 export function readPipeContract(command: AnyCommandDef): PipeContract | undefined {
-  return pipeCommands.get(command)?.contract;
+  return readPipeEntry(command)?.contract;
 }
 
-/** The `run` a pipe command was defined with. */
-export function readPipeRun(command: AnyCommandDef): PipeRun | undefined {
-  return pipeCommands.get(command)?.run;
+/**
+ * The pipe contract and handler of a command made by `definePipeCommand`, or `undefined` for
+ * other commands. Throws `TypeError` if `command.run` was replaced after definition.
+ */
+export function readPipeCommand(command: AnyCommandDef): PipeCommandEntry | undefined {
+  const entry = readPipeEntry(command);
+  if (entry === undefined) return undefined;
+  if (command.run !== runOutsideInvocation) {
+    throw new TypeError(
+      "Pipe command `run` cannot be replaced directly; redefine the command with definePipeCommand or definePipeCommandWith",
+    );
+  }
+  return entry;
 }
 
 export type PipeInput<E> =
@@ -129,15 +147,19 @@ function definePipe(def: Record<string, unknown>): AnyCommandDef {
   const output = readPipeEnd(def, "output");
   const run = def.run;
   if (typeof run !== "function") throw new TypeError("Pipe command `run` must be a function");
-  const rest: Record<string, unknown> = { ...def };
+  const rest: Record<PropertyKey, unknown> = { ...def };
   delete rest.input;
   delete rest.output;
+  delete rest[pipeEntry];
   const command = validateCommand<AnyCommandDef>({ ...rest, run: runOutsideInvocation });
   const contract: PipeContract = Object.freeze({
     ...(input === undefined ? {} : { input }),
     ...(output === undefined ? {} : { output }),
   });
-  pipeCommands.set(command, { contract, run: run as PipeRun });
+  Object.defineProperty(command, pipeEntry, {
+    value: Object.freeze({ contract, run: run as PipeRun }),
+    enumerable: true,
+  });
   return command;
 }
 
