@@ -55,7 +55,7 @@ Create a distributable npm tarball (no npm publish or GitHub auth required):
 ```sh
 cd examples/packable-cli
 pnpm pack
-# produces hacksh-greet-0.1.0.tgz containing bin/, src/, package.json, and README.md
+# produces hacksh-greet-0.1.0.tgz containing bin/, src/, package.json, README.md, and LICENSE
 ```
 
 Verify the archive contents:
@@ -71,25 +71,29 @@ installed binary. When testing against a locally built `hacksh` tarball, overrid
 to that tarball:
 
 ```sh
+pnpm build
 tmp=$(mktemp -d)
 pnpm --filter hacksh pack --pack-destination "$tmp"
 pnpm --dir examples/packable-cli pack --pack-destination "$tmp"
 
 cd "$tmp"
+mv hacksh-[0-9]*.tgz hacksh.tgz
+mv hacksh-greet-*.tgz hacksh-greet.tgz
+
 cat > package.json <<'EOF'
 {
   "name": "local-consumer",
   "private": true,
   "type": "module",
   "dependencies": {
-    "hacksh-greet": "file:./hacksh-greet-0.1.0.tgz"
+    "hacksh-greet": "file:./hacksh-greet.tgz"
   }
 }
 EOF
 
-cat > pnpm-workspace.yaml <<EOF
+cat > pnpm-workspace.yaml <<'EOF'
 overrides:
-  hacksh: file:./$(basename hacksh-*.tgz)
+  hacksh: file:./hacksh.tgz
 EOF
 
 pnpm install --no-frozen-lockfile

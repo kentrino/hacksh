@@ -22,7 +22,9 @@ node --input-type=module -e '
     JSON.stringify({ compilerOptions: root.compilerOptions, include: ["src"], exclude: ["node_modules"] }, null, 2) + "\n",
   );
 ' "$project/examples/tsconfig.json"
-cp -R examples/{package.json,src,features.config.json,packable-cli} "$project/examples/"
+cp -R examples/{package.json,src,features.config.json} "$project/examples/"
+mkdir -p "$project/examples/packable-cli"
+cp -R examples/packable-cli/{package.json,bin,src,test} "$project/examples/packable-cli/"
 # The PTY driver lives outside the consumer package, just as in the workspace.
 mkdir -p "$project/scripts/test-support"
 cp scripts/test-support/terminal.ts "$project/scripts/test-support/"
@@ -245,6 +247,27 @@ if grep -q 'Column ' artwork.txt || grep -q '[░▒▓█]' diagnostics.txt; th
 fi
 
 # Pack the minimal CLI example and verify its installed bin in an isolated outside project.
+node --input-type=module -e '
+  import assert from "node:assert/strict";
+  import { readFileSync } from "node:fs";
+  const hackshPkg = JSON.parse(readFileSync(process.argv[1], "utf8"));
+  const examplePkg = JSON.parse(readFileSync(process.argv[2], "utf8"));
+  const range = examplePkg.dependencies?.hacksh;
+  assert.equal(typeof range, "string", "packable-cli must declare hacksh dependency");
+  const match = /^\^(\d+)\.(\d+)\.(\d+)$/.exec(range);
+  assert.ok(match, `Expected caret semver range for hacksh, got: ${range}`);
+  const [maj, min, pat] = hackshPkg.version.split(".").map(Number);
+  const [rMaj, rMin, rPat] = match.slice(1).map(Number);
+  const satisfies =
+    rMaj === 0
+      ? maj === 0 && min === rMin && pat >= rPat
+      : maj === rMaj && (min > rMin || (min === rMin && pat >= rPat));
+  assert.ok(
+    satisfies,
+    `packable-cli hacksh range (${range}) does not match packages/hacksh version (${hackshPkg.version})`,
+  );
+' "$repo_root/packages/hacksh/package.json" "$repo_root/examples/packable-cli/package.json"
+
 pnpm --dir "$repo_root/examples/packable-cli" pack --pack-destination "$bin_consumer"
 mv "$bin_consumer"/hacksh-greet-*.tgz "$bin_consumer/hacksh-greet.tgz"
 cp "$project/hacksh.tgz" "$bin_consumer/hacksh.tgz"

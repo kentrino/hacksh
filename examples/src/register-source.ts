@@ -5,8 +5,14 @@ import { registerHooks } from "node:module";
 if (existsSync(new URL("../../packages/hacksh/src/index.ts", import.meta.url)))
   registerHooks({
     resolve(specifier, context, nextResolve) {
-      if (specifier === "hacksh" || specifier === "hacksh/printer") {
-        const entry = specifier === "hacksh" ? "index" : "printer-api";
+      const entries: Record<string, string> = {
+        hacksh: "index",
+        "hacksh/context": "context",
+        "hacksh/printer": "printer-api",
+        "hacksh/testing": "testing",
+      };
+      const entry = entries[specifier];
+      if (entry) {
         return {
           shortCircuit: true,
           url: new URL(`../../packages/hacksh/src/${entry}.ts`, import.meta.url).href,

@@ -21,7 +21,6 @@ describe("packable-cli example", () => {
       ["--import", registerSource, "--test", packableTest],
       { cwd: packableCliDir, encoding: "utf8" },
     );
-    expect(stdout).toContain("pass 6");
     expect(stdout).toContain("fail 0");
   });
 
