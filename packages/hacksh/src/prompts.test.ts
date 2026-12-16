@@ -1062,6 +1062,41 @@ describe("password prompt", () => {
     expect(input.listenerCount("keypress")).toBe(0);
   });
 
+  it("discards trailing buffered keys after a multi-line paste so secrets never leak to later prompts", async () => {
+    const input = new TestInput();
+    const events: PrintEvent[] = [];
+    let observed: { secret: string; proceed: boolean; name: string } | undefined;
+    const command = defineCommand({
+      name: "command",
+      async run({ prompt }) {
+        const secret = await prompt.password({ message: "API token" });
+        const proceed = await prompt.confirm({ message: "Continue?", initialValue: true });
+        const name = await prompt.text({ message: "Name" });
+        observed = { secret, proceed, name };
+      },
+    });
+
+    const result = runCommand(command, [], {
+      stdin: input,
+      stderr: terminalOutput,
+      printer: { print: (event) => void events.push(event) },
+      env: {},
+    });
+    await turn();
+    input.write("LINE1-SECRET\nLINE2-SECRET\nLINE3-SECRET");
+    await turn();
+    input.write("\r");
+    await turn();
+    input.write("safe-name\r");
+
+    await result;
+    expect(observed).toEqual({ secret: "LINE1-SECRET", proceed: true, name: "safe-name" });
+    const serialized = JSON.stringify(events);
+    expect(serialized).not.toContain("LINE1-SECRET");
+    expect(serialized).not.toContain("LINE2-SECRET");
+    expect(serialized).not.toContain("LINE3-SECRET");
+  });
+
   it("handles cancel, eof, abort, overlapping, non-interactive, and invalid options without leaking secret", async () => {
     const secret = "top-secret-999";
 

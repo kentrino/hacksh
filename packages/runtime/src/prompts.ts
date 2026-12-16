@@ -314,6 +314,7 @@ export class PromptController implements Prompter {
     submitted: (value: T) => PromptState,
     closed: () => PromptState,
     cancelOnEscape: () => boolean = () => true,
+    retainTypeAhead = true,
   ): Promise<T> {
     if (!this.#interactive) {
       const reason = this.#nonInteractiveReason;
@@ -400,7 +401,8 @@ export class PromptController implements Prompter {
           try {
             while (queuedKeys.length > 0) {
               if (settled) {
-                this.#bufferedKeys.push(...queuedKeys.splice(0));
+                if (retainTypeAhead) this.#bufferedKeys.push(...queuedKeys.splice(0));
+                else queuedKeys.length = 0;
                 break;
               }
               const next = queuedKeys.shift()!;
@@ -875,6 +877,8 @@ export class PromptController implements Prompter {
       },
       () => state("submitted"),
       () => state("closed"),
+      () => true,
+      false,
     );
   }
 }

@@ -549,13 +549,13 @@ export function createPrettyPrinter(options: PrettyPrinterInternalOptions = {}):
         `${bar}  ${cursor} ${check} ${label}${choice.hint ? ` ${muted(`— ${choice.hint}`)}` : ""}`,
       );
     }
+    lines.push(bar);
+    lines.push(`${bar}  ${muted("↑/↓ move · Space toggle · Enter submit · Esc cancel")}`);
     if (prompt.error) {
       lines.push(
         `${bar}  ${colorize(color, "yellow", `${symbols.marks.warning} ${prompt.error}`)}`,
       );
     }
-    lines.push(bar);
-    lines.push(`${bar}  ${muted("↑/↓ move · Space toggle · Enter submit · Esc cancel")}`);
     return lines.join("\n");
   }
 
@@ -585,13 +585,13 @@ export function createPrettyPrinter(options: PrettyPrinterInternalOptions = {}):
       ...promptHeaderLines(prompt.message, bar, accent),
       `${bar}  ${accent(">")} ${muted("(input hidden)")} `,
     ];
+    lines.push(bar);
+    lines.push(`${bar}  ${muted("input hidden · Enter submit · Esc cancel")}`);
     if (prompt.error) {
       lines.push(
         `${bar}  ${colorize(color, "yellow", `${symbols.marks.warning} ${prompt.error}`)}`,
       );
     }
-    lines.push(bar);
-    lines.push(`${bar}  ${muted("input hidden · Enter submit · Esc cancel")}`);
     return lines.join("\n");
   }
 
