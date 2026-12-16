@@ -34,7 +34,7 @@ if {$mode eq "flow"} {
   expect "Abort secret"
   send "do-not-leak-abort"
   after 50
-  exec kill -USR1 [exp_pid]
+  exec kill -USR2 [exp_pid]
 } elseif {$mode eq "multiselect-flow"} {
   expect "Packages"
   send "\r"

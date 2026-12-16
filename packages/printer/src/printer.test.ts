@@ -1203,7 +1203,9 @@ describe("password and multiselect prompt rendering", () => {
       },
     });
     expect(output.stderr[1]).toContain("?  Packages (0 selected)");
-    expect(output.stderr[1]).toContain("▲ Select at least 1 option");
+    expect(output.stderr[1]).toContain(
+      "│  ↑/↓ move · Space toggle · Enter submit · Esc cancel\n│  ▲ Select at least 1 option\n",
+    );
 
     void printer.print({
       type: "prompt",

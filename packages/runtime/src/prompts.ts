@@ -352,22 +352,73 @@ export class PromptController implements Prompter {
         let settled = false;
         let draining = false;
         let finalized = false;
+        let shouldDrainTrailing = false;
         let completion: (() => void) | undefined;
         const queuedKeys = this.#bufferedKeys.splice(0);
         const finalize = (): void => {
           if (finalized || !settled || draining) return;
           finalized = true;
-          cleanup();
-          completion?.();
+          if (
+            !shouldDrainTrailing ||
+            this.#signal.aborted ||
+            input.readableEnded ||
+            input.destroyed
+          ) {
+            cleanup();
+            completion?.();
+            return;
+          }
+          clearTimeout(escapeTimer);
+          keypressInput.removeListener("keypress", onKeypress);
+          keypressInput.destroy();
+          let drainDone = false;
+          let quietTimer: NodeJS.Timeout | undefined;
+          const finishDrain = (): void => {
+            if (drainDone) return;
+            drainDone = true;
+            clearTimeout(quietTimer);
+            clearTimeout(maxTimer);
+            input.removeListener("data", onDrainData as (...args: never[]) => void);
+            input.removeListener("end", finishDrain as (...args: never[]) => void);
+            input.removeListener("close", finishDrain as (...args: never[]) => void);
+            input.removeListener("error", finishDrain as (...args: never[]) => void);
+            this.#signal.removeEventListener("abort", finishDrain);
+            completion?.();
+          };
+          const resetQuiet = (): void => {
+            clearTimeout(quietTimer);
+            quietTimer = setTimeout(finishDrain, 25);
+          };
+          const onDrainData = (): void => {
+            resetQuiet();
+          };
+          const maxTimer = setTimeout(finishDrain, 250);
+          input.on("data", onDrainData as (...args: never[]) => void);
+          input.on("end", finishDrain as (...args: never[]) => void);
+          input.on("close", finishDrain as (...args: never[]) => void);
+          input.on("error", finishDrain as (...args: never[]) => void);
+          this.#signal.addEventListener("abort", finishDrain, { once: true });
+          input.removeListener("data", onData as (...args: never[]) => void);
+          input.removeListener("end", onEnd as (...args: never[]) => void);
+          input.removeListener("close", onEnd as (...args: never[]) => void);
+          input.removeListener("error", onError as (...args: never[]) => void);
+          this.#signal.removeEventListener("abort", onAbort);
+          resetQuiet();
         };
-        const finish = (action: () => void): void => {
+        const finish = (action: () => void, drainTrailing = false): void => {
           if (settled) return;
           settled = true;
+          shouldDrainTrailing = !retainTypeAhead && drainTrailing;
           completion = action;
           finalize();
         };
-        const fail = (reason: PromptErrorReason, message: string, cause?: unknown): void => {
-          finish(() => reject(this.#promptError(reason, prompt, message, cause)));
+        const fail = (
+          reason: PromptErrorReason,
+          message: string,
+          cause?: unknown,
+          drainTrailing = false,
+        ): void => {
+          finish(() => reject(this.#promptError(reason, prompt, message, cause)), drainTrailing);
         };
         const handleKeypress = async (
           character: string | undefined,
@@ -375,17 +426,17 @@ export class PromptController implements Prompter {
         ): Promise<void> => {
           if (settled) return;
           if ((key.ctrl && key.name === "c") || (key.name === "escape" && cancelOnEscape())) {
-            fail("cancelled", "Prompt cancelled");
+            fail("cancelled", "Prompt cancelled", undefined, true);
             return;
           }
           if (key.ctrl && key.name === "d") {
-            fail("eof", "Prompt input ended before a value was submitted");
+            fail("eof", "Prompt input ended before a value was submitted", undefined, true);
             return;
           }
           try {
             const value = accept(character ?? "", key);
             if (value !== undefined) {
-              finish(() => resolve(value));
+              finish(() => resolve(value), true);
               return;
             }
             const state = update(character ?? "", key);

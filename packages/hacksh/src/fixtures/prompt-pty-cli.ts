@@ -24,7 +24,7 @@ if (mode === "password-abort") {
     defineCommand({
       name: "prompt-pty-probe",
       async run({ prompt }) {
-        process.once("SIGUSR1", () => abortController.abort(new Error("signal-abort")));
+        process.once("SIGUSR2", () => abortController.abort(new Error("signal-abort")));
         const reason = await prompt
           .password({ message: "Abort secret" })
           .then(() => "unexpected")

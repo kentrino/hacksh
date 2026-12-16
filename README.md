@@ -768,10 +768,11 @@ const targets = await prompt.multiselect({
 emits no per-keystroke print events, and never includes the value or its length in `PromptState`,
 `PrintEvent`, errors, logs, or `StubPrompter.calls`. Backspace removes one trailing grapheme
 cluster (same as `text`), control characters are ignored, and Enter submits the input while
-preserving empty strings and leading/trailing whitespace. Any remaining buffered keys after the
-first newline in a multi-line paste are discarded so secret bytes never leak into subsequent
-prompts. If you pass the returned secret to `exec`, pass it in `redact` so child output and logs
-stay redacted.
+preserving empty strings and leading/trailing whitespace. No type-ahead survives a `password`
+prompt (whether submitted, cancelled, or ended with Ctrl-D): trailing bytes from single- or
+multi-chunk pastes are drained while raw mode is active before restoring the terminal, so secret
+bytes do not leak into subsequent prompts. If you pass the returned secret to `exec`, pass it in
+`redact` so child output and logs stay redacted.
 
 `multiselect` shares `options`, `label`, `hint`, and `sortBy` with `select`, returns selected values
 in display order, and accepts `initialValues` (default `[]`), `min` (default `0`), and `max`

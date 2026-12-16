@@ -1010,9 +1010,37 @@ describe("noninteractive prompt subprocess", () => {
 });
 
 describe("password prompt", () => {
+  function promptWatcher(events: PrintEvent[]) {
+    const waiters = new Map<string, Array<() => void>>();
+    const active = new Set<string>();
+    const printer = {
+      print(event: PrintEvent) {
+        events.push(event);
+        if (event.type === "prompt" && event.prompt.status === "active") {
+          active.add(event.prompt.message);
+          const pending = waiters.get(event.prompt.message);
+          if (pending) {
+            waiters.delete(event.prompt.message);
+            for (const resolve of pending) resolve();
+          }
+        }
+      },
+    };
+    const waitForActive = (message: string): Promise<void> => {
+      if (active.has(message)) return Promise.resolve();
+      return new Promise<void>((resolve) => {
+        const list = waiters.get(message) ?? [];
+        list.push(resolve);
+        waiters.set(message, list);
+      });
+    };
+    return { printer, waitForActive };
+  }
+
   it("reads secret verbatim without per-keystroke events or exposing value/length", async () => {
     const input = new TestInput();
     const events: PrintEvent[] = [];
+    const { printer, waitForActive } = promptWatcher(events);
     const secret = "  s3cr3t-token  ";
     const command = defineCommand({
       name: "command",
@@ -1031,14 +1059,14 @@ describe("password prompt", () => {
     const result = runCommand(command, [], {
       stdin: input,
       stderr: terminalOutput,
-      printer: { print: (event) => void events.push(event) },
+      printer,
       env: {},
     });
-    await turn();
+    await waitForActive("Empty token");
     input.write("\r");
-    await turn();
+    await waitForActive("API token");
     input.write(`${secret}\r`);
-    await turn();
+    await waitForActive("Unicode token");
     input.write("A😀\u007f\r");
 
     await result;
@@ -1062,40 +1090,51 @@ describe("password prompt", () => {
     expect(input.listenerCount("keypress")).toBe(0);
   });
 
-  it("discards trailing buffered keys after a multi-line paste so secrets never leak to later prompts", async () => {
-    const input = new TestInput();
-    const events: PrintEvent[] = [];
-    let observed: { secret: string; proceed: boolean; name: string } | undefined;
-    const command = defineCommand({
-      name: "command",
-      async run({ prompt }) {
-        const secret = await prompt.password({ message: "API token" });
-        const proceed = await prompt.confirm({ message: "Continue?", initialValue: true });
-        const name = await prompt.text({ message: "Name" });
-        observed = { secret, proceed, name };
-      },
-    });
+  it.each([
+    ["single-chunk multi-line paste", ["LINE1-SECRET\nLINE2-SECRET\nLINE3-SECRET"]],
+    ["split-chunk multi-line paste", ["LINE1-SECRET\nLINE2-", "SECRET\nLINE3-SECRET"]],
+    ["split CRLF multi-line paste", ["LINE1-SECRET\r", "\nLINE3-SECRET"]],
+  ] as const)(
+    "discards trailing bytes after %s so secrets never leak to later prompts",
+    async (_label, chunks) => {
+      const input = new TestInput();
+      const events: PrintEvent[] = [];
+      const { printer, waitForActive } = promptWatcher(events);
+      let observed: { secret: string; proceed: boolean; name: string } | undefined;
+      const command = defineCommand({
+        name: "command",
+        async run({ prompt }) {
+          const secret = await prompt.password({ message: "API token" });
+          const proceed = await prompt.confirm({ message: "Continue?", initialValue: true });
+          const name = await prompt.text({ message: "Name" });
+          observed = { secret, proceed, name };
+        },
+      });
 
-    const result = runCommand(command, [], {
-      stdin: input,
-      stderr: terminalOutput,
-      printer: { print: (event) => void events.push(event) },
-      env: {},
-    });
-    await turn();
-    input.write("LINE1-SECRET\nLINE2-SECRET\nLINE3-SECRET");
-    await turn();
-    input.write("\r");
-    await turn();
-    input.write("safe-name\r");
+      const result = runCommand(command, [], {
+        stdin: input,
+        stderr: terminalOutput,
+        printer,
+        env: {},
+      });
+      await waitForActive("API token");
+      for (const [index, chunk] of chunks.entries()) {
+        if (index > 0) await turn();
+        input.write(chunk);
+      }
+      await waitForActive("Continue?");
+      input.write("\r");
+      await waitForActive("Name");
+      input.write("safe-name\r");
 
-    await result;
-    expect(observed).toEqual({ secret: "LINE1-SECRET", proceed: true, name: "safe-name" });
-    const serialized = JSON.stringify(events);
-    expect(serialized).not.toContain("LINE1-SECRET");
-    expect(serialized).not.toContain("LINE2-SECRET");
-    expect(serialized).not.toContain("LINE3-SECRET");
-  });
+      await result;
+      expect(observed).toEqual({ secret: "LINE1-SECRET", proceed: true, name: "safe-name" });
+      const serialized = JSON.stringify(events);
+      expect(serialized).not.toContain("LINE1-SECRET");
+      expect(serialized).not.toContain("LINE2-");
+      expect(serialized).not.toContain("LINE3-SECRET");
+    },
+  );
 
   it("handles cancel, eof, abort, overlapping, non-interactive, and invalid options without leaking secret", async () => {
     const secret = "top-secret-999";
