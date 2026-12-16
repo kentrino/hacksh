@@ -33,6 +33,7 @@ interactive input with `prompt`.
   - [Standalone parsing and help](#standalone-parsing-and-help)
   - [Errors](#errors)
 - [Compatibility](#compatibility)
+- [Security](#security)
 - [Development](#development)
 - [Name and acknowledgments](#name-and-acknowledgments)
 
@@ -1915,6 +1916,11 @@ codes, structured results and errors (`HackshError`, `kind` and `reason` codes, 
   symbols — is not part of the stability contract and may change without a breaking bump.
   Zod-owned fields on `ValidationIssue.zod` follow the installed Zod 4 version and are outside
   hacksh's stability contract.
+
+## Security
+
+To report a security vulnerability privately instead of opening a public issue, see
+[`SECURITY.md`](./SECURITY.md).
 
 ## Development
 
