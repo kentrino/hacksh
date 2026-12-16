@@ -69,6 +69,8 @@ import {
   type ExecPrintEvent,
   type Printer,
   type HackshErrorKind,
+  type HackshErrorSummary,
+  type HackshErrorSummaryKind,
   type LogKind,
   type LogPrintEvent,
   type LogProperties,
@@ -634,7 +636,8 @@ describe("public logger API", () => {
     const bothDest: LogDestination = { file: "app.log", dir: ".logs" };
     void bothDest;
     expectTypeOf<LogKind>().toEqualTypeOf<"message" | "step" | "success">();
-    expectTypeOf<HackshErrorKind>().toEqualTypeOf<
+    expectTypeOf<HackshErrorSummaryKind>().toEqualTypeOf<HackshErrorSummary["kind"]>();
+    expectTypeOf<HackshErrorSummaryKind>().toEqualTypeOf<
       | "config"
       | "error"
       | "exec"
@@ -647,6 +650,7 @@ describe("public logger API", () => {
       | "thrown"
       | "unexpected"
     >();
+    expectTypeOf<HackshErrorKind>().toEqualTypeOf<HackshErrorSummaryKind>();
     expectTypeOf<DetailHackshErrorKind>().toEqualTypeOf<
       "config" | "error" | "exec" | "exit" | "pipe" | "prompt" | "stdin" | "usage" | "validation"
     >();

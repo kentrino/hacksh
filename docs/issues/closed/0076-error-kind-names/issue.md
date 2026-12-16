@@ -13,5 +13,5 @@ theme: natural-api
 
 # 完了条件
 
-- [ ] 配布物の型テストで追加の2種が要約にだけ代入でき、旧別名が移行中は同じ型になる。
-- [ ] `examples/src/public-exports.types.ts` の否定テストを維持し、JSON の kind と終了コードを変えない。
+- [x] 配布物の型テストで追加の2種が要約にだけ代入でき、旧別名が移行中は同じ型になる。
+- [x] `examples/src/public-exports.types.ts` の否定テストを維持し、JSON の kind と終了コードを変えない。

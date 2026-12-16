@@ -56,4 +56,20 @@ export type {
   WaitPrintEvent,
   WaitState,
 } from "@hacksh/printer";
-export type { HackshErrorSummary, HackshErrorSummaryKind as HackshErrorKind } from "./errors.ts";
+import type { HackshErrorSummary, HackshErrorSummaryKind } from "./errors.ts";
+export type { HackshErrorSummary, HackshErrorSummaryKind };
+
+/**
+ * @deprecated Use {@link HackshErrorSummaryKind} instead. `HackshErrorKind` on `hacksh/printer`
+ * will be removed in the next breaking release; import `HackshErrorKind` from `hacksh` for the
+ * 9 `HackshError` detail kinds.
+ *
+ * @example
+ * ```ts
+ * // Before:
+ * // import type { HackshErrorKind } from "hacksh/printer";
+ * // After:
+ * import type { HackshErrorSummaryKind } from "hacksh/printer";
+ * ```
+ */
+export type HackshErrorKind = HackshErrorSummaryKind;

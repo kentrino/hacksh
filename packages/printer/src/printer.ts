@@ -26,7 +26,7 @@ export type {
   ExecCommand,
   ExecFailureReason,
   HackshErrorSummary,
-  HackshErrorSummaryKind as HackshErrorKind,
+  HackshErrorSummaryKind,
   NonInteractiveReason,
   PipeErrorReason,
   PromptErrorDetails,
@@ -39,6 +39,21 @@ export type {
   ValidationIssueReason,
   ValidationIssueSummary,
 };
+
+/**
+ * @deprecated Use {@link HackshErrorSummaryKind} instead. `HackshErrorKind` on the printer
+ * entry point will be removed in the next breaking release; import `HackshErrorKind` from
+ * `hacksh` for the 9 `HackshError` detail kinds.
+ *
+ * @example
+ * ```ts
+ * // Before:
+ * // import type { HackshErrorKind } from "hacksh/printer";
+ * // After:
+ * import type { HackshErrorSummaryKind } from "hacksh/printer";
+ * ```
+ */
+export type HackshErrorKind = HackshErrorSummaryKind;
 
 export type PrintStream = "stdout" | "stderr";
 
