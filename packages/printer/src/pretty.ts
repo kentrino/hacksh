@@ -332,6 +332,37 @@ function formatDecorated(
     };
   }
   const mark = eventMark(event);
+  if (event.type === "log") {
+    const { scope, branch, message } = event.record;
+    const path = scope?.map((part) => part.name.replace(/[\r\n]/gu, " ")).join(" › ");
+    const prefix = path ? colorize(color, "gray", "[" + path + "] ") : "";
+    if (branch) {
+      if (branch.type === "group") return { lines: [], rawLines: [] };
+      const ascii = symbols === asciiSymbols;
+      const end = branch.type === "step-end" ? branch : undefined;
+      const icon = !end
+        ? ascii
+          ? ">"
+          : "→"
+        : end.success
+          ? symbols.marks.success
+          : ascii
+            ? "x"
+            : "✘";
+      const status = colorize(color, !end ? "cyan" : end.success ? "green" : "red", icon);
+      const duration = end ? " (" + (end.durationMs / 1000).toFixed(1) + "s)" : "";
+      return {
+        lines: [prefix + status + " " + message.replace(/[\r\n]/gu, " ") + duration],
+        rawLines: [message],
+      };
+    }
+    if (scope?.length) {
+      const rawLines = logLines({ ...event.record, category: [] });
+      const badge =
+        mark === "info" ? "" : colorize(color, markStyles[mark], symbols.marks[mark]) + " ";
+      return { rawLines, lines: rawLines.map((line, i) => prefix + (i === 0 ? badge : "") + line) };
+    }
+  }
   const lines = eventLines(event);
   const completed = activePrompt && event.type === "prompt" && event.prompt.status === "submitted";
   const firstPrefix =
@@ -808,6 +839,7 @@ export function createPrettyPrinter(options: PrettyPrinterInternalOptions = {}):
         printPrompt(event);
         return;
       }
+      if (event.type === "log" && event.record.branch?.type === "group") return;
       const rendered = render(event);
       const stream = eventStream(event) === "stdout" ? stdout : stderr;
       if (activePrompt && event.type === "error") {

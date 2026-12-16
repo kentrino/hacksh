@@ -65,6 +65,11 @@ export type LogProperties = Record<string, unknown>;
 
 /** A structured message emitted by a command's logger. */
 export interface LogRecord {
+  /** Ordered ancestors, also available when a level filter removed their start records. */
+  scope?: readonly { id: string; name: string }[];
+  branch?:
+    | { type: "group" | "step-start"; id: string }
+    | { type: "step-end"; id: string; success: boolean; durationMs: number };
   level: LogLevel;
   kind: LogKind;
   category: readonly string[];

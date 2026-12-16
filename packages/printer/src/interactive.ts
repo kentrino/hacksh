@@ -1,7 +1,7 @@
 import { createTheme } from "@hacksh/theme";
 import { render, type Instance } from "ink";
 import { createElement } from "react";
-import { ThemeProvider, RunView, reduceRun, type RunAction } from "@hacksh/ui";
+import { LogHistory, ThemeProvider, RunView, reduceRun, type RunAction } from "@hacksh/ui";
 import { createInkStdin, type MouseReportObserver } from "./ink-stdin.ts";
 import { promptFrame } from "./frames.ts";
 import { terminalBackground } from "./terminal-background.ts";
@@ -32,7 +32,8 @@ export function createInteractivePrinter(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): InteractivePrinter {
   const theme = createTheme({ background: terminalBackground(env) });
-  const logs: string[] = [];
+  const history = new LogHistory();
+  const logs = history.lines;
   let store = reduceRun(undefined, []);
   const actions: RunAction[] = [];
   const outputs: string[] = [];
@@ -51,13 +52,14 @@ export function createInteractivePrinter(
   function draw() {
     pending = undefined;
     if (finished || signal.aborted || terminal.owner) return;
-    store = reduceRun(store, actions);
+    store = reduceRun(store, actions, history);
     actions.length = 0;
     const screen = createElement(
       ThemeProvider,
       { theme },
       createElement(RunView, {
         store,
+        history,
         color,
         onInterrupt: () => process.kill(process.pid, "SIGINT"),
       }),
@@ -121,14 +123,14 @@ export function createInteractivePrinter(
         if (event.wait.end !== "vanish") {
           const title = (event.wait.failed ? "× " : "✓ ") + event.wait.message;
           actions.push({ type: "message", title, completed: !event.wait.failed });
-          logs.push(...title.split("\n"));
+          history.append(title.split("\n"));
         }
         return;
       }
-      const projection = projectRunEvent(event, { color, hideVerbose });
+      const projection = projectRunEvent(event, { color, hideVerbose }, history);
       for (const action of projection.actions) actions.push(action);
       if (projection.output !== undefined) outputs.push(projection.output);
-      for (const line of projection.logs) logs.push(line);
+
       if (projection.logs.length && active) return pretty.print(active);
       if (instance && !pending) pending = setTimeout(draw, 32);
     },

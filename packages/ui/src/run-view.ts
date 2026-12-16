@@ -1,3 +1,4 @@
+import type { LogHistory } from "./log-history.ts";
 import { useTheme } from "./theme.ts";
 import { Box, Text, useCursor, useInput, useStdin, useStdout, useWindowSize } from "ink";
 import { type ReactElement, createElement, useEffect, useEffectEvent, useState } from "react";
@@ -9,6 +10,7 @@ import { layout, railEnd, type Section, type Disclosure } from "./layout.ts";
 
 interface Props {
   store: RunStore;
+  history?: LogHistory;
   color: boolean;
   initialExpanded?: readonly number[];
   initialVerbose?: boolean;
@@ -166,17 +168,34 @@ function Activity({
   store,
   color,
   onInterrupt,
+  history,
   initialExpanded,
   initialVerbose = false,
 }: Props): ReactElement {
   const theme = useTheme();
   const { columns, rows } = useWindowSize();
   const width = Math.max(1, columns);
-  const [expanded, setExpanded] = useState<ReadonlySet<Disclosure>>(() => new Set(initialExpanded));
-  const [verbose, setVerbose] = useState(initialVerbose);
+  const [expanded, setExpanded] = useState<ReadonlySet<Disclosure>>(
+    () => history?.expanded ?? new Set(initialExpanded),
+  );
+  const [verbose, setVerbose] = useState(history?.verbose ?? initialVerbose);
   const [outputs, setOutputs] = useState(true);
   const [focus, setFocus] = useState<Section>("logs");
-  const [offset, setOffset] = useState(0);
+  const [, redraw] = useState(0);
+  const running = history?.running;
+  useEffect(() => {
+    if (!running) return;
+    const timer = setInterval(() => redraw((n) => n + 1), 100);
+    return () => clearInterval(timer);
+  }, [running]);
+  const view = history?.timeline ? "timeline" : "tree";
+  const [offset, setOffset] = useState(history?.offsets[view] ?? 0);
+  useEffect(() => {
+    if (!history) return;
+    history.expanded = expanded;
+    history.verbose = verbose;
+    if (focus === "logs") history.offsets[view] = offset;
+  }, [history, expanded, verbose, focus, view, offset]);
 
   const { lines, current } = layout(
     store,
@@ -187,6 +206,7 @@ function Activity({
     outputs,
     focus,
     offset,
+    history,
   );
   if (offset !== current.start) setOffset(current.start);
   function select(section: Section) {
@@ -199,9 +219,12 @@ function Activity({
     // The inline frame ends immediately above Ink's cursor. It may start
     // anywhere in the terminal and move up as the terminal scrolls.
     const top = cursor === undefined ? 1 : cursor - lines.length;
-    const target = lines[y - top]?.target;
+    const { target, branch } = lines[y - top] ?? {};
     if (target === "outputs") toggleOutputs();
-    else if (target !== undefined && target !== "logs") {
+    else if (branch) {
+      branch.collapsed = !branch.collapsed;
+      redraw((n) => n + 1);
+    } else if (target !== undefined && target !== "logs") {
       setExpanded((previous) => {
         const next = new Set(previous);
         if (!next.delete(target)) next.add(target);
@@ -254,7 +277,12 @@ function Activity({
 
   useInput((input, key) => {
     if (key.ctrl && input === "c") onInterrupt?.();
-    else if (input === "v") {
+    else if (input === "p" && history) {
+      history.timeline = !history.timeline;
+      setOffset(history.offsets[history.timeline ? "timeline" : "tree"]);
+      setFocus("logs");
+      redraw((n) => n + 1);
+    } else if (input === "v") {
       setVerbose((previous) => !previous);
       select("logs");
     } else if (input === "o") toggleOutputs();

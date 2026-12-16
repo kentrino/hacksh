@@ -1,4 +1,7 @@
+import type { Branch, LogHistory } from "./log-history.ts";
 interface LogDetails {
+  parent?: Branch;
+  branch?: Branch;
   readonly fields?: Readonly<Record<string, unknown>>;
   readonly details?: readonly string[];
 }
@@ -76,7 +79,11 @@ export interface RunStore {
 }
 
 // Reduce a whole frame at once so a burst of child output copies each history only once.
-export function reduceRun(previous: RunStore | undefined, actions: readonly RunAction[]): RunStore {
+export function reduceRun(
+  previous: RunStore | undefined,
+  actions: readonly RunAction[],
+  tree?: LogHistory,
+): RunStore {
   const entries = [...(previous?.entries ?? [])];
   const history = new Map(previous?.history);
   const verbose = [...(previous?.verbose ?? [])];
@@ -84,6 +91,10 @@ export function reduceRun(previous: RunStore | undefined, actions: readonly RunA
   const outputs = [...(previous?.outputs ?? [])];
   const changed = new Map<object, string[]>();
   let prompt = previous?.prompt;
+  function append(entry: RunStore["entries"][number]) {
+    tree?.add(entry.type === "message" ? entry.parent : undefined, entries.length);
+    entries.push(entry);
+  }
   for (const action of actions) {
     switch (action.type) {
       case "prompt":
@@ -91,6 +102,7 @@ export function reduceRun(previous: RunStore | undefined, actions: readonly RunA
         break;
       case "verbose": {
         const index = verbose.length;
+        tree?.add(action.parent, index, true);
         verbose.push(action);
         const position = entries.length;
         const last = verboseRanges.at(-1);
@@ -109,18 +121,18 @@ export function reduceRun(previous: RunStore | undefined, actions: readonly RunA
         outputs.push(action.text);
         break;
       case "message":
-        entries.push(action);
+        append(action);
         break;
       case "wait": {
         const index = entries.findLastIndex(
           (entry) => entry.type === "wait" && entry.id === action.id,
         );
-        if (index === -1) entries.push(action);
+        if (index === -1) append(action);
         else entries[index] = action;
         break;
       }
       case "command":
-        entries.push(action);
+        append(action);
         history.set(action.id, []);
         break;
       case "command-end": {
@@ -134,7 +146,7 @@ export function reduceRun(previous: RunStore | undefined, actions: readonly RunA
       case "line": {
         const { id, text } = action;
         if (!id || !history.has(id)) {
-          entries.push({ type: "line", text });
+          append({ type: "line", text });
           break;
         }
         let lines = changed.get(id);
