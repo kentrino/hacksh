@@ -1,0 +1,76 @@
+---
+title: 永続する group と処理単位の step でログをツリー表示する
+theme: terminal-output
+---
+
+# Problem
+
+複数の処理が並行すると、単発の `step` と後続のログの対応を追いにくい。同じサービスで繰り返す処理をまとめ、実行中の進捗と完了後の詳細を確認できるようにする。CI でも出力順を保ったまま処理を識別したい。
+
+# 外部設計
+
+```ts
+const api = log.group("API");
+const web = log.group("Web");
+
+await Promise.all([
+  api.step("Build", async () => {
+    api.info("Compiling");
+    await compileApi();
+  }),
+  web.step("Build", async () => {
+    web.info("Bundling");
+    await bundleWeb();
+  }),
+]);
+
+api.info("Ready");
+```
+
+- `group(name)` は親 logger の利用期間中、何度でも追記できる子 logger を返す。子の処理がすべて終わっても残る。自身の成否や所要時間は持たない。
+- `step(name, fn)` は呼び出しごとに新しい枝を開き、fn の完了で閉じる。await した子処理を含め、成功時は結果を返し、失敗時は同じ例外を再送出する。既存の `step(message, properties?)` は単発のまま維持する。
+- group と step はネストできる。コールバック内で同じ logger に出したログはその実行中の step に属する。並列の兄弟や別の group に混入せず、終了後の Ready は API 直下に出る。
+
+## Interactive
+
+実行中の step にスピナーと経過時間を表示する。完了時に成否と所要時間を表示し、成功した枝は折りたたみ、失敗した枝は祖先も含めて開く。利用者は完了後も詳細を再展開できる。
+
+```text
+▼ API
+  ├─ ▶ ✔ Build (1.5s)
+  └─ Ready
+▼ Web
+  └─ ▼ ✔ Build (1.1s)
+     └─ Bundling
+```
+
+## Plain
+
+開始・通常ログ・終了を発生順に一行ずつ追記する。全処理の完了を待たず、カーソル移動や行の上書きは行わない。色の設定と表示モードは独立させる。
+
+```text
+[API] → Build
+[API › Build] Compiling
+[Web] → Build
+[Web › Build] Bundling
+[Web] ✔ Build (1.1s)
+[API] ✔ Build (1.5s)
+[API] Ready
+```
+
+失敗時の終了行は `[API] ✘ Build (1.5s)` とする。
+
+# 設計候補と未決事項
+
+- 既存の category と独立した ID・親 ID で枝を識別し、開始・終了イベントとログから Ink、plain、JSONL で同じ階層を復元する。レベルによる絞り込みでも親子関係を壊さない。
+- 実行ごとの帰属には AsyncLocalStorage を検討する。コールバック引数でも子 logger を渡すか、終了後に遅れて届くログをどこに置くかを決める。
+- 同じ親で同名の group を再利用するか、同名の並列 step を plain でどう区別するかを決める。
+- 長時間残る group で端末の高さを超えたとき、再展開できる履歴と再描画範囲をどう分けるか検証する。成功時に警告を見落とさない表示も検討する。
+- 将来の logger 単体公開を見据え、ログの型と出力先の契約を logging 側に置く案を検討する。Ink の同梱は許容する。npm 公開自体は対象外。
+
+# 受け入れ条件
+
+- [ ] 上例で完了順を入れ替えても帰属が正しく、すべての step が閉じた後も group に追記できる。
+- [ ] 同一 group 内の同名並列 step、入れ子、例外、戻り値、既存の単発 step をテストする。
+- [ ] Ink で成功時の折りたたみ、再展開、失敗時の展開を確認する。狭い端末でも失敗箇所をたどれる。
+- [ ] plain で実行中からパス付きのログを読め、終了行は各 step に一度だけ出る。再描画用の制御文字を含まない。
