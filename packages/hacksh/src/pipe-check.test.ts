@@ -394,6 +394,89 @@ describe("checkPipe", () => {
     checkPipe(emitJson, readJson);
   });
 
+  it("accepts Zod branded primitives, objects, arrays, and nested branded values", async () => {
+    const UserId = z.string().brand<"UserId">();
+    const User = z.object({ id: UserId, name: z.string() }).brand<"User">();
+    const Ids = z.array(UserId).brand<"Ids">();
+    const Envelope = z.object({ user: User, ids: Ids });
+
+    const emitUser = definePipeCommand({
+      name: "emit-user",
+      output: pipe.json(User),
+      async run({ emit }) {
+        await emit({ id: "u1", name: "Ada" });
+      },
+    });
+    const receivedUsers: z.output<typeof User>[] = [];
+    const readUser = definePipeCommand({
+      name: "read-user",
+      input: pipe.json(User),
+      run({ input }) {
+        receivedUsers.push(input);
+      },
+    });
+    checkPipe(emitUser, readUser);
+    const userRun = await runPiped(emitUser, readUser);
+    expect(userRun.up.exitCode).toBe(0);
+    expect(userRun.down?.exitCode).toBe(0);
+    expect(receivedUsers).toEqual([{ id: "u1", name: "Ada" }]);
+
+    const emitIds = definePipeCommand({
+      name: "emit-ids",
+      output: pipe.json(Ids),
+      async run({ emit }) {
+        await emit(["u1", "u2"]);
+      },
+    });
+    const receivedIds: z.output<typeof Ids>[] = [];
+    const readIds = definePipeCommand({
+      name: "read-ids",
+      input: pipe.json(Ids),
+      run({ input }) {
+        receivedIds.push(input);
+      },
+    });
+    checkPipe(emitIds, readIds);
+    const idsRun = await runPiped(emitIds, readIds);
+    expect(idsRun.up.exitCode).toBe(0);
+    expect(idsRun.down?.exitCode).toBe(0);
+    expect(receivedIds).toEqual([["u1", "u2"]]);
+
+    const emitEnvelope = definePipeCommand({ output: pipe.json(Envelope), run() {} });
+    const readEnvelope = definePipeCommand({ input: pipe.json(Envelope), run() {} });
+    checkPipe(emitEnvelope, readEnvelope);
+
+    const BrandedBadObject = z.object({ at: z.date() }).brand<"Event">();
+    const emitBadBrandedObject = definePipeCommand({
+      output: pipe.json(BrandedBadObject),
+      run() {},
+    });
+    const readBadBrandedObject = definePipeCommand({
+      input: pipe.json(BrandedBadObject),
+      run() {},
+    });
+    // @ts-expect-error branded object still fails when a property is Date
+    checkPipe(emitBadBrandedObject, readBadBrandedObject);
+    expectTypeOf(checkPipe<typeof emitBadBrandedObject, typeof readBadBrandedObject>)
+      .parameter(1)
+      .toMatchTypeOf<Mismatch<"upstream output cannot be serialized as strict JSON">>();
+
+    const BrandedBadArray = z.array(z.date()).brand<"Dates">();
+    const emitBadBrandedArray = definePipeCommand({
+      output: pipe.json(BrandedBadArray),
+      run() {},
+    });
+    const readBadBrandedArray = definePipeCommand({
+      input: pipe.json(BrandedBadArray),
+      run() {},
+    });
+    // @ts-expect-error branded array still fails when elements are Date
+    checkPipe(emitBadBrandedArray, readBadBrandedArray);
+    expectTypeOf(checkPipe<typeof emitBadBrandedArray, typeof readBadBrandedArray>)
+      .parameter(1)
+      .toMatchTypeOf<Mismatch<"upstream output cannot be serialized as strict JSON">>();
+  });
+
   it("rejects nested unsendable types in objects, arrays, tuples, and records", async () => {
     const emitNestedDate = definePipeCommand({
       name: "emit-nested-date",
@@ -540,10 +623,27 @@ describe("checkPipe", () => {
   });
 
   it("rejects other strict-json unsendable types and keeps jsonLines -> json framing errors", async () => {
-    const emitUndefined = definePipeCommand({ output: pipe.json(z.undefined()), run() {} });
-    const readUndefined = definePipeCommand({ input: pipe.json(z.undefined()), run() {} });
+    const emitUndefined = definePipeCommand({
+      name: "emit-undefined",
+      output: pipe.json(z.undefined()),
+      async run({ emit }) {
+        await emit(undefined);
+      },
+    });
+    const readUndefined = definePipeCommand({
+      name: "read-undefined",
+      input: pipe.json(z.undefined()),
+      run() {},
+    });
     // @ts-expect-error top-level undefined is not strict JSON
     checkPipe(emitUndefined, readUndefined);
+    expectTypeOf(checkPipe<typeof emitUndefined, typeof readUndefined>)
+      .parameter(1)
+      .toMatchTypeOf<Mismatch<"upstream output cannot be serialized as strict JSON">>();
+    expect((await runPiped(emitUndefined, readUndefined)).up.error?.detail).toMatchObject({
+      kind: "pipe",
+      reason: "not-serializable",
+    });
 
     const emitOptionalTop = definePipeCommand({
       output: pipe.json(z.string().optional()),
@@ -570,6 +670,9 @@ describe("checkPipe", () => {
     });
     // @ts-expect-error undefined inside array is not strict JSON
     checkPipe(emitArrayUndefined, readArrayUndefined);
+    expectTypeOf(checkPipe<typeof emitArrayUndefined, typeof readArrayUndefined>)
+      .parameter(1)
+      .toMatchTypeOf<Mismatch<"upstream output cannot be serialized as strict JSON">>();
     expect((await runPiped(emitArrayUndefined, readArrayUndefined)).up.error?.detail).toMatchObject(
       {
         kind: "pipe",
@@ -577,10 +680,24 @@ describe("checkPipe", () => {
       },
     );
 
-    const emitSymbol = definePipeCommand({ output: pipe.json(z.symbol()), run() {} });
-    const readSymbol = definePipeCommand({ input: pipe.json(z.symbol()), run() {} });
+    const emitSymbol = definePipeCommand({
+      name: "emit-symbol",
+      output: pipe.json(z.symbol()),
+      async run({ emit }) {
+        await emit(Symbol("s"));
+      },
+    });
+    const readSymbol = definePipeCommand({
+      name: "read-symbol",
+      input: pipe.json(z.symbol()),
+      run() {},
+    });
     // @ts-expect-error symbol is not strict JSON
     checkPipe(emitSymbol, readSymbol);
+    expect((await runPiped(emitSymbol, readSymbol)).up.error?.detail).toMatchObject({
+      kind: "pipe",
+      reason: "not-serializable",
+    });
 
     const FnSchema = z.custom<() => void>((value) => typeof value === "function");
     const emitFn = definePipeCommand({ output: pipe.json(FnSchema), run() {} });
@@ -589,31 +706,112 @@ describe("checkPipe", () => {
     checkPipe(emitFn, readFn);
 
     const emitMap = definePipeCommand({
+      name: "emit-map",
       output: pipe.json(z.map(z.string(), z.number())),
-      run() {},
+      async run({ emit }) {
+        await emit(new Map([["a", 1]]));
+      },
     });
     const readMap = definePipeCommand({
+      name: "read-map",
       input: pipe.json(z.map(z.string(), z.number())),
       run() {},
     });
     // @ts-expect-error Map is not strict JSON
     checkPipe(emitMap, readMap);
+    expect((await runPiped(emitMap, readMap)).up.error?.detail).toMatchObject({
+      kind: "pipe",
+      reason: "not-serializable",
+    });
 
-    const emitSet = definePipeCommand({ output: pipe.json(z.set(z.string())), run() {} });
-    const readSet = definePipeCommand({ input: pipe.json(z.set(z.string())), run() {} });
+    const emitSet = definePipeCommand({
+      name: "emit-set",
+      output: pipe.json(z.set(z.string())),
+      async run({ emit }) {
+        await emit(new Set(["a"]));
+      },
+    });
+    const readSet = definePipeCommand({
+      name: "read-set",
+      input: pipe.json(z.set(z.string())),
+      run() {},
+    });
     // @ts-expect-error Set is not strict JSON
     checkPipe(emitSet, readSet);
+    expect((await runPiped(emitSet, readSet)).up.error?.detail).toMatchObject({
+      kind: "pipe",
+      reason: "not-serializable",
+    });
+
+    const RegExpSchema = z.instanceof(RegExp);
+    const emitRegExp = definePipeCommand({
+      name: "emit-regexp",
+      output: pipe.json(RegExpSchema),
+      async run({ emit }) {
+        await emit(/abc/);
+      },
+    });
+    const readRegExp = definePipeCommand({
+      name: "read-regexp",
+      input: pipe.json(RegExpSchema),
+      run() {},
+    });
+    // @ts-expect-error RegExp is not strict JSON
+    checkPipe(emitRegExp, readRegExp);
+    expect((await runPiped(emitRegExp, readRegExp)).up.error?.detail).toMatchObject({
+      kind: "pipe",
+      reason: "not-serializable",
+    });
 
     const ToJsonSchema = z.object({ toJSON: z.string() });
-    const emitToJson = definePipeCommand({ output: pipe.json(ToJsonSchema), run() {} });
-    const readToJson = definePipeCommand({ input: pipe.json(ToJsonSchema), run() {} });
+    const emitToJson = definePipeCommand({
+      name: "emit-tojson",
+      output: pipe.json(ToJsonSchema),
+      async run({ emit }) {
+        await emit({ toJSON: "nope" });
+      },
+    });
+    const readToJson = definePipeCommand({
+      name: "read-tojson",
+      input: pipe.json(ToJsonSchema),
+      run() {},
+    });
     // @ts-expect-error objects with a toJSON key are rejected by strict-json
     checkPipe(emitToJson, readToJson);
+    expect((await runPiped(emitToJson, readToJson)).up.error?.detail).toMatchObject({
+      kind: "pipe",
+      reason: "not-serializable",
+    });
+
+    const symKey = Symbol("k");
+    const SymbolKeySchema = z.custom<{ [symKey]: number }>(
+      (value) => typeof value === "object" && value !== null && symKey in value,
+    );
+    const emitSymbolKey = definePipeCommand({ output: pipe.json(SymbolKeySchema), run() {} });
+    const readSymbolKey = definePipeCommand({ input: pipe.json(SymbolKeySchema), run() {} });
+    // @ts-expect-error objects with non-brand symbol keys are rejected by strict-json
+    checkPipe(emitSymbolKey, readSymbolKey);
 
     const emitUnknown = definePipeCommand({ output: pipe.json(z.unknown()), run() {} });
     const readUnknown = definePipeCommand({ input: pipe.json(z.unknown()), run() {} });
     // @ts-expect-error unknown is not guaranteed to be strict JSON
     checkPipe(emitUnknown, readUnknown);
+
+    const emitAny = definePipeCommand({ output: pipe.json(z.any()), run() {} });
+    const readAny = definePipeCommand({ input: pipe.json(z.any()), run() {} });
+    // @ts-expect-error any is not guaranteed to be strict JSON
+    checkPipe(emitAny, readAny);
+
+    const emitLoose = definePipeCommand({
+      output: pipe.json(z.looseObject({ name: z.string() })),
+      run() {},
+    });
+    const readLoose = definePipeCommand({
+      input: pipe.json(z.looseObject({ name: z.string() })),
+      run() {},
+    });
+    // @ts-expect-error looseObject allows unknown extra keys that may not be strict JSON
+    checkPipe(emitLoose, readLoose);
 
     const emitLinesIso = definePipeCommand({
       output: pipe.jsonLines(z.date().transform((value) => value.toISOString())),

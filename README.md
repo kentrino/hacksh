@@ -1187,19 +1187,39 @@ checkPipe(onlyPublic, publish);
 checkPipe(publish, onlyPublic);
 ```
 
-A pair fits when the upstream schema's `z.output` type is assignable to the downstream schema's
-`z.input` type and the framing matches: `json` can feed `json` or `jsonLines`, and `jsonLines` can
-feed only `jsonLines`. These are type errors:
+A pair fits when the framing matches (`json` can feed `json` or `jsonLines`, and `jsonLines` can
+feed only `jsonLines`), the upstream schema's `z.output` type is provably serializable as strict
+JSON, and that `z.output` type is assignable to the downstream schema's `z.input` type. These are
+type errors:
 
 - a required downstream key that the upstream lacks or declares as optional
 - a key or value of a different type
+- an upstream output type that cannot be proven serializable as strict JSON (`Date`, `bigint`,
+  `symbol`, `function`, top-level or array-element `undefined`, `Map`, `Set`, `RegExp`, objects
+  with `toJSON` or non-brand symbol keys, `any`, `unknown`, `z.looseObject(...)`, or a union or
+  nested field containing any of them)
 - `jsonLines` output into `json` input
 - an upstream without `output`, or a downstream without `input`
 - a command made by `defineCommand`, or a pipe command widened to `CommandDef`
 
-Extra upstream keys and missing downstream keys that are `optional` or have a `default` are
-accepted. As everywhere in TypeScript, an object that shares no key with a type whose keys are all
-optional is not assignable to it.
+Convert non-JSON values explicitly on the upstream schema or narrow open payloads to `z.json()`
+before piping:
+
+```ts
+// Before: z.date() -> z.date() (rejected by checkPipe and strict JSON serialization)
+const emitAt = definePipeCommand({
+  output: pipe.json(z.date().transform((value) => value.toISOString())),
+  async run({ emit }) {
+    await emit(new Date());
+  },
+});
+const readAt = definePipeCommand({ input: pipe.json(z.string()), run() {} });
+checkPipe(emitAt, readAt);
+```
+
+Extra upstream keys, Zod `.brand()` schemas, and missing downstream keys that are `optional` or
+have a `default` are accepted. As everywhere in TypeScript, an object that shares no key with a
+type whose keys are all optional is not assignable to it.
 
 The check sees only types. These mismatches appear when the pipe runs, where `input` and `emit`
 still validate every value:
@@ -1208,7 +1228,9 @@ still validate every value:
 - extra keys sent to a `z.strictObject`
 - input of `z.coerce` schemas, which is typed as `unknown`
 - a `pipe.json(S, { empty: true })` output that sends nothing
-- values JSON cannot represent, such as `Date` and `bigint`
+- runtime-only strict-JSON failures such as `NaN`, `Infinity`, circular references, sparse arrays,
+  getters, class instances structurally identical to plain objects, and structures nested deeper
+  than 16 levels
 
 ## Output
 

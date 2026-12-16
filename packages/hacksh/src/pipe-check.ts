@@ -1,8 +1,6 @@
-import type { input, output } from "zod/v4/core";
+import type { $brand, input, output } from "zod/v4/core";
 import type { AnyCommandDef } from "./command.ts";
 import type { PipeEnd, PipeEnds } from "./pipe.ts";
-
-type StrictJsonError = { error: "upstream output cannot be serialized as strict JSON" };
 
 type ExactEqual<A, B> =
   (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
@@ -24,39 +22,39 @@ type ExplicitKeys<T> = {
 };
 
 type StrictJsonMismatch<T, Seen extends readonly unknown[] = []> = 0 extends 1 & T
-  ? StrictJsonError
+  ? true
   : [T] extends [never]
     ? never
     : T extends string | number | boolean | null
       ? never
       : T extends (...args: never[]) => unknown
-        ? StrictJsonError
+        ? true
         : T extends abstract new (...args: never[]) => unknown
-          ? StrictJsonError
+          ? true
           : Seen["length"] extends 16
             ? never
             : T extends readonly unknown[]
               ? InSeen<T, Seen> extends true
                 ? never
-                : [Exclude<keyof T, keyof unknown[] | `${number}`>] extends [never]
+                : [Exclude<keyof T, keyof unknown[] | `${number}` | typeof $brand>] extends [never]
                   ? StrictJsonMismatch<T[number], [...Seen, T]>
-                  : StrictJsonError
+                  : true
               : T extends object
                 ? ExactEqual<T, object> extends true
-                  ? StrictJsonError
+                  ? true
                   : InSeen<T, Seen> extends true
                     ? never
                     : "toJSON" extends keyof ExplicitKeys<T>
-                      ? StrictJsonError
-                      : [Extract<keyof T, symbol>] extends [never]
+                      ? true
+                      : [Extract<Exclude<keyof T, typeof $brand>, symbol>] extends [never]
                         ? {
-                            [K in keyof T]-?: StrictJsonMismatch<
+                            [K in Exclude<keyof T, typeof $brand>]-?: StrictJsonMismatch<
                               Exclude<T[K], undefined>,
                               [...Seen, T]
                             >;
-                          }[keyof T]
-                        : StrictJsonError
-                : StrictJsonError;
+                          }[Exclude<keyof T, typeof $brand>]
+                        : true
+                : true;
 
 type EndMismatch<Out, In> = Out extends PipeEnd
   ? In extends PipeEnd
@@ -66,7 +64,7 @@ type EndMismatch<Out, In> = Out extends PipeEnd
         ? [output<Out["schema"]>] extends [input<In["schema"]>]
           ? never
           : { error: "upstream output is not assignable to downstream input" }
-        : StrictJsonMismatch<output<Out["schema"]>>
+        : { error: "upstream output cannot be serialized as strict JSON" }
     : { error: "downstream command declares no input" }
   : { error: "upstream command declares no output" };
 
@@ -88,15 +86,19 @@ type PipeMismatch<Up, Down> = [CommandMismatch<Up, Down>] extends [never]
  * wire serializability, and record type. A pair that does not fit is a type error on
  * `downstream`. Nothing happens at runtime.
  *
- * Upstream output types that `stringifyStrictJson` always rejects (`Date`, `bigint`,
- * `symbol`, `function`, top-level or array-element `undefined`, objects with `toJSON`
- * or symbol keys, `Map`, `Set`, `RegExp`, etc. — including nested in arrays/objects or
- * as part of a union) fail the check. Convert such values explicitly on the upstream
- * schema before piping, for example:
+ * Upstream output types that cannot be proven serializable as strict JSON (`Date`,
+ * `bigint`, `symbol`, `function`, top-level or array-element `undefined`, objects with
+ * `toJSON` or non-brand symbol keys, `Map`, `Set`, `RegExp`, `any`, `unknown`, bare
+ * `object`, `z.looseObject(...)`, etc. — including nested in arrays/objects or as part
+ * of a union) fail the check. Convert non-JSON values explicitly on the upstream schema
+ * or narrow open types to `z.json()` before piping, for example:
  *
  * ```ts
  * // Before: z.date() -> z.date() (rejected at compile time and runtime)
  * // After:  z.date().transform((d) => d.toISOString()) -> z.string()
+ * //
+ * // Before: z.unknown() -> z.unknown()
+ * // After:  z.json() -> z.json()
  * ```
  *
  * Runtime-only properties cannot be verified at compile time and are still checked by
@@ -105,6 +107,7 @@ type PipeMismatch<Up, Down> = [CommandMismatch<Up, Down>] extends [never]
  * - circular references, sparse arrays, getters/accessor properties
  * - class instances or `Array` subclasses that are structurally identical to plain
  *   objects or arrays, and non-plain prototypes
+ * - structures nested deeper than 16 levels
  * - Zod value constraints (`.min()`, `.refine()`, `z.strictObject()`), coercion,
  *   arbitrary transforms, and `{ empty: true }`
  */
