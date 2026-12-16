@@ -41,4 +41,4 @@ runCommand は run の戻り値を返すが、runMain はその値を出力し�
 - `src/printer.ts`
 - `src/pretty.ts`
 - `docs/themes/terminal-output.md`
-- `docs/issues/open/0033-public-compatibility/issue.md`
+- `docs/issues/closed/0033-public-compatibility/issue.md`

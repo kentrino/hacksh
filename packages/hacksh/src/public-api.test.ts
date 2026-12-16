@@ -6,12 +6,16 @@ import {
   checkPipe,
   defineCommand,
   definePipeCommand,
+  describeCommandTree,
   getContext,
   pipe,
   runCommand,
   runMain,
+  summarizeUsage,
   withContext,
   HackshError,
+  type CommandTreeNode,
+  type ExitCodeCategory,
   type HackshContext,
   parseArgs,
   renderUsage,
@@ -19,6 +23,8 @@ import {
   type ErrorDetailOf,
   type HackshErrorDetail,
   type HackshErrorKind as DetailHackshErrorKind,
+  type UsageSummary,
+  type ValidationIssueReason,
   type Exec,
   type ExecCommand,
   type ExecFailure,
@@ -1317,5 +1323,110 @@ describe("public context API", () => {
     // @ts-expect-error internal store helpers are not exported on hacksh/context
     type InternalHelper = typeof import("./context.ts").runWithInvocationContext;
     expectTypeOf<InternalHelper>().toBeAny();
+  });
+});
+
+describe("public compatibility contracts", () => {
+  it("pins public union discriminants and omits schemaVersion from structured contracts", () => {
+    expectTypeOf<PrintEvent["type"]>().toEqualTypeOf<
+      "usage" | "version" | "error" | "log" | "prompt" | "wait" | "output" | "exec" | "exec-output"
+    >();
+    expectTypeOf<DetailHackshErrorKind>().toEqualTypeOf<
+      "error" | "usage" | "validation" | "config" | "exec" | "exit" | "prompt" | "stdin" | "pipe"
+    >();
+    expectTypeOf<HackshErrorSummaryKind>().toEqualTypeOf<
+      | "error"
+      | "usage"
+      | "validation"
+      | "config"
+      | "exec"
+      | "exit"
+      | "prompt"
+      | "stdin"
+      | "pipe"
+      | "thrown"
+      | "unexpected"
+    >();
+    expectTypeOf<ValidationIssueReason>().toEqualTypeOf<
+      | "missing-value"
+      | "unexpected-value"
+      | "invalid-boolean"
+      | "unexpected-argument"
+      | "missing-argument"
+      | "invalid-value"
+      | "invalid-json"
+      | "duplicate-option"
+    >();
+    expectTypeOf<ExitCodeCategory>().toEqualTypeOf<
+      "usage" | "stdin" | "pipe" | "error" | "unexpected"
+    >();
+
+    expectTypeOf<Extract<keyof PrintEvent, "schemaVersion">>().toEqualTypeOf<never>();
+    expectTypeOf<Extract<keyof UsageSummary, "schemaVersion">>().toEqualTypeOf<never>();
+    expectTypeOf<Extract<keyof CommandTreeNode, "schemaVersion">>().toEqualTypeOf<never>();
+    expectTypeOf<Extract<keyof LogRecord, "schemaVersion">>().toEqualTypeOf<never>();
+  });
+
+  it("preserves exit codes and schema-free structured events without schemaVersion", async () => {
+    const cli = defineCommand({
+      name: "compat-cli",
+      version: "1.2.3",
+      args: z.object({
+        flag: z.boolean().default(false),
+        count: z.coerce.number().int().optional(),
+      }),
+      subCommands: {
+        fail: defineCommand({
+          run() {
+            throw new HackshError("domain failure");
+          },
+        }),
+        exit: defineCommand({
+          run() {
+            throw new HackshError("custom exit", { kind: "exit", exitCode: 7 });
+          },
+        }),
+      },
+      run({ args, logger, output }) {
+        logger.info("Running with {flag}", { flag: args.flag });
+        output.json({ flag: args.flag, count: args.count ?? null });
+      },
+    });
+
+    const ok = await runTestCommand(cli, ["--flag", "--count", "2"]);
+    expect(ok.exitCode).toBe(0);
+    for (const event of ok.events) {
+      expect("schemaVersion" in event).toBe(false);
+    }
+    const logEvent = ok.events.find((event) => event.type === "log");
+    expect(logEvent?.type).toBe("log");
+    expect(logEvent && "schemaVersion" in logEvent.record).toBe(false);
+    const jsonEvent = ok.events.find((event) => event.type === "output" && event.kind === "json");
+    expect(jsonEvent).toEqual({
+      type: "output",
+      kind: "json",
+      data: { flag: true, count: 2 },
+    });
+
+    const usageSummary = summarizeUsage(cli);
+    expect("schemaVersion" in usageSummary).toBe(false);
+    const tree = describeCommandTree(cli);
+    expect("schemaVersion" in tree).toBe(false);
+
+    const invalid = await runTestCommand(cli, ["--count", "nope"]);
+    expect(invalid.exitCode).toBe(2);
+    expect(invalid.error?.detail.kind).toBe("validation");
+
+    const unknown = await runTestCommand(cli, ["missing-subcommand"]);
+    expect(unknown.exitCode).toBe(2);
+    expect(unknown.error?.detail.kind).toBe("usage");
+
+    const domain = await runTestCommand(cli, ["fail"]);
+    expect(domain.exitCode).toBe(1);
+    expect(domain.error?.detail.kind).toBe("error");
+
+    const customExit = await runTestCommand(cli, ["exit"]);
+    expect(customExit.exitCode).toBe(7);
+    expect(customExit.error?.detail.kind).toBe("exit");
   });
 });

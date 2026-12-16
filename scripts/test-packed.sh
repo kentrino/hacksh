@@ -57,12 +57,25 @@ if grep -r -n --include='*.js' --exclude='interactive-*.js' -E "(from|import|req
 fi
 pnpm exec tsc --noEmit
 pnpm test
-# Verify packed HackshError narrowing, shared constructor identity, and shared execution context across entry points.
+# Verify packed HackshError narrowing, shared constructor identity, shared execution context,
+# argument parsing, exit codes, and structured event contracts across entry points.
 node --input-type=module -e '
   import assert from "node:assert/strict";
-  import { defineCommand, getContext as getMainContext, HackshError, runCommand, withContext } from "hacksh";
+  import { z } from "zod";
+  import * as mini from "zod/mini";
+  import {
+    defineCommand,
+    describeCommandTree,
+    explainCommand,
+    getContext as getMainContext,
+    HackshError,
+    parseArgs,
+    runCommand,
+    summarizeUsage,
+    withContext,
+  } from "hacksh";
   import * as contextEntry from "hacksh/context";
-  import { createPrettyPrinter } from "hacksh/printer";
+  import { createPrettyPrinter, eventStream } from "hacksh/printer";
   import { runTestCommand } from "hacksh/testing";
 
   const { getContext: getSubpathContext } = contextEntry;
@@ -70,15 +83,112 @@ node --input-type=module -e '
 
   const cli = defineCommand({
     name: "packed-check",
+    version: "1.0.0",
+    args: z.object({
+      dryRun: z.boolean().default(false),
+    }),
     subCommands: {
-      ok: defineCommand({ run: () => 0 }),
+      ok: defineCommand({
+        args: z.object({
+          positionals: z.tuple([z.string().meta({ title: "TARGET" })]),
+          retries: z.coerce.number().int().default(1),
+        }),
+        run({ args, rootArgs, logger, output, rawArgs }) {
+          logger.info("Target {target}", { target: args.positionals[0] });
+          output.json({
+            target: args.positionals[0],
+            retries: args.retries,
+            dryRun: rootArgs.dryRun,
+            passthrough: rawArgs.passthrough,
+          });
+        },
+      }),
+      fail: defineCommand({
+        run() {
+          throw new HackshError("boom");
+        },
+      }),
     },
   });
+
+  // Machine-readable summaries and trees omit schemaVersion.
+  const summary = summarizeUsage(cli);
+  assert.equal("schemaVersion" in summary, false);
+  const tree = describeCommandTree(cli);
+  assert.equal("schemaVersion" in tree, false);
+  assert.equal(tree.name, "packed-check");
+
+  // Standalone parseArgs contract: kebab-case, negation, env precedence, passthrough, and zod/mini.
+  const parsedArgs = await parseArgs(
+    cli,
+    ["--no-dry-run", "--", "--extra"],
+    { env: { PACKED_CHECK_DRY_RUN: "true" } },
+  );
+  assert.deepEqual(parsedArgs.args, { dryRun: false });
+  assert.deepEqual(parsedArgs.rawArgs.passthrough, ["--extra"]);
+
+  const miniCmd = defineCommand({
+    name: "mini-check",
+    args: mini.object({ count: mini.coerce.number() }),
+    run: () => 0,
+  });
+  const miniParsed = await parseArgs(miniCmd, ["--count", "4"]);
+  assert.deepEqual(miniParsed.args, { count: 4 });
+
+  // Structured usage, validation, and domain error contracts + exit codes.
+  const missingCmd = await runTestCommand(cli, []);
+  assert.equal(missingCmd.exitCode, 2);
+  assert.ok(missingCmd.error instanceof HackshError);
+  assert.equal(missingCmd.error.detail.kind, "usage");
+  assert.equal(missingCmd.error.detail.reason, "missing-command");
+
   const missing = await runTestCommand(cli, ["unknown"]);
   assert.equal(missing.exitCode, 2);
   assert.ok(missing.error instanceof HackshError, "testing entry point shares HackshError");
   assert.equal(missing.error.detail.kind, "usage");
   assert.equal(missing.error.detail.reason, "unknown-command");
+
+  const invalid = await runTestCommand(cli, ["ok", "prod", "--retries", "abc"]);
+  assert.equal(invalid.exitCode, 2);
+  assert.ok(invalid.error instanceof HackshError);
+  assert.equal(invalid.error.detail.kind, "validation");
+  assert.equal(invalid.error.detail.issues[0]?.reason, "invalid-value");
+  assert.equal(invalid.error.detail.issues[0]?.option, "retries");
+  const errEvent = invalid.events.find((e) => e.type === "error");
+  assert.equal(errEvent?.error.kind, "validation");
+  assert.equal(eventStream(errEvent), "stderr");
+
+  const domainFail = await runTestCommand(cli, ["fail"]);
+  assert.equal(domainFail.exitCode, 1);
+  assert.equal(domainFail.error?.detail.kind, "error");
+
+  // Structured events, stream routing, and no schemaVersion on events or logs.
+  const okRun = await runTestCommand(cli, ["--dry-run", "ok", "prod", "--", "raw"]);
+  assert.equal(okRun.exitCode, 0);
+  for (const event of okRun.events) {
+    assert.equal("schemaVersion" in event, false);
+  }
+  const logEvent = okRun.events.find((e) => e.type === "log");
+  assert.equal(eventStream(logEvent), "stderr");
+  assert.equal("schemaVersion" in logEvent.record, false);
+  assert.deepEqual(logEvent.record.category, ["packed-check", "ok"]);
+  const outputEvent = okRun.events.find((e) => e.type === "output" && e.kind === "json");
+  assert.equal(eventStream(outputEvent), "stdout");
+  assert.deepEqual(outputEvent.data, {
+    target: "prod",
+    retries: 1,
+    dryRun: true,
+    passthrough: ["raw"],
+  });
+
+  const versionRun = await runTestCommand(cli, ["--version"]);
+  assert.equal(versionRun.exitCode, 0);
+  const versionEvent = versionRun.events.find((e) => e.type === "version");
+  assert.equal(versionEvent?.version, "1.0.0");
+  assert.equal(eventStream(versionEvent), "stdout");
+
+  const explanation = await explainCommand(cli, ["ok", "prod"], { env: {} });
+  assert.equal(explanation.ok, true);
 
   let sharedInsideRun = false;
   let sharedInsideWith = false;
