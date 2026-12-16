@@ -1136,6 +1136,48 @@ describe("password prompt", () => {
     },
   );
 
+  it.each([
+    ["cancel", "\u0003", "cancelled"],
+    ["Ctrl-D", "\u0004", "eof"],
+  ] as const)(
+    "drains trailing paste bytes after %s before the next prompt",
+    async (_label, terminator, expectedReason) => {
+      const input = new TestInput();
+      const events: PrintEvent[] = [];
+      const { printer, waitForActive } = promptWatcher(events);
+      let nextValue = "";
+      const command = defineCommand({
+        name: "command",
+        async run({ prompt }) {
+          await expect(prompt.password({ message: "API token" })).rejects.toMatchObject({
+            detail: { kind: "prompt", reason: expectedReason, prompt: { kind: "password" } },
+          });
+          nextValue = await prompt.text({ message: "Next" });
+        },
+      });
+
+      const result = runCommand(command, [], {
+        stdin: input,
+        stderr: terminalOutput,
+        printer,
+        env: {},
+      });
+      await waitForActive("API token");
+      input.write(`SECRET-A${terminator}TRAIL-1`);
+      await turn();
+      input.write("TRAIL-2");
+      await waitForActive("Next");
+      input.write("clean\r");
+
+      await result;
+      expect(nextValue).toBe("clean");
+      const serialized = JSON.stringify(events);
+      expect(serialized).not.toContain("SECRET-A");
+      expect(serialized).not.toContain("TRAIL-1");
+      expect(serialized).not.toContain("TRAIL-2");
+    },
+  );
+
   it("handles cancel, eof, abort, overlapping, non-interactive, and invalid options without leaking secret", async () => {
     const secret = "top-secret-999";
 

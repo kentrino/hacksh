@@ -368,9 +368,6 @@ export class PromptController implements Prompter {
             completion?.();
             return;
           }
-          clearTimeout(escapeTimer);
-          keypressInput.removeListener("keypress", onKeypress);
-          keypressInput.destroy();
           let drainDone = false;
           let quietTimer: NodeJS.Timeout | undefined;
           const finishDrain = (): void => {
@@ -398,11 +395,7 @@ export class PromptController implements Prompter {
           input.on("close", finishDrain as (...args: never[]) => void);
           input.on("error", finishDrain as (...args: never[]) => void);
           this.#signal.addEventListener("abort", finishDrain, { once: true });
-          input.removeListener("data", onData as (...args: never[]) => void);
-          input.removeListener("end", onEnd as (...args: never[]) => void);
-          input.removeListener("close", onEnd as (...args: never[]) => void);
-          input.removeListener("error", onError as (...args: never[]) => void);
-          this.#signal.removeEventListener("abort", onAbort);
+          cleanup();
           resetQuiet();
         };
         const finish = (action: () => void, drainTrailing = false): void => {
