@@ -6,10 +6,28 @@ import { ThemeProvider, reduceRun, RunView, type RunAction } from "./index.ts";
 
 const state = process.argv[2];
 function actions(): RunAction[] {
-  if (state === "sections")
+  if (state === "sections") {
+    const cmdId = {};
     return [
-      { type: "verbose", text: "debug log" },
+      { type: "message", title: "Start" },
+      { type: "verbose", text: "early trace" },
+      { type: "command", id: cmdId, name: "node", invocation: "$ node run.mjs" },
+      { type: "line", id: cmdId, text: "cmd line 1" },
+      { type: "line", id: cmdId, text: "cmd line 2" },
+      { type: "message", title: "Done" },
+      { type: "verbose", text: "tail trace 1" },
+      { type: "verbose", text: "tail trace 2" },
       { type: "output", text: '{\n  "value": 42\n}\n' },
+    ];
+  }
+  if (state === "verbose-scroll")
+    return [
+      ...Array.from({ length: 12 }, (_, i) => ({
+        type: "verbose" as const,
+        text: "trace " + i,
+      })),
+      { type: "message", title: "final log" },
+      { type: "output", text: Array.from({ length: 8 }, (_, i) => "out " + i).join("\n") + "\n" },
     ];
   if (state === "history")
     return [

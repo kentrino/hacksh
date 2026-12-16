@@ -1449,7 +1449,7 @@ blanket-wrap unknown exceptions in `HackshError`: doing so would hide that disti
 Interactive non-pipe commands using the default printer with all three process streams
 connected to a terminal show an inline Ink run view below the command. Logs wrap to the
 terminal width. Click a log message to inspect its details. Objects and arrays with
-children can be expanded independently, including in Verbose. Click a command to
+children can be expanded independently, including in inline verbose logs. Click a command to
 expand its latest line into up to five recent lines. The invocation stays muted
 and printed child output has a gray background when color is enabled.
 
@@ -1458,11 +1458,12 @@ actual background as `#RRGGBB`. This adjusts the interactive colors without chan
 the terminal background. Without an override, the printer assumes white for
 `COLORFGBG` background indices 7 and 15 and a dark background otherwise.
 
-- Click **Verbose** or press **v** to reveal debug and trace lines. An explicit log level
+- Press **v** to toggle full inline history of debug and trace lines. In normal mode, only the
+  latest verbose line appears inline until the next regular log arrives. An explicit log level
   puts the matching records in the main log instead.
 - Click **Outputs** or press **o** to hide or show the results. The count tracks stdout
   events, including partial writes. The panel starts open.
-- Press **Tab** to cycle between the log and open panels. Scroll with the arrow keys or Page Up and Page Down. Press End to return to the
+- Press **Tab** to switch focus between the log and **Outputs** when open. Scroll with the arrow keys or Page Up and Page Down. Press End to return to the
   latest lines.
 
 When the command succeeds, the view clears its own lines and writes the stdout results. Warnings and error logs are transient too.

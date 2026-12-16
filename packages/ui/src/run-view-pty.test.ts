@@ -19,7 +19,13 @@ function openView(state: string, cols = 72, rows = 24) {
     const column = lines[index]!.indexOf(token);
     return terminal.buffer.active.getLine(index)?.getCell(column)?.getFgColor();
   }
-  return { ...view, cols, foreground };
+  function background(label: string, token: string) {
+    const lines = screen().split("\n");
+    const index = lines.findIndex((line) => line.includes(label));
+    const column = lines[index]!.indexOf(token);
+    return terminal.buffer.active.getLine(index)?.getCell(column)?.getBgColor();
+  }
+  return { ...view, cols, foreground, background };
 }
 
 it("colors nested fields and rails as branches open and close", async () => {
@@ -92,17 +98,71 @@ it("highlights the selected confirmation key", async () => {
   expect(foreground("(Y)es", "N")).toBe(rgb("strongGreen"));
 });
 
-it("opens and closes both sections with mouse and keyboard", async () => {
-  const view = openView("sections", 36, 12);
+it("renders inline verbose with surface background, toggles with v, and keeps command and Outputs interactive", async () => {
+  const view = openView("sections", 44, 16);
+  await view.waitFor("tail trace 2");
   await view.waitFor('"value": 42');
-  await view.click("Verbose");
-  await view.waitFor("debug log");
+  expect(view.screen()).not.toContain("Verbose");
+  expect(view.screen()).not.toContain("early trace");
+  expect(view.screen()).not.toContain("tail trace 1");
+  expect(view.screen()).toContain("cmd line 2");
+  expect(view.background("tail trace 2", "tail")).toBe(rgb("surface"));
+  expect(view.background("cmd line 2", "cmd")).toBe(rgb("surface"));
+
+  // Check 3-space indent has default background on inline verbose row.
+  const tailIdx = view
+    .screen()
+    .split("\n")
+    .findIndex((line) => line.includes("tail trace 2"));
+  expect(view.terminal.buffer.active.getLine(tailIdx)?.getCell(0)?.isBgDefault()).toBeTruthy();
+
+  // Expand command output via click while inline verbose is present.
+  await view.click("▸ Running node");
+  await view.waitFor("cmd line 1");
+
+  // Toggle full inline verbose history with v.
+  view.send("v");
+  await view.waitFor("early trace");
+  await view.waitFor("tail trace 1");
+  expect(view.background("early trace", "early")).toBe(rgb("surface"));
+  expect(view.background("tail trace 1", "tail")).toBe(rgb("surface"));
+
+  // Toggle back to normal mode: earlier verbose disappears, trailing latest remains.
+  view.send("v");
+  await expect.poll(view.screen).not.toContain("early trace");
+  await expect.poll(view.screen).not.toContain("tail trace 1");
+  expect(view.screen()).toContain("tail trace 2");
+
+  // Click Outputs header and use o key to collapse/expand Outputs.
   await view.click("Outputs");
   await expect.poll(view.screen).not.toContain('"value": 42');
-  view.send("v");
-  await expect.poll(view.screen).not.toContain("debug log");
   view.send("o");
   await view.waitFor('"value": 42');
+});
+
+it("scrolls expanded inline verbose on a short screen and cycles focus with Tab between logs and Outputs", async () => {
+  const view = openView("verbose-scroll", 36, 10);
+  await view.waitFor("final log");
+  await view.waitFor("out 7");
+  expect(view.screen()).not.toContain("trace 0");
+
+  // Expand inline verbose and scroll up in logs.
+  view.send("v");
+  await view.waitFor("trace 11");
+  view.send(key.pageUp);
+  await expect.poll(view.screen).not.toContain("final log");
+  await expect.poll(view.screen).toMatch(/trace [0-9]/u);
+
+  // Pressing Tab switches focus to Outputs so PageUp scrolls Outputs.
+  view.send("\t");
+  view.send(key.pageUp);
+  await expect.poll(view.screen).toContain("out 2");
+  await expect.poll(view.screen).not.toContain("out 7");
+
+  // Pressing v toggles verbose mode and returns focus to bottom of main log.
+  view.send("v");
+  await view.waitFor("final log");
+  await expect.poll(view.screen).not.toContain("trace 11");
 });
 
 it("rewraps wide text on resize and pages into older logs", async () => {
