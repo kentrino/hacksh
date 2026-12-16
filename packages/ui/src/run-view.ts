@@ -130,6 +130,29 @@ function PromptView({
         choice.selected ? theme.strongGreen : undefined,
         rail,
       );
+      if (choice.selected && prompt.detailsOpen && choice.details?.length) {
+        const blockWidth = Math.max(...choice.details.map((line) => stringWidth(line)));
+        for (const detailLine of choice.details) {
+          const padded =
+            " " + detailLine + " ".repeat(Math.max(0, blockWidth - stringWidth(detailLine))) + " ";
+          rows.push(
+            createElement(
+              Text,
+              { key: rows.length, wrap: "hard" },
+              createElement(Text, { color: color ? theme.gray : undefined }, rail),
+              "   ",
+              createElement(
+                Text,
+                {
+                  color: color ? theme.foreground : undefined,
+                  backgroundColor: color ? theme.elevatedSurface : undefined,
+                },
+                padded,
+              ),
+            ),
+          );
+        }
+      }
     }
   }
   if (prompt.choices?.length === 0)

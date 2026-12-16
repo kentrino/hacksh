@@ -71,8 +71,20 @@ function promptBody(state: PromptState) {
             ? "INPUT · type to filter · ↓ select · Esc cancel"
             : "SELECT · ↑/↓ move · Enter choose · Esc edit",
       };
-    case "select":
-      return { choices: state.choices, help: "↑/↓ move · Enter select · Esc cancel" };
+    case "select": {
+      const hasDetails = state.choices.some(
+        (choice) => choice.details && choice.details.length > 0,
+      );
+      return {
+        choices: state.choices,
+        detailsOpen: state.detailsOpen,
+        help: hasDetails
+          ? state.detailsOpen
+            ? "↑/↓ move · Space hide help · Enter select · Esc cancel"
+            : "↑/↓ move · Space help · Enter select · Esc cancel"
+          : "↑/↓ move · Enter select · Esc cancel",
+      };
+    }
     case "multiselect":
       return {
         choices: state.choices,

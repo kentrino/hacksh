@@ -25,6 +25,7 @@ export const preview = defineCommand({
     dashboard,
     release: defineCommand({
       description: "Run checks and simulate publishing a preview release",
+      autoPrompt: false,
       args: z.object({
         durationMs: z.coerce
           .number()

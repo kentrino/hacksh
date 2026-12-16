@@ -90,6 +90,8 @@ export interface CommandDef<
   hidden?: boolean;
   /** Keep unknown options and excess positionals in rawArgs.unknown. Inherits from the parent; defaults to false. */
   allowUnknownArgs?: boolean;
+  /** Interactively pick subcommands and prompt for arguments when none are given on a TTY. Inherits from the parent; defaults to true. */
+  autoPrompt?: boolean;
   args?: S;
   /** Root schema this command reads. Omit it to type `ctx.rootArgs` as `unknown`. */
   rootArgs?: ArgsSchema;

@@ -6,6 +6,7 @@ interface RoutedCommand<T extends AnyCommandSpec> {
   command: T;
   name: string | undefined;
   allowUnknownArgs: boolean;
+  autoPrompt: boolean;
 }
 
 export interface CommandSegment<T extends AnyCommandSpec> extends RoutedCommand<T> {
@@ -129,6 +130,7 @@ function walkCommand<T extends AnyCommandSpec>(
     command: child,
     name: key,
     allowUnknownArgs: child.allowUnknownArgs ?? current.allowUnknownArgs,
+    autoPrompt: child.autoPrompt ?? current.autoPrompt,
   };
   // Only the root command's options stay visible below it.
   const inherited = ancestors.length === 0 ? [command] : ancestors;
@@ -155,7 +157,12 @@ export function resolveCommandRoute<T extends AnyCommandSpec>(
   const parents: CommandSegment<T>[] = [];
   const segments: CommandSegment<T>[] = [];
   const { terminal } = walkCommand(
-    { command: root, name: root.name, allowUnknownArgs: root.allowUnknownArgs ?? false },
+    {
+      command: root,
+      name: root.name,
+      allowUnknownArgs: root.allowUnknownArgs ?? false,
+      autoPrompt: root.autoPrompt ?? true,
+    },
     rawArgs,
     [],
     { parents, segments, commandPath: [] },
@@ -165,6 +172,7 @@ export function resolveCommandRoute<T extends AnyCommandSpec>(
       command: terminal.command,
       name: terminal.name,
       allowUnknownArgs: terminal.allowUnknownArgs,
+      autoPrompt: terminal.autoPrompt,
       commandPath: terminal.commandPath,
       parents,
       segments,

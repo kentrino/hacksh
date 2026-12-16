@@ -25,6 +25,7 @@ export interface SelectOption<T extends string> {
   value: T;
   label?: string;
   hint?: string;
+  details?: readonly string[];
 }
 
 interface ChoiceOptions<TItem extends SelectOption<string>> {
@@ -188,7 +189,10 @@ function validateChoices<TItem extends SelectOption<string>>(
       typeof option.value !== "string" ||
       option.value.length === 0 ||
       (option.label !== undefined && typeof option.label !== "string") ||
-      (option.hint !== undefined && typeof option.hint !== "string")
+      (option.hint !== undefined && typeof option.hint !== "string") ||
+      (option.details !== undefined &&
+        (!Array.isArray(option.details) ||
+          option.details.some((line: unknown) => typeof line !== "string")))
     ) {
       throw makeError(
         "invalid-options",
@@ -576,15 +580,19 @@ export class PromptController implements Prompter {
         `Unknown initial select value: ${String(options.initialValue)}`,
       );
     }
+    const hasDetails = choices.some((choice) => choice.details && choice.details.length > 0);
+    let detailsOpen = false;
     const state = (status: PromptStatus = "active"): SelectPromptState => ({
       kind: "select",
       message: options.message,
       status,
       value: choices[selected]!.value,
-      choices: choices.map(({ value, label, hint }, index) => ({
+      ...(hasDetails ? { detailsOpen } : {}),
+      choices: choices.map(({ value, label, hint, details }, index) => ({
         value,
         label: label ?? value,
         ...(hint === undefined ? {} : { hint }),
+        ...(details === undefined ? {} : { details }),
         selected: index === selected,
       })),
     });
@@ -593,7 +601,11 @@ export class PromptController implements Prompter {
       state(),
       (_character, key) =>
         key.name === "return" || key.name === "enter" ? choices[selected]!.value : undefined,
-      (_character, key) => {
+      (character, key) => {
+        if (hasDetails && !key.ctrl && !key.meta && (key.name === "space" || character === " ")) {
+          detailsOpen = !detailsOpen;
+          return state();
+        }
         if (key.name !== "up" && key.name !== "down") return undefined;
         selected = (selected + (key.name === "up" ? -1 : 1) + choices.length) % choices.length;
         return state();

@@ -71,6 +71,8 @@ export interface ResolveArgLayersOptions {
   readonly ancestors?: readonly AnyCommandSpec[];
   /** Built-in long flags (`--help`, `--version`) valid at this position. */
   readonly builtins?: { readonly help?: boolean; readonly version?: boolean };
+  /** Explicit positional values keyed by 0-based index, preserving unset earlier slots. */
+  readonly positionalOverrides?: ReadonlyMap<number, string>;
 }
 
 interface OptionModel {
@@ -694,7 +696,7 @@ function optionFlag(key: string, candidates: readonly ResolvedCandidate[]): stri
 
 function positionalFields(
   positionals: Positionals,
-  positionalValues: readonly string[],
+  positionalValues: readonly (string | undefined)[],
 ): ResolvedField[] {
   const fields: ResolvedField[] = positionals.items.map((item, index) => {
     const info = readArgInfo(item.schema);
@@ -753,7 +755,7 @@ export function resolveArgLayers(
   const includePositionals = options.includePositionals ?? true;
   const input: Record<string, unknown> = {};
   const positionals = includePositionals ? commandPositionals(command) : undefined;
-  const positionalValues: string[] = [];
+  const positionalValues: (string | undefined)[] = [];
   if (positionals) input[POSITIONALS_KEY] = positionalValues;
   const extraArgs: string[] = [];
   const unexpectedEntries: { readonly value: string; readonly isOption: boolean }[] = [];
@@ -822,6 +824,14 @@ export function resolveArgLayers(
     } else {
       extraArgs.push(token.value);
       unexpectedEntries.push({ value: token.value, isOption: false });
+    }
+  }
+  if (positionals && options.positionalOverrides && options.positionalOverrides.size > 0) {
+    for (const [index, value] of options.positionalOverrides) {
+      if (index >= 0 && (positionals.rest || index < positionals.items.length)) {
+        while (positionalValues.length < index) positionalValues.push(undefined);
+        positionalValues[index] = value;
+      }
     }
   }
 

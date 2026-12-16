@@ -38,7 +38,9 @@ interface Prompt {
     selected: boolean;
     focused?: boolean;
     hint?: string;
+    details?: readonly string[];
   }[];
+  readonly detailsOpen?: boolean;
   readonly multiselect?: boolean;
   readonly help: string;
   readonly error?: string;

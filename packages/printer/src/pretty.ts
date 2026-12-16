@@ -518,14 +518,31 @@ export function createPrettyPrinter(options: PrettyPrinterInternalOptions = {}):
     const bar = colorize(color, "gray", symbols.bar);
     const accent = (text: string): string => colorize(color, "cyan", text);
     const muted = (text: string): string => colorize(color, "gray", text);
+    const hasDetails = prompt.choices.some((choice) => choice.details && choice.details.length > 0);
     const lines = promptHeaderLines(prompt.message, bar, accent);
     for (const choice of prompt.choices) {
       lines.push(
         `${bar}  ${choice.selected ? accent(">") : " "} ${choice.selected ? accent(choice.label) : choice.label}${choice.hint ? ` ${muted(`— ${choice.hint}`)}` : ""}`,
       );
+      if (choice.selected && prompt.detailsOpen && choice.details && choice.details.length > 0) {
+        const blockWidth = Math.max(
+          ...choice.details.map((line) => terminalPosition(line, undefined).column),
+        );
+        for (const detailLine of choice.details) {
+          const width = terminalPosition(detailLine, undefined).column;
+          const padded = ` ${detailLine}${" ".repeat(Math.max(0, blockWidth - width))} `;
+          const styled = color ? colorize(true, "bgGray", padded) : padded;
+          lines.push(`${bar}    ${styled}`);
+        }
+      }
     }
     lines.push(bar);
-    lines.push(`${bar}  ${muted("↑/↓ move · Enter select · Esc cancel")}`);
+    const footer = hasDetails
+      ? prompt.detailsOpen
+        ? "↑/↓ move · Space hide help · Enter select · Esc cancel"
+        : "↑/↓ move · Space help · Enter select · Esc cancel"
+      : "↑/↓ move · Enter select · Esc cancel";
+    lines.push(`${bar}  ${muted(footer)}`);
     if (prompt.error) {
       lines.push(
         `${bar}  ${colorize(color, "yellow", `${symbols.marks.warning} ${prompt.error}`)}`,

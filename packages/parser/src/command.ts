@@ -49,6 +49,8 @@ export interface CommandSpec<
   hidden?: boolean;
   /** Keep unknown options and excess positionals in rawArgs.unknown. Inherits from the parent; defaults to false. */
   allowUnknownArgs?: boolean;
+  /** Interactively pick subcommands and prompt for arguments when none are given on a TTY. Inherits from the parent; defaults to true. */
+  autoPrompt?: boolean;
   args?: S;
   /** Root schema this command reads. */
   rootArgs?: ArgsSchema;
@@ -288,6 +290,9 @@ export function validateCommand<T extends AnyCommandSpec>(def: T): T {
   }
   if (def.allowUnknownArgs !== undefined && typeof def.allowUnknownArgs !== "boolean") {
     throw new TypeError("allowUnknownArgs must be a boolean");
+  }
+  if (def.autoPrompt !== undefined && typeof def.autoPrompt !== "boolean") {
+    throw new TypeError("autoPrompt must be a boolean");
   }
   if (def.args) {
     const positionals = validateArgsSchema(def.args);
