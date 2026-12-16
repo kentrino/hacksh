@@ -233,6 +233,81 @@ describe("run logger", () => {
     expect(levels).toEqual(["info", "info"]);
   });
 
+  it("normalizes warn to warning identically across typed options and env, keeping emitted levels canonical", async () => {
+    const command = defineCommand({
+      name: "my-cli",
+      run({ logger }) {
+        logger.info("info");
+        logger.step("step");
+        logger.success("success");
+        logger.warn("warn");
+        logger.error("error");
+      },
+    });
+
+    async function collect(options: {
+      logLevel?: "warn" | "warning";
+      env?: Record<string, string>;
+    }) {
+      const records: LogRecord[] = [];
+      await runCommand(command, [], {
+        ...options,
+        printer: {
+          print(event) {
+            if (event.type === "log") records.push(event.record);
+          },
+        },
+      });
+      return records.map(({ level, kind, message }) => ({ level, kind, message }));
+    }
+
+    const expected = [
+      { level: "warning", kind: "message", message: "warn" },
+      { level: "error", kind: "message", message: "error" },
+    ];
+
+    expect(await collect({ logLevel: "warn", env: {} })).toEqual(expected);
+    expect(await collect({ logLevel: "warning", env: {} })).toEqual(expected);
+    expect(await collect({ env: { MY_CLI_LOG_LEVEL: "warn" } })).toEqual(expected);
+    expect(await collect({ env: { MY_CLI_LOG_LEVEL: "warning" } })).toEqual(expected);
+  });
+
+  it("shows step and success at info and suppresses them at warning", async () => {
+    const command = defineCommand({
+      name: "my-cli",
+      run({ logger }) {
+        logger.debug("debug");
+        logger.step("step");
+        logger.success("success");
+        logger.warn("warn");
+      },
+    });
+
+    async function collect(logLevel: "info" | "warning" | "warn") {
+      const records: LogRecord[] = [];
+      await runCommand(command, [], {
+        logLevel,
+        env: {},
+        printer: {
+          print(event) {
+            if (event.type === "log") records.push(event.record);
+          },
+        },
+      });
+      return records.map(({ level, kind, message }) => ({ level, kind, message }));
+    }
+
+    expect(await collect("info")).toEqual([
+      { level: "info", kind: "step", message: "step" },
+      { level: "info", kind: "success", message: "success" },
+      { level: "warning", kind: "message", message: "warn" },
+    ]);
+    expect(await collect("warning")).toEqual([
+      { level: "warning", kind: "message", message: "warn" },
+    ]);
+    expect(await collect("warn")).toEqual([{ level: "warning", kind: "message", message: "warn" }]);
+  });
+
   it("uses warn as a warning threshold that overrides the logLevel option", async () => {
     const records: LogRecord[] = [];
     const command = defineCommand({

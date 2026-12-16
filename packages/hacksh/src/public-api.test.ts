@@ -34,6 +34,7 @@ import {
   type LogFileDestination,
   type LogFileFormat,
   type LogLevel,
+  type LogLevelInput,
   type LogRunInfo,
   type Output,
   type PrinterSelectionContext,
@@ -601,9 +602,12 @@ describe("public logger API", () => {
     expectTypeOf<LogLevel>().toEqualTypeOf<
       "trace" | "debug" | "info" | "warning" | "error" | "fatal"
     >();
+    expectTypeOf<LogLevelInput>().toEqualTypeOf<LogLevel | "warn">();
+    expectTypeOf<LogRecord["level"]>().toEqualTypeOf<LogLevel>();
     expectTypeOf<LogFileFormat>().toEqualTypeOf<"jsonl" | "text">();
-    expectTypeOf<RunCommandOptions["logLevel"]>().toEqualTypeOf<LogLevel | undefined>();
-    expectTypeOf<RunMainOptions["logLevel"]>().toEqualTypeOf<LogLevel | undefined>();
+    expectTypeOf<RunCommandOptions["logLevel"]>().toEqualTypeOf<LogLevelInput | undefined>();
+    expectTypeOf<RunMainOptions["logLevel"]>().toEqualTypeOf<LogLevelInput | undefined>();
+    expectTypeOf<LogDestination["level"]>().toEqualTypeOf<LogLevelInput | undefined>();
     expectTypeOf<RunCommandOptions["log"]>().toEqualTypeOf<
       LogDestination | readonly LogDestination[] | undefined
     >();
@@ -614,7 +618,7 @@ describe("public logger API", () => {
       file: "app.log",
       append: false,
       format: "text",
-      level: "info",
+      level: "warn",
     };
     const dirDest: LogDestination = {
       dir: ".logs",
@@ -1051,7 +1055,7 @@ describe("public usage API", () => {
     type RunOutputFields = {
       env?: Readonly<Record<string, string | undefined>>;
       log?: LogDestination | readonly LogDestination[];
-      logLevel?: LogLevel;
+      logLevel?: LogLevelInput;
       stdin?: TerminalInput;
       stdout?: TerminalOutput;
       stderr?: TerminalOutput;

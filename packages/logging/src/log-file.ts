@@ -7,6 +7,7 @@ import {
   meetsLogLevel,
   validateLogLevel,
   type LogLevel,
+  type LogLevelInput,
   type LogRecord,
 } from "./logger.ts";
 
@@ -24,8 +25,12 @@ export interface LogRunInfo {
 interface LogDestinationBase {
   /** File output format. Defaults to "jsonl". */
   format?: LogFileFormat;
-  /** Minimum log level written to this destination. Defaults to "trace". */
-  level?: LogLevel;
+  /**
+   * Minimum log level written to this destination. Defaults to `"trace"`.
+   * Accepts `"warn"` as an alias for `"warning"`.
+   * `step` and `success` records emit at `"info"` level (shown at `"info"`, suppressed at `"warning"` and above).
+   */
+  level?: LogLevelInput;
 }
 
 export interface LogFileDestination extends LogDestinationBase {
@@ -80,7 +85,10 @@ function validateFilename(value: unknown, source: string): string {
   return value;
 }
 
-export function validateDestination(destination: unknown, index?: number): LogDestination {
+export function validateDestination(
+  destination: unknown,
+  index?: number,
+): LogDestination & { level: LogLevel } {
   const prefix = index === undefined ? "log" : `log[${index}]`;
   if (typeof destination !== "object" || destination === null || Array.isArray(destination)) {
     throw new TypeError(`Invalid ${prefix} destination; expected an object with file or dir`);
@@ -265,7 +273,7 @@ export function createFileLogPrinter(
 ): FileLogPrinter {
   const validated = validateDestination(destination);
   const format = validated.format ?? "jsonl";
-  const minLevel = validated.level ?? "trace";
+  const minLevel = validated.level;
   let handle: FileHandle | undefined;
   let closed = false;
 

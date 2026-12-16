@@ -72,7 +72,7 @@ export type {
   LogFileFormat,
   LogRunInfo,
 } from "@hacksh/logging";
-export type { Logger, LogLevel } from "@hacksh/logging";
+export type { Logger, LogLevel, LogLevelInput } from "@hacksh/logging";
 export type { NonInteractiveReason } from "@hacksh/printer";
 export { parseArgs } from "./parser.ts";
 export type { ParseArgsOptions, ParseArgsResult } from "./parser.ts";

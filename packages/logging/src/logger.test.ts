@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import type { LogRecord } from "@hacksh/printer";
-import { createLogger, formatLogRecordJsonl } from "./index.ts";
+import { createLogger, filterLogPrinter, formatLogRecordJsonl } from "./index.ts";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -139,4 +139,34 @@ it("preserves class serialization and Buffer identity before JSON normalization"
       buffer: { type: "Buffer", data: [1, 2, 3] },
     },
   });
+});
+
+it("filters step and success at info and normalizes warn in filterLogPrinter", () => {
+  const collect = (minLevel: "info" | "warning" | "warn") => {
+    const records: LogRecord[] = [];
+    const logger = createLogger(
+      filterLogPrinter(
+        {
+          print(event) {
+            if (event.type === "log") records.push(event.record);
+          },
+        },
+        minLevel,
+      ),
+      ["tool"],
+    );
+    logger.debug("debug");
+    logger.step("step");
+    logger.success("success");
+    logger.warn("warn");
+    return records.map(({ level, kind }) => [level, kind]);
+  };
+
+  expect(collect("info")).toEqual([
+    ["info", "step"],
+    ["info", "success"],
+    ["warning", "message"],
+  ]);
+  expect(collect("warning")).toEqual([["warning", "message"]]);
+  expect(collect("warn")).toEqual([["warning", "message"]]);
 });
