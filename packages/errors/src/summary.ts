@@ -85,6 +85,9 @@ function summarizeValidationIssue(issue: ValidationIssue): ValidationIssueSummar
           },
         }),
     ...(issue.index === undefined ? {} : { index: issue.index }),
+    ...(issue.suggestions === undefined || issue.suggestions.length === 0
+      ? {}
+      : { suggestions: [...issue.suggestions] }),
   };
 }
 
@@ -107,6 +110,9 @@ function summarizeRoute(route: UsageErrorRoute | undefined): { readonly route?: 
       commandPath: [...route.commandPath],
       ...(route.token === undefined ? {} : { token: route.token }),
       ...(route.candidates === undefined ? {} : { candidates: [...route.candidates] }),
+      ...(route.suggestions === undefined || route.suggestions.length === 0
+        ? {}
+        : { suggestions: [...route.suggestions] }),
     },
   };
 }

@@ -50,6 +50,8 @@ export async function parseCommandArgs<S extends ArgsSchema>(
     sources: options.sources,
     allowUnknownArgs: options.allowUnknownArgs,
     includePositionals: options.includePositionals,
+    ancestors: options.ancestors,
+    builtins: options.builtins,
   });
   if (settled.issues.length > 0) {
     throw invalidArguments(command, settled.issues, options.commandPath);

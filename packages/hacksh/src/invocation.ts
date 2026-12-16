@@ -239,6 +239,8 @@ async function executeCommand<Data>(
       commandPath: path,
       allowUnknownArgs: segment.allowUnknownArgs,
       includePositionals,
+      ancestors: path.length === 0 ? [] : [root],
+      builtins: { help: true, version: path.length === 0 && root.version !== undefined },
     });
   const rootSegment = resolved.parents[0];
   let rootArgs: Record<string, unknown>;

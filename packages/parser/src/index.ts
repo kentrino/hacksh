@@ -60,6 +60,14 @@ export {
 } from "./provenance.ts";
 export { assertValidEnvPrefix, runtimeEnvNames, type RuntimeEnvNames } from "./runtime-env.ts";
 export {
+  formatSuggestionList,
+  optimalStringAlignmentDistance,
+  rankSuggestions,
+  suggestCommands,
+  suggestLongOptions,
+  type SuggestionCandidate,
+} from "./suggest.ts";
+export {
   formatValidationIssues,
   type ValidationIssue,
   type ValidationIssueReason,

@@ -1682,13 +1682,16 @@ new HackshError(message?, detail?, options?)
 - `"usage"` — routing, argument, and runtime environment failures. `reason` is
   `unknown-command`, `missing-command`, `invalid-arguments`, or `invalid-environment` (or a custom string). `route`
   carries `commandPath` when it was supplied or when a handler throws the error for the routed
-  command. An unknown command also includes `token` and visible `candidates`. `runMain` and
+  command. An unknown command also includes `token`, visible `candidates`, and (when close
+  visible subcommands match) `suggestions`. `runMain` and
   `runCommand` do not print usage for `invalid-environment` errors.
 - `"validation"` — argument and option validation failures (`reason: "invalid-arguments"`), whose `issues` identify CLI
   names such as `--repo` or `<PR>` and rejected unknown tokens in `issues[].arg`. Each
   `ValidationIssue` has one of eight reasons: `missing-value`, `unexpected-value`,
   `invalid-boolean`, `unexpected-argument`, `missing-argument`, `invalid-value`, `invalid-json`,
-  or `duplicate-option`. Zod failures use `invalid-value` unless a more specific reason applies.
+  or `duplicate-option`. When an `unexpected-argument` is a mistyped long option and valid long
+  options match closely, `suggestions` lists up to three help-form flags (omitted when empty). Zod
+  failures use `invalid-value` unless a more specific reason applies.
   `duplicate-option` means a non-repeatable option was given more than once in one command
   segment. Its `arg` is the canonical `--<name>` with the message
   `cannot be specified more than once`, whichever spelling was repeated, and it never includes the

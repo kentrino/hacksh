@@ -22,6 +22,7 @@ import {
 import { lookupConfigValue, type LoadedConfig } from "./config.ts";
 import { envEncoding, jsonObject, optionEnvNames, readEnvValue } from "./environment.ts";
 import type { ResolvedCandidate, ResolvedField, ValueSource } from "./provenance.ts";
+import { suggestLongOptions } from "./suggest.ts";
 import type { ValidationIssue, ValidationIssueReason } from "./validation.ts";
 
 const booleanMessage = `expects ${BOOLEAN_SPELLINGS.join(", ")}`;
@@ -66,6 +67,10 @@ export interface ResolveArgLayersOptions {
   readonly sources?: ArgSources;
   readonly allowUnknownArgs?: boolean;
   readonly includePositionals?: boolean;
+  /** Visible ancestor commands whose long options are valid at this position. */
+  readonly ancestors?: readonly AnyCommandSpec[];
+  /** Built-in long flags (`--help`, `--version`) valid at this position. */
+  readonly builtins?: { readonly help?: boolean; readonly version?: boolean };
 }
 
 interface OptionModel {
@@ -605,9 +610,42 @@ function zodIssues(
   });
 }
 
-function unexpectedArgumentIssue(arg: string): ValidationIssue {
+function unexpectedArgumentIssue(
+  arg: string,
+  suggestions: readonly string[] = [],
+): ValidationIssue {
   const visible = arg.startsWith("--") ? (arg.split("=", 1)[0] ?? arg) : arg;
-  return { arg: visible, message: "unexpected argument", reason: "unexpected-argument" };
+  return {
+    arg: visible,
+    message: "unexpected argument",
+    reason: "unexpected-argument",
+    ...(suggestions.length === 0 ? {} : { suggestions }),
+  };
+}
+
+function validOptionsForPosition(
+  command: AnyCommandSpec,
+  ancestors: readonly AnyCommandSpec[],
+): readonly OptionDescriptor[] {
+  const options = [...describeOptions(command)];
+  if (ancestors.length === 0) return options;
+  const seen = new Set(options.map((option) => option.kebabName));
+  for (const ancestor of ancestors) {
+    for (const option of describeOptions(ancestor)) {
+      if (seen.has(option.kebabName)) continue;
+      seen.add(option.kebabName);
+      options.push(option);
+    }
+  }
+  return options;
+}
+
+function validBuiltinLongNames(builtins: ResolveArgLayersOptions["builtins"]): readonly string[] {
+  if (!builtins) return [];
+  const names: string[] = [];
+  if (builtins.help) names.push("help");
+  if (builtins.version) names.push("version");
+  return names;
 }
 
 interface CliAttempt {
@@ -718,6 +756,7 @@ export function resolveArgLayers(
   const positionalValues: string[] = [];
   if (positionals) input[POSITIONALS_KEY] = positionalValues;
   const extraArgs: string[] = [];
+  const unexpectedEntries: { readonly value: string; readonly isOption: boolean }[] = [];
   const repeated = new Map<string, string[]>();
   const seen = new Set<string>();
   const duplicated = new Set<string>();
@@ -772,17 +811,33 @@ export function resolveArgLayers(
           parsed !== undefined || !missingValue(tokenized, token.index),
         );
       }
-    } else if (token.kind === "unknown-option") extraArgs.push(token.value);
-    else if (
+    } else if (token.kind === "unknown-option") {
+      extraArgs.push(token.value);
+      unexpectedEntries.push({ value: token.value, isOption: true });
+    } else if (
       positionals &&
       (positionals.rest || positionalValues.length < positionals.items.length)
     ) {
       positionalValues.push(token.value);
-    } else extraArgs.push(token.value);
+    } else {
+      extraArgs.push(token.value);
+      unexpectedEntries.push({ value: token.value, isOption: false });
+    }
   }
 
   const unexpectedIssues =
-    !allowUnknownArgs && extraArgs.length > 0 ? extraArgs.map(unexpectedArgumentIssue) : [];
+    !allowUnknownArgs && unexpectedEntries.length > 0
+      ? (() => {
+          const validOptions = validOptionsForPosition(command, options.ancestors ?? []);
+          const builtinNames = validBuiltinLongNames(options.builtins);
+          return unexpectedEntries.map(({ value, isOption }) =>
+            unexpectedArgumentIssue(
+              value,
+              isOption ? suggestLongOptions(value, validOptions, builtinNames) : [],
+            ),
+          );
+        })()
+      : [];
   const environmentIssues: ValidationIssue[] = [];
   const shape = command.args ? schemaShape(command.args) : {};
   const describedOptions = describeOptions(command);
