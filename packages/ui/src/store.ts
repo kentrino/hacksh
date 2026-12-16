@@ -33,7 +33,13 @@ interface Prompt {
   readonly input?: string;
   readonly placeholder?: string;
   readonly editing?: boolean;
-  readonly choices?: readonly { label: string; selected: boolean; hint?: string }[];
+  readonly choices?: readonly {
+    label: string;
+    selected: boolean;
+    focused?: boolean;
+    hint?: string;
+  }[];
+  readonly multiselect?: boolean;
   readonly help: string;
   readonly error?: string;
 }

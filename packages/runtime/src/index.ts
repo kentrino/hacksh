@@ -18,6 +18,8 @@ export {
   PromptController,
   type AutocompleteOptions,
   type ConfirmOptions,
+  type MultiselectOptions,
+  type PasswordOptions,
   type PromptControllerOptions,
   type Prompter,
   type SelectOption,

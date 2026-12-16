@@ -1143,3 +1143,103 @@ describe("exec events", () => {
     expect(ascii.stderr).toEqual(['#  git commit -m "hello world"\n|    cwd: /repo\n']);
   });
 });
+
+describe("password and multiselect prompt rendering", () => {
+  it("renders password prompt hidden during input and on submission", () => {
+    const output = memoryWriters();
+    const printer = createPrettyPrinter({ color: false, symbols: "unicode", ...output.writers });
+    void printer.print({
+      type: "prompt",
+      prompt: { kind: "password", message: "API token", status: "active" },
+    });
+    expect(output.stderr[0]).toContain("?  API token");
+    expect(output.stderr[0]).toContain("(input hidden)");
+    expect(output.stderr[0]).toContain("input hidden · Enter submit · Esc cancel");
+
+    void printer.print({
+      type: "prompt",
+      prompt: { kind: "password", message: "API token", status: "submitted" },
+    });
+    expect(output.stderr[1]).toContain("✔  API token: (hidden)\n");
+  });
+
+  it("renders multiselect prompt with distinct cursor, checked marks, count, warnings, and submitted labels", () => {
+    const output = memoryWriters();
+    const printer = createPrettyPrinter({ color: false, symbols: "unicode", ...output.writers });
+    void printer.print({
+      type: "prompt",
+      prompt: {
+        kind: "multiselect",
+        message: "Packages",
+        status: "active",
+        values: ["core"],
+        min: 1,
+        max: 2,
+        choices: [
+          { value: "cli", label: "CLI", hint: "binary", focused: true, selected: false },
+          { value: "core", label: "Core", focused: false, selected: true },
+        ],
+      },
+    });
+    expect(output.stderr[0]).toContain("?  Packages (1 selected)");
+    expect(output.stderr[0]).toContain("│  > ○ CLI — binary");
+    expect(output.stderr[0]).toContain("│    ● Core");
+    expect(output.stderr[0]).toContain("↑/↓ move · Space toggle · Enter submit · Esc cancel");
+
+    void printer.print({
+      type: "prompt",
+      prompt: {
+        kind: "multiselect",
+        message: "Packages",
+        status: "error",
+        values: [],
+        min: 1,
+        max: 2,
+        error: "Select at least 1 option",
+        choices: [
+          { value: "cli", label: "CLI", focused: true, selected: false },
+          { value: "core", label: "Core", focused: false, selected: false },
+        ],
+      },
+    });
+    expect(output.stderr[1]).toContain("?  Packages (0 selected)");
+    expect(output.stderr[1]).toContain("▲ Select at least 1 option");
+
+    void printer.print({
+      type: "prompt",
+      prompt: {
+        kind: "multiselect",
+        message: "Packages",
+        status: "submitted",
+        values: ["cli", "core"],
+        min: 1,
+        max: 2,
+        choices: [
+          { value: "cli", label: "CLI", focused: true, selected: true },
+          { value: "core", label: "Core", focused: false, selected: true },
+        ],
+      },
+    });
+    expect(output.stderr[2]).toContain("✔  Packages: CLI, Core\n");
+
+    const emptyOutput = memoryWriters();
+    const emptyPrinter = createPrettyPrinter({
+      color: false,
+      symbols: "ascii",
+      ...emptyOutput.writers,
+    });
+    void emptyPrinter.print({
+      type: "prompt",
+      prompt: {
+        kind: "multiselect",
+        message: "Optional",
+        status: "submitted",
+        values: [],
+        min: 0,
+        max: 1,
+        choices: [{ value: "a", label: "A", focused: true, selected: false }],
+      },
+    });
+    expect(emptyOutput.stderr[0]).toBe("+  Optional: (none)\n");
+  });
+});

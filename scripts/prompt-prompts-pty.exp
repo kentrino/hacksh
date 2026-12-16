@@ -22,6 +22,24 @@ if {$mode eq "flow"} {
 } elseif {$mode eq "caught-cancel"} {
   expect "Caught cancellation"
   send "\003"
+} elseif {$mode eq "password-flow"} {
+  expect "API token"
+  send "  s3cr3t-paste😀\177\r"
+  expect "After secret"
+  send "ok\r"
+} elseif {$mode eq "password-cancel"} {
+  expect "Cancel secret"
+  send "do-not-leak-cancel\003"
+} elseif {$mode eq "password-abort"} {
+  expect "Abort secret"
+  send "do-not-leak-abort"
+} elseif {$mode eq "multiselect-flow"} {
+  expect "Packages"
+  send "\r"
+  expect "at least 2"
+  send " \033\[B\033\[B "
+  expect "at most 2"
+  send "\033\[A \033\[B \r"
 } else {
   expect "Cancel me"
   send "\003"

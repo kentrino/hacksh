@@ -9,6 +9,8 @@ import {
   type ExecCommand,
   type ExecOptions,
   type ExecResult,
+  type MultiselectOptions,
+  type PasswordOptions,
   type Prompter,
   type SelectOption,
   type SelectOptions,
@@ -121,12 +123,14 @@ export function createStubExec(handler?: StubExecHandler): StubExec {
   return exec;
 }
 
-type AnswerKind = "text" | "confirm" | "select" | "autocomplete";
+type AnswerKind = "text" | "password" | "confirm" | "select" | "multiselect" | "autocomplete";
 
 export type StubPromptAnswer =
   | { kind: "text"; value: string }
+  | { kind: "password"; value: string }
   | { kind: "confirm"; value: boolean }
   | { kind: "select"; value: unknown }
+  | { kind: "multiselect"; value: readonly unknown[] }
   | { kind: "autocomplete"; value: unknown }
   | { kind: AnswerKind; error: unknown };
 
@@ -135,10 +139,18 @@ interface ChoicePromptOptions {
   options: readonly SelectOption<string>[];
 }
 
+interface MultiselectPromptOptions extends ChoicePromptOptions {
+  initialValues?: readonly string[];
+  min?: number;
+  max?: number;
+}
+
 export type StubPromptCall =
   | { kind: "text"; options: TextOptions }
+  | { kind: "password"; options: PasswordOptions }
   | { kind: "confirm"; options: ConfirmOptions }
   | { kind: "select"; options: ChoicePromptOptions }
+  | { kind: "multiselect"; options: MultiselectPromptOptions }
   | { kind: "autocomplete"; options: ChoicePromptOptions };
 
 export interface StubPrompter extends Prompter {
@@ -169,6 +181,15 @@ class QueuePrompter implements StubPrompter {
     return value;
   }
 
+  async password(options: PasswordOptions): Promise<string> {
+    this.#calls.push({ kind: "password", options: { message: options.message } });
+    const value = this.#value("password", options.message);
+    if (typeof value !== "string") {
+      rejectSetup(this, `Password answer must be a string: ${options.message}`);
+    }
+    return value;
+  }
+
   async confirm(options: ConfirmOptions): Promise<boolean> {
     this.#calls.push({ kind: "confirm", options });
     const value = this.#value("confirm", options.message);
@@ -183,6 +204,44 @@ class QueuePrompter implements StubPrompter {
   ): Promise<TItem["value"]> {
     this.#calls.push({ kind: "select", options });
     return this.#choice("select", options);
+  }
+
+  async multiselect<const TItem extends SelectOption<string>>(
+    options: MultiselectOptions<TItem>,
+  ): Promise<TItem["value"][]> {
+    this.#calls.push({ kind: "multiselect", options });
+    const value = this.#value("multiselect", options.message);
+    if (!Array.isArray(value)) {
+      rejectSetup(this, `Multiselect answer must be an array: ${options.message}`);
+    }
+    const choices = Array.isArray(options.options) ? options.options : [];
+    const min = options.min ?? 0;
+    const max = options.max ?? choices.length;
+    const seen = new Set<unknown>();
+    for (const item of value) {
+      if (seen.has(item)) {
+        const shown = JSON.stringify(item) ?? "undefined";
+        rejectSetup(this, `Duplicate multiselect answer ${shown}: ${options.message}`);
+      }
+      seen.add(item);
+      if (!choices.some((choice) => choice.value === item)) {
+        const shown = JSON.stringify(item) ?? "undefined";
+        rejectSetup(this, `Answer ${shown} is not a multiselect choice: ${options.message}`);
+      }
+    }
+    if (value.length < min) {
+      rejectSetup(this, `Multiselect answer has fewer than ${min} choices: ${options.message}`);
+    }
+    if (value.length > max) {
+      rejectSetup(this, `Multiselect answer has more than ${max} choices: ${options.message}`);
+    }
+    let ordered: readonly TItem[] = choices;
+    if (typeof options.sortBy === "function") {
+      const keyed = choices.map((item) => ({ item, key: options.sortBy!(item) }));
+      keyed.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+      ordered = keyed.map(({ item }) => item);
+    }
+    return ordered.filter((choice) => seen.has(choice.value)).map((choice) => choice.value);
   }
 
   async autocomplete<const TItem extends SelectOption<string>>(

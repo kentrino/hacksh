@@ -10,6 +10,8 @@ import { PassThrough } from "node:stream";
 import type {
   AutocompletePromptState,
   ConfirmPromptState,
+  MultiselectPromptState,
+  PasswordPromptState,
   Printer,
   PromptState,
   PromptStatus,
@@ -39,6 +41,18 @@ export interface SelectOptions<TItem extends SelectOption<string>> extends Choic
   initialValue?: NoInfer<TItem["value"]>;
 }
 
+export interface MultiselectOptions<
+  TItem extends SelectOption<string>,
+> extends ChoiceOptions<TItem> {
+  /**
+   * The choices selected when the prompt opens. It is not a fallback: in a non-interactive
+   * invocation the prompt still rejects with `HackshError` (`detail.kind === "prompt"`, `reason: "non-interactive"`).
+   */
+  initialValues?: readonly NoInfer<TItem["value"]>[];
+  min?: number;
+  max?: number;
+}
+
 export interface AutocompleteOptions<
   TItem extends SelectOption<string>,
 > extends ChoiceOptions<TItem> {
@@ -60,15 +74,23 @@ export interface TextOptions {
   validate?(value: string): string | undefined;
 }
 
+export interface PasswordOptions {
+  message: string;
+}
+
 export interface Prompter {
   select<const TItem extends SelectOption<string>>(
     options: SelectOptions<TItem>,
   ): Promise<TItem["value"]>;
+  multiselect<const TItem extends SelectOption<string>>(
+    options: MultiselectOptions<TItem>,
+  ): Promise<TItem["value"][]>;
   autocomplete<const TItem extends SelectOption<string>>(
     options: AutocompleteOptions<TItem>,
   ): Promise<TItem["value"]>;
   confirm(options: ConfirmOptions): Promise<boolean>;
   text(options: TextOptions): Promise<string>;
+  password(options: PasswordOptions): Promise<string>;
 }
 
 interface Key {
@@ -140,7 +162,7 @@ function validateMessage(
 }
 
 function validateChoices<TItem extends SelectOption<string>>(
-  kind: "select" | "autocomplete",
+  kind: "select" | "multiselect" | "autocomplete",
   options: ChoiceOptions<TItem>,
   makeError: MakePromptError,
 ): PromptErrorDetails {
@@ -156,6 +178,8 @@ function validateChoices<TItem extends SelectOption<string>>(
   if (!Array.isArray(options.options) || options.options.length === 0) {
     throw makeError("invalid-options", prompt, `A ${kind} prompt requires at least one choice`);
   }
+  const kindLabel =
+    kind === "select" ? "Select" : kind === "multiselect" ? "Multiselect" : "Autocomplete";
   const seen = new Set<string>();
   for (const option of options.options) {
     if (
@@ -169,7 +193,7 @@ function validateChoices<TItem extends SelectOption<string>>(
       throw makeError(
         "invalid-options",
         prompt,
-        `${kind === "select" ? "Select" : "Autocomplete"} choices must have valid string values`,
+        `${kindLabel} choices must have valid string values`,
       );
     }
     if (seen.has(option.value)) {
@@ -214,6 +238,11 @@ function sortedChoices<TItem extends SelectOption<string>>(
 }
 
 const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function deleteTrailingCharacter(value: string): string {
+  const last = graphemeSegmenter.segment(value).containing(value.length - 1);
+  return last === undefined ? "" : value.slice(0, last.index);
+}
 
 function asInput(
   value: TerminalInput,
@@ -529,6 +558,139 @@ export class PromptController implements Prompter {
     return value;
   }
 
+  async multiselect<const TItem extends SelectOption<string>>(
+    options: MultiselectOptions<TItem>,
+  ): Promise<TItem["value"][]> {
+    const prompt = validateChoices("multiselect", options, this.#promptError);
+    const choices = sortedChoices(options, prompt, this.#promptError);
+    const min = options.min ?? 0;
+    const max = options.max ?? choices.length;
+    if (!Number.isInteger(min) || min < 0) {
+      throw this.#promptError(
+        "invalid-options",
+        prompt,
+        "Multiselect min must be a non-negative integer",
+      );
+    }
+    if (!Number.isInteger(max) || max < 0) {
+      throw this.#promptError(
+        "invalid-options",
+        prompt,
+        "Multiselect max must be a non-negative integer",
+      );
+    }
+    if (min > max) {
+      throw this.#promptError("invalid-options", prompt, "Multiselect min cannot exceed max");
+    }
+    if (max > choices.length) {
+      throw this.#promptError(
+        "invalid-options",
+        prompt,
+        "Multiselect max cannot exceed the number of choices",
+      );
+    }
+    const selected = new Set<TItem["value"]>();
+    if (options.initialValues !== undefined) {
+      if (!Array.isArray(options.initialValues)) {
+        throw this.#promptError(
+          "invalid-options",
+          prompt,
+          "Multiselect initialValues must be an array",
+        );
+      }
+      const validValues = new Set<string>(choices.map(({ value }) => value));
+      for (const initial of options.initialValues) {
+        if (typeof initial !== "string" || !validValues.has(initial)) {
+          throw this.#promptError(
+            "invalid-options",
+            prompt,
+            `Unknown initial multiselect value: ${String(initial)}`,
+          );
+        }
+        if (selected.has(initial)) {
+          throw this.#promptError(
+            "invalid-options",
+            prompt,
+            `Duplicate initial multiselect value: ${initial}`,
+          );
+        }
+        selected.add(initial);
+      }
+      if (selected.size > max) {
+        throw this.#promptError(
+          "invalid-options",
+          prompt,
+          `Multiselect initialValues cannot exceed max (${max})`,
+        );
+      }
+    }
+    let cursor = 0;
+    let warning: string | undefined;
+    const selectedValues = (): TItem["value"][] =>
+      choices.filter(({ value }) => selected.has(value)).map(({ value }) => value);
+    const state = (
+      status: PromptStatus = warning ? "error" : "active",
+    ): MultiselectPromptState => ({
+      kind: "multiselect",
+      message: options.message,
+      status,
+      values: selectedValues(),
+      min,
+      max,
+      choices: choices.map(({ value, label, hint }, index) => ({
+        value,
+        label: label ?? value,
+        ...(hint === undefined ? {} : { hint }),
+        focused: index === cursor,
+        selected: selected.has(value),
+      })),
+      ...(warning === undefined ? {} : { error: warning }),
+    });
+    return await this.#run<TItem["value"][]>(
+      prompt,
+      state(),
+      (_character, key) => {
+        if (key.name !== "return" && key.name !== "enter") return undefined;
+        if (selected.size < min) {
+          warning = `Select at least ${min} ${min === 1 ? "option" : "options"}`;
+          return undefined;
+        }
+        warning = undefined;
+        return selectedValues();
+      },
+      (character, key) => {
+        if (key.name === "return" || key.name === "enter") return state();
+        if (key.name === "up" || key.name === "down") {
+          warning = undefined;
+          cursor = (cursor + (key.name === "up" ? -1 : 1) + choices.length) % choices.length;
+          return state();
+        }
+        if (!key.ctrl && !key.meta && (key.name === "space" || character === " ")) {
+          const current = choices[cursor]!.value;
+          if (selected.has(current)) {
+            selected.delete(current);
+            warning = undefined;
+          } else if (selected.size >= max) {
+            warning = `Select at most ${max} ${max === 1 ? "option" : "options"}`;
+          } else {
+            selected.add(current);
+            warning = undefined;
+          }
+          return state();
+        }
+        return undefined;
+      },
+      () => {
+        warning = undefined;
+        return state("submitted");
+      },
+      () => {
+        warning = undefined;
+        return state("closed");
+      },
+    );
+  }
+
   async autocomplete<const TItem extends SelectOption<string>>(
     options: AutocompleteOptions<TItem>,
   ): Promise<TItem["value"]> {
@@ -577,8 +739,7 @@ export class PromptController implements Prompter {
           selected = -1;
         } else {
           if (key.name === "backspace") {
-            const last = graphemeSegmenter.segment(query).containing(query.length - 1);
-            query = last === undefined ? "" : query.slice(0, last.index);
+            query = deleteTrailingCharacter(query);
           } else if (!key.ctrl && !key.meta && character.length > 0 && !/\p{Cc}/u.test(character)) {
             query += character;
           } else return undefined;
@@ -679,8 +840,7 @@ export class PromptController implements Prompter {
         if (key.name === "return" || key.name === "enter") return state();
         validationError = undefined;
         if (key.name === "backspace") {
-          const last = graphemeSegmenter.segment(value).containing(value.length - 1);
-          value = last === undefined ? "" : value.slice(0, last.index);
+          value = deleteTrailingCharacter(value);
         } else if (!key.ctrl && !key.meta && character.length > 0 && !/\p{Cc}/u.test(character)) {
           value += character;
         } else return undefined;
@@ -690,5 +850,31 @@ export class PromptController implements Prompter {
       () => state("closed"),
     );
     return result;
+  }
+
+  async password(options: PasswordOptions): Promise<string> {
+    const prompt = details("password", options?.message);
+    validateMessage("password", options?.message, this.#promptError);
+    let value = "";
+    const state = (status: PromptStatus = "active"): PasswordPromptState => ({
+      kind: "password",
+      message: options.message,
+      status,
+    });
+    return await this.#run<string>(
+      prompt,
+      state(),
+      (_character, key) => (key.name === "return" || key.name === "enter" ? value : undefined),
+      (character, key) => {
+        if (key.name === "backspace") {
+          value = deleteTrailingCharacter(value);
+        } else if (!key.ctrl && !key.meta && character.length > 0 && !/\p{Cc}/u.test(character)) {
+          value += character;
+        }
+        return undefined;
+      },
+      () => state("submitted"),
+      () => state("closed"),
+    );
   }
 }

@@ -716,7 +716,7 @@ finishes. A printer failure rejects the invocation without changing a successful
 
 ### Interactive input
 
-Every `run` context has a `prompt` with `select`, `autocomplete`, `confirm`, and `text` methods. Interactive input
+Every `run` context has a `prompt` with `select`, `multiselect`, `autocomplete`, `confirm`, `text`, and `password` methods. Interactive input
 is separate from `logger`: prompts share the invocation's selected printer, serialized output queue,
 terminal lock, terminal mode, and abort signal.
 
@@ -750,7 +750,32 @@ uses `initialValue` when supplied and otherwise means no. Text displays its plac
 using it as input, supports editing, and repeats the prompt only when `validate` returns a nonempty
 message; `""` means valid. Backspace removes one Unicode code point. Input pasted after a selection
 or confirmation is retained for the next sequential prompt instead of being discarded.
-The built-in prompt API does not provide a multiselect prompt.
+
+Use `password` for secret input and `multiselect` for choosing multiple options:
+
+```ts
+const token = await prompt.password({ message: "API token" }); // string
+
+const targets = await prompt.multiselect({
+  message: "Packages",
+  options: [{ value: "cli" }, { value: "core" }],
+  initialValues: ["core"],
+  min: 1,
+}); // ("cli" | "core")[]
+```
+
+`password` hides all typed characters (including length) during input and on the submitted line,
+emits no per-keystroke print events, and never includes the value or its length in `PromptState`,
+`PrintEvent`, errors, logs, or `StubPrompter.calls`. Backspace removes one trailing character and
+Enter submits the input verbatim (preserving empty strings and whitespace). If you pass the returned
+secret to `exec`, pass it in `redact` so child output and logs stay redacted.
+
+`multiselect` shares `options`, `label`, `hint`, and `sortBy` with `select`, returns selected values
+in display order, and accepts `initialValues` (default `[]`), `min` (default `0`), and `max`
+(default `options.length`). Arrow keys move the cursor, Space toggles the focused choice, and Enter
+submits. Unselecting is always allowed; attempting to submit below `min` or add past `max` warns and
+continues. Invalid bounds or unknown/duplicate/excess `initialValues` fail before input with
+`invalid-options`.
 
 Use `autocomplete` for a searchable single choice:
 
@@ -777,7 +802,7 @@ The placeholder is display-only, reappears when the query becomes empty, and rem
 until the terminal delivers committed input; OS IME composition is not observable.
 The pretty printer anchors the real cursor at the input end, including wrapped input.
 
-Both `select` and `autocomplete` accept `sortBy: (item) => string | number`. The
+`select`, `multiselect`, and `autocomplete` accept `sortBy: (item) => string | number`. The
 callback receives the complete inferred option item, including custom fields such
 as `priority`; the prompt still returns only its `value`, preserving literal types.
 Without `sortBy`, options retain their definition order. With it, keys are computed

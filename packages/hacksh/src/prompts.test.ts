@@ -1008,3 +1008,456 @@ describe("noninteractive prompt subprocess", () => {
     expect(result.stderr).not.toContain("\u001b[");
   });
 });
+
+describe("password prompt", () => {
+  it("reads secret verbatim without per-keystroke events or exposing value/length", async () => {
+    const input = new TestInput();
+    const events: PrintEvent[] = [];
+    const secret = "  s3cr3t-token  ";
+    const command = defineCommand({
+      name: "command",
+      async run({ prompt }) {
+        const empty = await prompt.password({ message: "Empty token" });
+        const token = await prompt.password({ message: "API token" });
+        const edited = await prompt.password({ message: "Unicode token" });
+        expect({ empty, token, edited }).toEqual({
+          empty: "",
+          token: secret,
+          edited: "A",
+        });
+      },
+    });
+
+    const result = runCommand(command, [], {
+      stdin: input,
+      stderr: terminalOutput,
+      printer: { print: (event) => void events.push(event) },
+      env: {},
+    });
+    await turn();
+    input.write("\r");
+    await turn();
+    input.write(`${secret}\r`);
+    await turn();
+    input.write("A😀\u007f\r");
+
+    await result;
+    const promptEvents = events.filter((event) => event.type === "prompt");
+    // Only active + submitted per password prompt (no per-keystroke events)
+    expect(promptEvents).toEqual([
+      { type: "prompt", prompt: { kind: "password", message: "Empty token", status: "active" } },
+      { type: "prompt", prompt: { kind: "password", message: "Empty token", status: "submitted" } },
+      { type: "prompt", prompt: { kind: "password", message: "API token", status: "active" } },
+      { type: "prompt", prompt: { kind: "password", message: "API token", status: "submitted" } },
+      { type: "prompt", prompt: { kind: "password", message: "Unicode token", status: "active" } },
+      {
+        type: "prompt",
+        prompt: { kind: "password", message: "Unicode token", status: "submitted" },
+      },
+    ]);
+    const serialized = JSON.stringify(events);
+    expect(serialized).not.toContain("s3cr3t");
+    expect(serialized).not.toContain(String(secret.length));
+    expect(input.isRaw).toBe(false);
+    expect(input.listenerCount("keypress")).toBe(0);
+  });
+
+  it("handles cancel, eof, abort, overlapping, non-interactive, and invalid options without leaking secret", async () => {
+    const secret = "top-secret-999";
+
+    // Ctrl-C cancel
+    {
+      const input = new TestInput();
+      const events: PrintEvent[] = [];
+      const command = defineCommand({
+        name: "command",
+        async run({ prompt }) {
+          await prompt.password({ message: "Secret" });
+        },
+      });
+      const pending = reported((onError) =>
+        runCommand(command, [], {
+          stdin: input,
+          stderr: terminalOutput,
+          printer: { print: (event) => void events.push(event) },
+          env: {},
+          onError,
+        }),
+      );
+      await turn();
+      input.write(`${secret}\u0003`);
+      const error = await pending.catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(HackshError);
+      expect((error as HackshError).detail).toMatchObject({
+        kind: "prompt",
+        reason: "cancelled",
+        prompt: { kind: "password", message: "Secret" },
+      });
+      expect(JSON.stringify(summarizeError(error))).not.toContain(secret);
+      expect(JSON.stringify(events)).not.toContain(secret);
+      expect(input.isRaw).toBe(false);
+    }
+
+    // Escape cancel + terminal lock released for next prompt
+    {
+      const input = new TestInput();
+      let onFallbackReady: (() => void) | undefined;
+      const fallbackReady = new Promise<void>((resolve) => {
+        onFallbackReady = resolve;
+      });
+      const command = defineCommand({
+        name: "command",
+        async run({ prompt }) {
+          await expect(prompt.password({ message: "Secret" })).rejects.toMatchObject({
+            detail: { kind: "prompt", reason: "cancelled", prompt: { kind: "password" } },
+          });
+          const next = await prompt.text({ message: "Fallback" });
+          expect(next).toBe("ok");
+        },
+      });
+      const pending = runCommand(command, [], {
+        stdin: input,
+        stderr: terminalOutput,
+        printer: {
+          print(event) {
+            if (
+              event.type === "prompt" &&
+              event.prompt.kind === "text" &&
+              event.prompt.message === "Fallback" &&
+              event.prompt.status === "active"
+            ) {
+              onFallbackReady?.();
+            }
+          },
+        },
+        env: {},
+      });
+      await turn();
+      input.write("partial\u001b");
+      await fallbackReady;
+      input.write("ok\r");
+      await pending;
+    }
+
+    // Ctrl-D EOF
+    {
+      const input = new TestInput();
+      const command = defineCommand({
+        name: "command",
+        async run({ prompt }) {
+          await prompt.password({ message: "Secret" });
+        },
+      });
+      const pending = reported((onError) =>
+        runCommand(command, [], {
+          stdin: input,
+          stderr: terminalOutput,
+          printer: { print: () => undefined },
+          env: {},
+          onError,
+        }),
+      );
+      await turn();
+      input.write(`${secret}\u0004`);
+      await expect(pending).rejects.toMatchObject({
+        detail: { kind: "prompt", reason: "eof", prompt: { kind: "password", message: "Secret" } },
+      });
+    }
+
+    // AbortSignal
+    {
+      const input = new TestInput();
+      const abort = new AbortController();
+      const command = defineCommand({
+        name: "command",
+        async run({ prompt }) {
+          await prompt.password({ message: "Secret" });
+        },
+      });
+      const pending = reported((onError) =>
+        runCommand(command, [], {
+          stdin: input,
+          stderr: terminalOutput,
+          printer: { print: () => undefined },
+          env: {},
+          signal: abort.signal,
+          onError,
+        }),
+      );
+      await turn();
+      input.write(secret);
+      abort.abort(new Error("stop"));
+      await expect(pending).rejects.toMatchObject({
+        detail: { kind: "prompt", reason: "aborted", prompt: { kind: "password" } },
+      });
+    }
+
+    // Overlapping prompt
+    {
+      const input = new TestInput();
+      const command = defineCommand({
+        name: "command",
+        async run({ prompt }) {
+          const first = prompt.password({ message: "First" });
+          await expect(prompt.password({ message: "Second" })).rejects.toMatchObject({
+            detail: { kind: "prompt", reason: "overlapping", prompt: { kind: "password" } },
+          });
+          input.write("done\r");
+          expect(await first).toBe("done");
+        },
+      });
+      await runCommand(command, [], {
+        stdin: input,
+        stderr: terminalOutput,
+        printer: { print: () => undefined },
+        env: {},
+      });
+    }
+
+    // Non-interactive
+    {
+      const command = defineCommand({
+        name: "command",
+        async run({ prompt }) {
+          await prompt.password({ message: "API token" });
+        },
+      });
+      await expect(
+        reported((onError) =>
+          runCommand(command, [], {
+            stdin: new TestInput(),
+            stderr: terminalOutput,
+            printer: { print: () => undefined },
+            env: { CI: "1" },
+            onError,
+          }),
+        ),
+      ).rejects.toMatchObject({
+        detail: {
+          kind: "prompt",
+          reason: "non-interactive",
+          nonInteractiveReason: "ci",
+          prompt: { kind: "password", message: "API token" },
+        },
+      });
+    }
+
+    // Invalid options (empty message)
+    {
+      const command = defineCommand({
+        name: "command",
+        async run({ prompt }) {
+          await prompt.password({ message: "" });
+        },
+      });
+      await expect(
+        reported((onError) =>
+          runCommand(command, [], {
+            stdin: new TestInput(),
+            stderr: terminalOutput,
+            printer: { print: () => undefined },
+            env: {},
+            onError,
+          }),
+        ),
+      ).rejects.toMatchObject({
+        detail: { kind: "prompt", reason: "invalid-options", prompt: { kind: "password" } },
+      });
+    }
+  });
+});
+
+describe("multiselect prompt", () => {
+  it("supports stable sortBy, initialValues, display-order result, empty submit, and min/max bounds", async () => {
+    const input = new TestInput();
+    const events: PrintEvent[] = [];
+    const command = defineCommand({
+      name: "command",
+      async run({ prompt }) {
+        // Stable sortBy + return in display order independent of toggle order
+        const sorted = await prompt.multiselect({
+          message: "Packages",
+          options: [
+            { value: "cli", priority: 2 },
+            { value: "core", priority: 1 },
+            { value: "utils", priority: 1 },
+          ],
+          sortBy: (item) => item.priority,
+        });
+        expectTypeOf(sorted).toEqualTypeOf<("cli" | "core" | "utils")[]>();
+        // Display order: core (0), utils (1), cli (2).
+        // Toggle cli (2), then core (0) -> result must be ["core", "cli"]
+        expect(sorted).toEqual(["core", "cli"]);
+
+        // Empty array submission when min defaults to 0
+        const empty = await prompt.multiselect({
+          message: "Optional",
+          options: [{ value: "a" }, { value: "b" }],
+        });
+        expect(empty).toEqual([]);
+
+        // min/max bounds: start with < min (allowed), try Enter (< min warns), try adding > max (warns), unselect (allowed), submit
+        const bounded = await prompt.multiselect({
+          message: "Bounded",
+          options: [{ value: "a" }, { value: "b" }, { value: "c" }],
+          initialValues: ["b"],
+          min: 2,
+          max: 2,
+        });
+        expect(bounded).toEqual(["a", "c"]);
+      },
+    });
+
+    const result = runCommand(command, [], {
+      stdin: input,
+      stderr: terminalOutput,
+      printer: { print: (event) => void events.push(event) },
+      env: {},
+    });
+    await turn();
+    // 1. sorted: down, down (cursor=2 cli), space (select cli), down (wrap to 0 core), space (select core), enter
+    input.write("\u001b[B\u001b[B \u001b[B \r");
+    await turn();
+    // 2. empty: enter immediately
+    input.write("\r");
+    await turn();
+    // 3. bounded (initial: ["b"], min: 2, max: 2, cursor at 0 "a"):
+    //    Enter -> warns (< min 2)
+    //    Space -> selects "a" (now ["a", "b"])
+    //    Down, Down -> cursor at 2 "c"
+    //    Space -> warns (> max 2), selection unchanged ["a", "b"]
+    //    Up -> cursor at 1 "b"
+    //    Space -> unselects "b" (always allowed, now ["a"])
+    //    Down -> cursor at 2 "c"
+    //    Space -> selects "c" (now ["a", "c"])
+    //    Enter -> submits ["a", "c"]
+    input.write("\r \u001b[B\u001b[B \u001b[A \u001b[B \r");
+
+    await result;
+    const boundedErrors = events.flatMap((event) =>
+      event.type === "prompt" &&
+      event.prompt.kind === "multiselect" &&
+      event.prompt.message === "Bounded" &&
+      event.prompt.status === "error"
+        ? [event.prompt.error]
+        : [],
+    );
+    expect(boundedErrors).toEqual(["Select at least 2 options", "Select at most 2 options"]);
+    expect(input.isRaw).toBe(false);
+  });
+
+  it("rejects invalid multiselect options before starting input", async () => {
+    const cases: Array<Parameters<PromptController["multiselect"]>[0]> = [
+      { message: "", options: [{ value: "a" }] },
+      { message: "Empty", options: [] },
+      { message: "Duplicate", options: [{ value: "a" }, { value: "a" }] },
+      { message: "Neg min", options: [{ value: "a" }], min: -1 },
+      { message: "Float min", options: [{ value: "a" }], min: 0.5 },
+      { message: "NaN max", options: [{ value: "a" }], max: Number.NaN },
+      { message: "Min > max", options: [{ value: "a" }, { value: "b" }], min: 2, max: 1 },
+      { message: "Max > len", options: [{ value: "a" }], max: 2 },
+      {
+        message: "Unknown initial",
+        options: [{ value: "a" }],
+        initialValues: ["missing" as "a"],
+      },
+      {
+        message: "Duplicate initial",
+        options: [{ value: "a" }, { value: "b" }],
+        initialValues: ["a", "a"],
+      },
+      {
+        message: "Initial > max",
+        options: [{ value: "a" }, { value: "b" }],
+        initialValues: ["a", "b"],
+        max: 1,
+      },
+    ];
+
+    for (const options of cases) {
+      const command = defineCommand({
+        name: "command",
+        async run({ prompt }) {
+          await prompt.multiselect(options);
+        },
+      });
+      await expect(
+        reported((onError) =>
+          runCommand(command, [], {
+            stdin: new TestInput(),
+            stderr: terminalOutput,
+            printer: { print: () => undefined },
+            env: { CI: "1" },
+            onError,
+          }),
+        ),
+      ).rejects.toMatchObject({
+        detail: {
+          kind: "prompt",
+          reason: "invalid-options",
+          prompt: { kind: "multiselect" },
+        },
+      });
+    }
+  });
+
+  it("rejects non-interactive multiselect and releases terminal lock on cancel", async () => {
+    const nonInteractive = defineCommand({
+      name: "command",
+      async run({ prompt }) {
+        await prompt.multiselect({
+          message: "Packages",
+          options: [{ value: "cli" }, { value: "core" }],
+          initialValues: ["cli"],
+        });
+      },
+    });
+    await expect(
+      reported((onError) =>
+        runCommand(nonInteractive, [], {
+          stdin: new TestInput(),
+          stderr: terminalOutput,
+          printer: { print: () => undefined },
+          env: { CI: "1" },
+          onError,
+        }),
+      ),
+    ).rejects.toMatchObject({
+      detail: {
+        kind: "prompt",
+        reason: "non-interactive",
+        nonInteractiveReason: "ci",
+        prompt: { kind: "multiselect", message: "Packages", choices: ["cli", "core"] },
+      },
+    });
+
+    const input = new TestInput();
+    const cancelAndContinue = defineCommand({
+      name: "command",
+      async run({ prompt }) {
+        await expect(
+          prompt.multiselect({
+            message: "Packages",
+            options: [{ value: "cli" }, { value: "core" }],
+          }),
+        ).rejects.toMatchObject({
+          detail: { kind: "prompt", reason: "cancelled", prompt: { kind: "multiselect" } },
+        });
+        const next = await prompt.confirm({ message: "Continue?" });
+        expect(next).toBe(true);
+      },
+    });
+    const pending = runCommand(cancelAndContinue, [], {
+      stdin: input,
+      stderr: terminalOutput,
+      printer: { print: () => undefined },
+      env: {},
+    });
+    await turn();
+    input.write("\u0003");
+    await turn();
+    input.write("y");
+    await pending;
+    expect(input.isRaw).toBe(false);
+  });
+});

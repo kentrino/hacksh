@@ -52,7 +52,9 @@ import {
 } from "./index.ts";
 import type {
   AutocompleteOptions,
+  MultiselectOptions,
   NonInteractiveReason,
+  PasswordOptions,
   Prompter,
   SelectOption,
   SelectOptions,
@@ -70,6 +72,9 @@ import {
   type LogPrintEvent,
   type LogProperties,
   type LogRecord,
+  type MultiselectChoiceState,
+  type MultiselectPromptState,
+  type PasswordPromptState,
   type PrettyPrinterOptions,
   type PrintEvent,
   type PromptPrintEvent,
@@ -653,8 +658,18 @@ describe("public logger API", () => {
     expectTypeOf<ErrorDetailOf<"exit">["exitCode"]>().toEqualTypeOf<number>();
     const inspectPrompt = (state: PromptState): void => {
       if (state.kind === "select") expectTypeOf(state.value).toEqualTypeOf<string>();
-      else if (state.kind === "confirm") expectTypeOf(state.value).toEqualTypeOf<boolean>();
-      else if (state.kind === "autocomplete") {
+      else if (state.kind === "multiselect") {
+        expectTypeOf(state).toEqualTypeOf<MultiselectPromptState>();
+        expectTypeOf(state.values).toEqualTypeOf<readonly string[]>();
+        expectTypeOf(state.choices).toEqualTypeOf<readonly MultiselectChoiceState[]>();
+        expectTypeOf(state.min).toEqualTypeOf<number>();
+        expectTypeOf(state.max).toEqualTypeOf<number>();
+      } else if (state.kind === "confirm") expectTypeOf(state.value).toEqualTypeOf<boolean>();
+      else if (state.kind === "password") {
+        expectTypeOf(state).toEqualTypeOf<PasswordPromptState>();
+        // @ts-expect-error PasswordPromptState must never expose the secret value
+        void state.value;
+      } else if (state.kind === "autocomplete") {
         expectTypeOf(state).toEqualTypeOf<AutocompletePromptState>();
         expectTypeOf(state.value).toEqualTypeOf<string | undefined>();
         expectTypeOf(state.query).toEqualTypeOf<string>();
@@ -663,7 +678,11 @@ describe("public logger API", () => {
     };
     expectTypeOf(inspectPrompt).toBeFunction();
     expectTypeOf<PromptState["kind"]>().toEqualTypeOf<
-      "select" | "confirm" | "text" | "autocomplete"
+      "select" | "multiselect" | "confirm" | "text" | "password" | "autocomplete"
+    >();
+    expectTypeOf<PasswordOptions>().toEqualTypeOf<{ message: string }>();
+    expectTypeOf<MultiselectOptions<{ value: "a" | "b" }>["initialValues"]>().toEqualTypeOf<
+      readonly ("a" | "b")[] | undefined
     >();
     expectTypeOf<WaitPrintEvent>().toMatchTypeOf<PrintEvent>();
     expectTypeOf<WaitPrintEvent>().toEqualTypeOf<{ type: "wait"; wait: WaitState }>();
@@ -729,6 +748,33 @@ describe("public prompt API", () => {
           initialValue: "development",
         });
         expectTypeOf(invalidInitialValue).toEqualTypeOf<Promise<"staging" | "production">>();
+        expectTypeOf(
+          prompt.multiselect({
+            message: "Packages",
+            options: [
+              { value: "cli", priority: 2 },
+              { value: "core", priority: 1 },
+            ],
+            initialValues: ["core"],
+            min: 1,
+            max: 2,
+            sortBy(item) {
+              expectTypeOf(item.value).toEqualTypeOf<"cli" | "core">();
+              expectTypeOf(item.priority).toEqualTypeOf<1 | 2>();
+              // @ts-expect-error contextual items have only the supplied metadata
+              void item.missing;
+              return item.priority;
+            },
+          }),
+        ).toEqualTypeOf<Promise<("cli" | "core")[]>>();
+        const invalidInitialValues = prompt.multiselect({
+          message: "Packages",
+          options: [{ value: "cli" }, { value: "core" }],
+          // @ts-expect-error initialValues cannot widen the inferred option union
+          initialValues: ["other"],
+        });
+        expectTypeOf(invalidInitialValues).toEqualTypeOf<Promise<("cli" | "core")[]>>();
+        expectTypeOf(prompt.password({ message: "API token" })).toEqualTypeOf<Promise<string>>();
       },
     });
   });

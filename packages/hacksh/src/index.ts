@@ -40,6 +40,8 @@ export type {
   ExecReturn,
   ExecSkipped,
   ExecSuccess,
+  MultiselectOptions,
+  PasswordOptions,
   Prompter,
   SelectOption,
   SelectOptions,

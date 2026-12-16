@@ -88,7 +88,13 @@ export interface ValidationIssueSummary {
 
 export type ConfigErrorReason = "read" | "parse" | "invalid-shape";
 
-export type PromptKind = "select" | "autocomplete" | "confirm" | "text";
+export type PromptKind =
+  | "select"
+  | "multiselect"
+  | "autocomplete"
+  | "confirm"
+  | "text"
+  | "password";
 
 export type PromptErrorReason =
   | "non-interactive"

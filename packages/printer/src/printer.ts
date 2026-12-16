@@ -217,6 +217,14 @@ export interface PromptChoiceState {
   selected: boolean;
 }
 
+export interface MultiselectChoiceState {
+  value: string;
+  label: string;
+  hint?: string;
+  focused: boolean;
+  selected: boolean;
+}
+
 export type PromptStatus = "active" | "error" | "submitted" | "closed";
 
 interface PromptStateBase {
@@ -231,6 +239,14 @@ export interface SelectPromptState extends PromptStateBase {
   value: string;
 }
 
+export interface MultiselectPromptState extends PromptStateBase {
+  kind: "multiselect";
+  choices: readonly MultiselectChoiceState[];
+  values: readonly string[];
+  min: number;
+  max: number;
+}
+
 export interface ConfirmPromptState extends PromptStateBase {
   kind: "confirm";
   value: boolean;
@@ -241,6 +257,10 @@ export interface TextPromptState extends PromptStateBase {
   kind: "text";
   value: string;
   placeholder?: string;
+}
+
+export interface PasswordPromptState extends PromptStateBase {
+  kind: "password";
 }
 
 export interface AutocompletePromptState extends PromptStateBase {
@@ -254,8 +274,10 @@ export interface AutocompletePromptState extends PromptStateBase {
 
 export type PromptState =
   | SelectPromptState
+  | MultiselectPromptState
   | ConfirmPromptState
   | TextPromptState
+  | PasswordPromptState
   | AutocompletePromptState;
 
 export interface PromptPrintEvent {
