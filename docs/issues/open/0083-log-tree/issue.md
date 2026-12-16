@@ -10,26 +10,35 @@ theme: terminal-output
 # 外部設計
 
 ```ts
-const api = log.group("API");
-const web = log.group("Web");
+import { defineCommand } from "hacksh";
 
-await Promise.all([
-  api.step("Build", async () => {
-    api.info("Compiling");
-    await compileApi();
-  }),
-  web.step("Build", async () => {
-    web.info("Bundling");
-    await bundleWeb();
-  }),
-]);
+export const build = defineCommand({
+  name: "build",
+  async run({ logger: log, output }) {
+    const api = log.group("API");
+    const web = log.group("Web");
 
-api.info("Ready");
+    await Promise.all([
+      api.step("Build", async () => {
+        api.info("Compiling");
+        await compileApi();
+        output.json({ service: "api", status: "built" });
+      }),
+      web.step("Build", async () => {
+        web.info("Bundling");
+        await bundleWeb();
+      }),
+    ]);
+
+    api.info("Ready");
+  },
+});
 ```
 
 - `group(name)` は親 logger の利用期間中、何度でも追記できる子 logger を返す。子の処理がすべて終わっても残る。自身の成否や所要時間は持たない。
 - `step(name, fn)` は呼び出しごとに新しい枝を開き、fn の完了で閉じる。await した子処理を含め、成功時は結果を返し、失敗時は同じ例外を再送出する。既存の `step(message, properties?)` は単発のまま維持する。
 - group と step はネストできる。コールバック内で同じ logger に出したログはその実行中の step に属する。並列の兄弟や別の group に混入せず、終了後の Ready は API 直下に出る。
+- `output.json()` は step 内から呼んでもコマンド結果として扱う。対話画面では Logs 欄と並ぶ Outputs 欄に表示し、実行終了時に stdout に書く。非対話では呼び出しごとに stdout に書く。
 
 ## Interactive
 
@@ -48,7 +57,7 @@ api.info("Ready");
 
 ## Plain
 
-開始・通常ログ・終了を発生順に一行ずつ追記する。全処理の完了を待たず、カーソル移動や行の上書きは行わない。色の設定と表示モードは独立させる。
+開始・通常ログ・終了を発生順に stderr へ一行ずつ追記する。全処理の完了を待たず、カーソル移動や行の上書きは行わない。色の設定と表示モードは独立させる。
 
 ```text
 [API] → Build
@@ -61,6 +70,15 @@ api.info("Ready");
 ```
 
 失敗時の終了行は `[API] ✘ Build (1.5s)` とする。
+
+上のコマンドが stdout に書く結果は次の JSON。
+
+```json
+{
+  "service": "api",
+  "status": "built"
+}
+```
 
 # 設計候補と未決事項
 
@@ -78,4 +96,4 @@ api.info("Ready");
 - [ ] plain で実行中からパス付きのログを読め、終了行は各 step に一度だけ出る。再描画用の制御文字を含まない。
 - [ ] group・step・通常ログについて、表示対象のイベント列と色・記号の設定が同じなら、時系列表示と非対話の plain の各行が切り詰め前に一致する。
 - [ ] 既定では debug・trace を隠し、両表示で `v` を押すと受信済みの詳細ログも元の位置に表示できる。明示したログレベルは維持する。
-- [ ] 実行中に `p` で往復してもログや結果が重複しない。
+- [ ] 実行中に `p` で往復してもログや結果が重複しない。step 内の `output.json()` は対話では終了時に、非対話では実行中に stdout へ一度だけ出る。

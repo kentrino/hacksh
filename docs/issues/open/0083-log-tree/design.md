@@ -14,6 +14,22 @@
 
 group の作成と step の開始で ID、親 ID、名前を登録する。通常ログは所属先 ID、終了イベントは対応する step の ID、成否、所要時間を持つ。並行処理では受信時に最後に開いた枝を使わず、発行元が付けた ID をたどる。
 
+同じ group の同名 step が開始と逆順に完了する例。イベント名とフィールド名は説明用で、通常ログの category や level などは省略している。
+
+```ts
+[
+  { type: "group", id: "api", name: "API" },
+  { type: "step-start", id: "a", parentId: "api", name: "Build" },
+  { type: "step-start", id: "b", parentId: "api", name: "Build" },
+  { type: "log", scopeId: "a", message: "Compiling A" },
+  { type: "step-end", id: "b", success: true, durationMs: 300 },
+  { type: "step-end", id: "a", success: true, durationMs: 600 },
+  { type: "log", scopeId: "api", message: "Ready" },
+];
+```
+
+ツリーは `Compiling A` を `a` の下に置く。Timeline と非対話の plain は受信順に整形するので、`Compiling A` は `b` の終了行より前に出る。`Ready` は完了済みの step と同じく `api` の直下に置く。
+
 plain の整形処理はイベント、解決済みのパス、色や記号の設定を受け取り、表示順に行を返す。端末への書き込みや幅の判定は呼び出し側に任せる。
 
 | イベント | パスの起点 | 整形例 |
@@ -39,6 +55,19 @@ plain の整形処理はイベント、解決済みのパス、色や記号の�
 - Timeline は既定で末尾を追い、Logs 欄の ↑・↓・PageUp・PageDown でスクロールし、End で末尾に戻る。スクロール位置は表示ごとに保持する。長い行は一覧性を優先して、ANSI 制御列を幅に含めず全角文字の表示幅を考慮して末尾を省略する。元の行は変更せず、リサイズ時に表示範囲を計算し直す。切り替え時に履歴を端末へ再出力しない。失敗・中断時は従来どおり画面終了後に診断を stderr に書く。対象ログには共通の plain 整形処理を使い、画面上の省略や `v` の操作を反映しない。
 - 表示モード、詳細ログの表示設定、ツリーの展開状態は Ink の外で保持し、プロンプトなどによる描画の中断後も復元する。Timeline 中も step の完了を反映し、失敗した枝はツリーに戻った時点で祖先まで開いているようにする。
 - `output()` は step 内から呼んでも Outputs 欄に表示する。対話中は従来どおり終了時に stdout に一度だけ書く。切り替えで Printer を交換したり、過去のイベントを送信し直したりしない。
+
+Ink 側の構成例。`p` で更新する `logView` は実行中の Printer が保持し、`RunView` の再描画に渡す。Outputs 欄には同じ出力データを渡し続ける。
+
+```tsx
+<Box flexDirection="column">
+  {logView === "tree" ? (
+    <LogTree tree={logTree} />
+  ) : (
+    <LogTimeline lines={timelineLines} />
+  )}
+  <Outputs items={outputs} />
+</Box>
+```
 
 ## 検証
 
