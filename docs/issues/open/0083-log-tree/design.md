@@ -2,11 +2,11 @@
 
 [0083 の外部設計](issue.md) に対し、ログの書式と端末の制御を次のように分ける。
 
-| 表示 | ログの組み立て | 描画先 |
-| --- | --- | --- |
-| 非対話の plain | 共通の plain 整形処理 | stderr に逐次追記 |
-| 対話画面の時系列表示（Timeline） | 共通の plain 整形処理 | Ink の Logs 欄 |
-| 対話画面のツリー | 親 ID と各 step の状態から枝を構成 | Ink の Logs 欄 |
+| 表示                             | ログの組み立て                     | 描画先            |
+| -------------------------------- | ---------------------------------- | ----------------- |
+| 非対話の plain                   | 共通の plain 整形処理              | stderr に逐次追記 |
+| 対話画面の時系列表示（Timeline） | 共通の plain 整形処理              | Ink の Logs 欄    |
+| 対話画面のツリー                 | 親 ID と各 step の状態から枝を構成 | Ink の Logs 欄    |
 
 ## 同じイベントから二つの見方を作る
 
@@ -32,12 +32,12 @@ group の作成と step の開始で ID、親 ID、名前を登録する。通�
 
 plain の整形処理はイベント、解決済みのパス、色や記号の設定を受け取り、表示順に行を返す。端末への書き込みや幅の判定は呼び出し側に任せる。
 
-| イベント | パスの起点 | 整形例 |
-| --- | --- | --- |
-| group 作成 | — | 行を出さない |
-| step 開始 | step の親 | `[API] → Build` |
-| 通常ログ | ログの所属先 | `[API › Build] Compiling` |
-| step 終了 | step の親 | `[API] ✔ Build (1.5s)` |
+| イベント   | パスの起点   | 整形例                    |
+| ---------- | ------------ | ------------------------- |
+| group 作成 | —            | 行を出さない              |
+| step 開始  | step の親    | `[API] → Build`           |
+| 通常ログ   | ログの所属先 | `[API › Build] Compiling` |
+| step 終了  | step の親    | `[API] ✔ Build (1.5s)`    |
 
 パスが空なら接頭辞を省き、通常ログと単発 step は既存の plain 書式を使う。パスがある場合は各行の左罫線をパスに置き換え、warn・error や単発 step の記号はパスの後に残す。複数行のメッセージでは続きの行にもパスを付ける。同名の並列 step は内部では ID で区別し、表示名の区別は [issue の未決事項](issue.md#設計候補と未決事項) とする。
 
@@ -60,11 +60,7 @@ Ink 側の構成例。`p` で更新する `logView` は実行中の Printer が�
 
 ```tsx
 <Box flexDirection="column">
-  {logView === "tree" ? (
-    <LogTree tree={logTree} />
-  ) : (
-    <LogTimeline lines={timelineLines} />
-  )}
+  {logView === "tree" ? <LogTree tree={logTree} /> : <LogTimeline lines={timelineLines} />}
   <Outputs items={outputs} />
 </Box>
 ```
