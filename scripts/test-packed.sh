@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+repo_root=$(pwd)
 project=$(mktemp -d)
-trap 'rm -rf "$project"' EXIT
+bin_consumer=$(mktemp -d)
+trap 'rm -rf "$project" "$bin_consumer"' EXIT
 
 pnpm build
 pnpm --filter hacksh pack --pack-destination "$project"
@@ -20,7 +22,7 @@ node --input-type=module -e '
     JSON.stringify({ compilerOptions: root.compilerOptions, include: ["src"], exclude: ["node_modules"] }, null, 2) + "\n",
   );
 ' "$project/examples/tsconfig.json"
-cp -R examples/{package.json,src,features.config.json} "$project/examples/"
+cp -R examples/{package.json,src,features.config.json,packable-cli} "$project/examples/"
 # The PTY driver lives outside the consumer package, just as in the workspace.
 mkdir -p "$project/scripts/test-support"
 cp scripts/test-support/terminal.ts "$project/scripts/test-support/"
@@ -56,7 +58,7 @@ if grep -r -n --include='*.js' --exclude='interactive-*.js' -E "(from|import|req
   exit 1
 fi
 pnpm exec tsc --noEmit
-pnpm test
+pnpm test src
 # Verify packed HackshError narrowing, shared constructor identity, shared execution context,
 # argument parsing, exit codes, and structured event contracts across entry points.
 node --input-type=module -e '
@@ -241,3 +243,90 @@ if grep -q 'Column ' artwork.txt || grep -q '[░▒▓█]' diagnostics.txt; th
   echo "Dashboard mixed artwork and diagnostics" >&2
   exit 1
 fi
+
+# Pack the minimal CLI example and verify its installed bin in an isolated outside project.
+pnpm --dir "$repo_root/examples/packable-cli" pack --pack-destination "$bin_consumer"
+mv "$bin_consumer"/hacksh-greet-*.tgz "$bin_consumer/hacksh-greet.tgz"
+cp "$project/hacksh.tgz" "$bin_consumer/hacksh.tgz"
+
+tar_list=$(tar -tzf "$bin_consumer/hacksh-greet.tgz")
+printf '%s\n' "$tar_list" | grep -q '^package/bin/hacksh-greet.js$'
+printf '%s\n' "$tar_list" | grep -q '^package/src/command.js$'
+if printf '%s\n' "$tar_list" | grep -q '^package/test/'; then
+  echo "Packed CLI tarball unexpectedly included test files" >&2
+  exit 1
+fi
+
+cat > "$bin_consumer/package.json" <<'JSON'
+{
+  "name": "packable-cli-consumer",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hacksh-greet": "file:./hacksh-greet.tgz"
+  }
+}
+JSON
+
+cat > "$bin_consumer/pnpm-workspace.yaml" <<'YAML'
+overrides:
+  hacksh: file:./hacksh.tgz
+YAML
+
+cd "$bin_consumer"
+pnpm install --no-frozen-lockfile
+grep -q 'file:hacksh.tgz' "$bin_consumer/pnpm-lock.yaml"
+test -x "$bin_consumer/node_modules/.bin/hacksh-greet"
+
+node --input-type=module -e '
+  import assert from "node:assert/strict";
+  import { spawnSync } from "node:child_process";
+
+  const bin = process.argv[1];
+  const run = (args) => spawnSync(bin, args, { encoding: "utf8" });
+
+  // Help output and exit code 0.
+  const help = run(["--help"]);
+  assert.equal(help.error, undefined);
+  assert.equal(help.status, 0);
+  assert.match(help.stdout, /USAGE\s+hacksh-greet/);
+  assert.match(help.stdout, /--greeting/);
+
+  // Auto version resolved from the installed package.json.
+  const version = run(["--version"]);
+  assert.equal(version.status, 0);
+  assert.match(version.stdout, /0\.1\.0/);
+
+  // Valid text input: stdout carries greetings, stderr carries structured progress log.
+  const textRun = run(["World", "--greeting", "Hi", "--repeat", "2"]);
+  assert.equal(textRun.status, 0);
+  assert.equal(textRun.stdout, "Hi, World!\nHi, World!\n");
+  assert.match(textRun.stderr, /Prepared 2 greeting\(s\) for World/);
+
+  // Valid JSON input.
+  const jsonRun = run(["World", "--json"]);
+  assert.equal(jsonRun.status, 0);
+  assert.deepEqual(JSON.parse(jsonRun.stdout), {
+    name: "World",
+    greeting: "Hello",
+    messages: ["Hello, World!"],
+  });
+
+  // Validation error (missing required positional): exit code 2, error on stderr, empty stdout.
+  const missing = run([]);
+  assert.equal(missing.status, 2);
+  assert.equal(missing.stdout, "");
+  assert.match(missing.stderr, /NAME/);
+
+  // Validation error (out-of-range option): exit code 2, error on stderr, empty stdout.
+  const outOfRange = run(["World", "--repeat", "0"]);
+  assert.equal(outOfRange.status, 2);
+  assert.equal(outOfRange.stdout, "");
+  assert.ok(outOfRange.stderr.trim().length > 0);
+
+  // Domain error (blank name): exit code 1, error on stderr, empty stdout.
+  const domainErr = run(["   "]);
+  assert.equal(domainErr.status, 1);
+  assert.equal(domainErr.stdout, "");
+  assert.match(domainErr.stderr, /Recipient name must not be blank/);
+' "$bin_consumer/node_modules/.bin/hacksh-greet"

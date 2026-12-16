@@ -1,0 +1,24 @@
+{
+  "name": "hacksh-greet",
+  "version": "0.1.0",
+  "description": "Minimal packable Node.js CLI example built with hacksh",
+  "bin": {
+    "hacksh-greet": "./bin/hacksh-greet.js"
+  },
+  "files": [
+    "bin",
+    "src"
+  ],
+  "type": "module",
+  "scripts": {
+    "start": "node ./bin/hacksh-greet.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "hacksh": "^0.34.0",
+    "zod": "^4.0.0"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}

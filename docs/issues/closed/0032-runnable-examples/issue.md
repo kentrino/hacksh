@@ -15,12 +15,15 @@ theme: oss-readiness
 
 # 完了条件
 
-- CI で既存の例の型検査とスモークテストを維持し、新しい例も検証する。
-- pack した CLI をワークスペース外の一時プロジェクトにインストールし、今回ビルドした hacksh を使って bin を起動する。help・正常入力・エラー入力の出力と終了コードを検証する。
-- GitHub 認証、個人設定、実際の npm 公開を必要としない。
+- [x] CI で既存の例の型検査とスモークテストを維持し、新しい例も検証する。
+- [x] pack した CLI をワークスペース外の一時プロジェクトにインストールし、今回ビルドした hacksh を使って bin を起動する。help・正常入力・エラー入力の出力と終了コードを検証する。
+- [x] GitHub 認証、個人設定、実際の npm 公開を必要としない。
 
 # 関連ファイル
 
+- `examples/packable-cli/`
+- `examples/src/packable-cli.test.ts`
 - `examples/README.md`
+- `README.md`
 - `scripts/test-packed.sh`
 - `docs/issues/closed/0029-command-testing/issue.md`

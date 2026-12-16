@@ -68,9 +68,22 @@ panel, **Page Up** for earlier child output and **End** for the latest lines.
 Click a panel header to toggle it. Set `NO_COLOR=1` for monochrome art.
 Piping to `cat` skips the pause and separates artwork on stdout from diagnostics on stderr.
 
+## Packable CLI
+
+[`examples/packable-cli`](./packable-cli/README.md) is a minimal Node.js `bin` package (`hacksh-greet`) showing how to go from a runnable command to `node --test` (using `hacksh/testing`), `pnpm pack`, and local installation into an outside project. It requires Node.js 22.18 or later and executable permissions on `bin/hacksh-greet.js` (`chmod +x bin/hacksh-greet.js`).
+
+```sh
+node examples/packable-cli/bin/hacksh-greet.js --help
+node examples/packable-cli/bin/hacksh-greet.js World --greeting Hi --repeat 2
+(cd examples/packable-cli && node --test)
+pnpm --dir examples/packable-cli pack
+```
+
 ## Tests
 
 Run `vp test examples` from the repository root to test against source. The tests
-exercise the same two CLIs with stubs from `hacksh/testing` and in real PTYs.
-Run `pnpm test:packed` to install the tarball in a temporary workspace, check its
-public types and repeat the tests against the installed package.
+exercise the CLIs with stubs from `hacksh/testing`, in real PTYs, and via `node --test`
+for `packable-cli`.
+Run `pnpm test:packed` to install the `hacksh` tarball in a temporary workspace, check its
+public types, repeat the tests against the installed package, and pack and install
+`examples/packable-cli` into an outside temporary project to verify its installed `bin`.

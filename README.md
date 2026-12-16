@@ -7,6 +7,7 @@ interactive input with `prompt`.
 
 - [Install](#install)
 - [Quick start](#quick-start)
+- [Examples and packaging](#examples-and-packaging)
 - [Arguments](#arguments)
   - [Options and flags](#options-and-flags)
   - [Positional arguments](#positional-arguments)
@@ -89,6 +90,37 @@ captures output with one final newline removed, throws on failure, and observes 
 cancellation. See [Arguments](#arguments) for option and positional rules,
 [The run context](#the-run-context) for `exec`, `output`, `logger`, `prompt`, and `signal`, and
 [Output](#output) for how results and logs are split between stdout and stderr.
+
+## Examples and packaging
+
+Runnable examples live under [`examples/`](./examples/README.md). To go from a runnable command to
+a distributable npm `bin` package, see the minimal packable CLI in
+[`examples/packable-cli/`](./examples/packable-cli/README.md):
+
+- **Requirements**: Node.js `>=22.18.0` (`"type": "module"`, no build step) and executable
+  permissions on the `bin` script (`chmod +x bin/hacksh-greet.js`, starting with
+  `#!/usr/bin/env node`).
+- **Package layout**: `package.json` declares `bin`, `files` (`["bin", "src"]`), `engines`, and
+  runtime dependencies (`hacksh` and `zod`), keeping `test/` out of the published tarball.
+- **Run → Test → Pack → Local install**:
+
+```sh
+# 1. Build hacksh in this workspace and run the CLI
+pnpm build
+node examples/packable-cli/bin/hacksh-greet.js World --greeting Hi --repeat 2
+
+# 2. Run unit tests with node:test and hacksh/testing
+(cd examples/packable-cli && node --test)
+
+# 3. Pack the CLI into a tarball (no npm publish or GitHub auth needed)
+pnpm --dir examples/packable-cli pack
+
+# 4. Verify local install and installed bin end-to-end (same flow as CI)
+pnpm test:packed
+```
+
+See [`examples/packable-cli/README.md`](./examples/packable-cli/README.md) for the manual local
+install commands into a temporary project outside the workspace.
 
 ## Arguments
 
@@ -1846,8 +1878,9 @@ result.records; // [{ name: "b", version: "2" }]
     test, and build suite (`vp run ready`).
   - Ubuntu (`ubuntu-latest`) with the minimum supported version Node.js `22.18.0` runs the
     packed-tarball consumer checks (`pnpm test:packed`): installing the packed tarball, checking
-    consumer types against published declarations, running the example suite, and verifying public
-    entry-point contracts.
+    consumer types against published declarations, running the example suite, verifying public
+    entry-point contracts, and packing and installing the `examples/packable-cli` `bin` into an
+    isolated project outside the workspace.
 - **Not in initial support guarantee**: Windows, macOS, Deno, and Bun are not verified in CI and
   are outside the initial compatibility guarantee.
 
@@ -1907,7 +1940,8 @@ toolchain (Xcode Command Line Tools on macOS).
 
 The regular `vp test` suite includes the examples and resolves their imports to source.
 CI also installs the tarball in a temporary copy of the examples on Node 22.18.0,
-checks their types against the published declarations, and reruns the example tests.
+checks their types against the published declarations, reruns the example tests, and packs and
+installs `examples/packable-cli` into an outside temporary project to verify its `bin`.
 
 ## Name and acknowledgments
 
