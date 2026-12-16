@@ -15,6 +15,7 @@ import {
   withContext,
   HackshError,
   type CommandTreeNode,
+  type ConfigErrorReason,
   type ExitCodeCategory,
   type HackshContext,
   parseArgs,
@@ -23,6 +24,10 @@ import {
   type ErrorDetailOf,
   type HackshErrorDetail,
   type HackshErrorKind as DetailHackshErrorKind,
+  type PipeErrorReason,
+  type PromptErrorReason,
+  type StdinErrorReason,
+  type UsageErrorReason,
   type UsageSummary,
   type ValidationIssueReason,
   type Exec,
@@ -1328,6 +1333,8 @@ describe("public context API", () => {
 
 describe("public compatibility contracts", () => {
   it("pins public union discriminants and omits schemaVersion from structured contracts", () => {
+    type KeysOfUnion<T> = T extends unknown ? keyof T : never;
+
     expectTypeOf<PrintEvent["type"]>().toEqualTypeOf<
       "usage" | "version" | "error" | "log" | "prompt" | "wait" | "output" | "exec" | "exec-output"
     >();
@@ -1347,6 +1354,9 @@ describe("public compatibility contracts", () => {
       | "thrown"
       | "unexpected"
     >();
+    expectTypeOf<UsageErrorReason>().toEqualTypeOf<
+      "unknown-command" | "missing-command" | "invalid-arguments" | "invalid-environment"
+    >();
     expectTypeOf<ValidationIssueReason>().toEqualTypeOf<
       | "missing-value"
       | "unexpected-value"
@@ -1357,17 +1367,60 @@ describe("public compatibility contracts", () => {
       | "invalid-json"
       | "duplicate-option"
     >();
+    expectTypeOf<ConfigErrorReason>().toEqualTypeOf<"read" | "parse" | "invalid-shape">();
+    expectTypeOf<PromptErrorReason>().toEqualTypeOf<
+      | "non-interactive"
+      | "cancelled"
+      | "aborted"
+      | "eof"
+      | "overlapping"
+      | "invalid-options"
+      | "input-error"
+      | "printer-error"
+    >();
+    expectTypeOf<StdinErrorReason>().toEqualTypeOf<
+      | "tty"
+      | "empty"
+      | "invalid-json"
+      | "invalid-value"
+      | "consumed"
+      | "overlapping"
+      | "aborted"
+      | "input-error"
+    >();
+    expectTypeOf<PipeErrorReason>().toEqualTypeOf<
+      | "invalid-value"
+      | "not-serializable"
+      | "duplicate"
+      | "missing"
+      | "closed"
+      | "disconnected"
+      | "write-error"
+    >();
+    expectTypeOf<ExecFailureReason>().toEqualTypeOf<
+      | "exit-code"
+      | "signal"
+      | "spawn"
+      | "timeout"
+      | "aborted"
+      | "output-limit"
+      | "non-interactive"
+      | "overlapping"
+    >();
     expectTypeOf<ExitCodeCategory>().toEqualTypeOf<
       "usage" | "stdin" | "pipe" | "error" | "unexpected"
     >();
 
-    expectTypeOf<Extract<keyof PrintEvent, "schemaVersion">>().toEqualTypeOf<never>();
+    expectTypeOf<Extract<KeysOfUnion<PrintEvent>, "schemaVersion">>().toEqualTypeOf<never>();
+    expectTypeOf<
+      Extract<KeysOfUnion<HackshErrorSummary>, "schemaVersion">
+    >().toEqualTypeOf<never>();
     expectTypeOf<Extract<keyof UsageSummary, "schemaVersion">>().toEqualTypeOf<never>();
     expectTypeOf<Extract<keyof CommandTreeNode, "schemaVersion">>().toEqualTypeOf<never>();
     expectTypeOf<Extract<keyof LogRecord, "schemaVersion">>().toEqualTypeOf<never>();
   });
 
-  it("preserves exit codes and schema-free structured events without schemaVersion", async () => {
+  it("preserves default exit codes and structured event shapes", async () => {
     const cli = defineCommand({
       name: "compat-cli",
       version: "1.2.3",
@@ -1386,6 +1439,30 @@ describe("public compatibility contracts", () => {
             throw new HackshError("custom exit", { kind: "exit", exitCode: 7 });
           },
         }),
+        "stdin-tty": defineCommand({
+          run() {
+            throw new HackshError("stdin is a tty", { kind: "stdin", reason: "tty" });
+          },
+        }),
+        "stdin-empty": defineCommand({
+          run() {
+            throw new HackshError("stdin is empty", { kind: "stdin", reason: "empty" });
+          },
+        }),
+        "pipe-fail": defineCommand({
+          run() {
+            throw new HackshError("pipe missing", { kind: "pipe", reason: "missing" });
+          },
+        }),
+        "prompt-cancel": defineCommand({
+          run() {
+            throw new HackshError("prompt cancelled", {
+              kind: "prompt",
+              reason: "cancelled",
+              prompt: { kind: "confirm", message: "Continue?" },
+            });
+          },
+        }),
       },
       run({ args, logger, output }) {
         logger.info("Running with {flag}", { flag: args.flag });
@@ -1395,12 +1472,8 @@ describe("public compatibility contracts", () => {
 
     const ok = await runTestCommand(cli, ["--flag", "--count", "2"]);
     expect(ok.exitCode).toBe(0);
-    for (const event of ok.events) {
-      expect("schemaVersion" in event).toBe(false);
-    }
     const logEvent = ok.events.find((event) => event.type === "log");
     expect(logEvent?.type).toBe("log");
-    expect(logEvent && "schemaVersion" in logEvent.record).toBe(false);
     const jsonEvent = ok.events.find((event) => event.type === "output" && event.kind === "json");
     expect(jsonEvent).toEqual({
       type: "output",
@@ -1409,9 +1482,9 @@ describe("public compatibility contracts", () => {
     });
 
     const usageSummary = summarizeUsage(cli);
-    expect("schemaVersion" in usageSummary).toBe(false);
+    expect(usageSummary.name).toBe("compat-cli");
     const tree = describeCommandTree(cli);
-    expect("schemaVersion" in tree).toBe(false);
+    expect(tree.name).toBe("compat-cli");
 
     const invalid = await runTestCommand(cli, ["--count", "nope"]);
     expect(invalid.exitCode).toBe(2);
@@ -1428,5 +1501,21 @@ describe("public compatibility contracts", () => {
     const customExit = await runTestCommand(cli, ["exit"]);
     expect(customExit.exitCode).toBe(7);
     expect(customExit.error?.detail.kind).toBe("exit");
+
+    const stdinTty = await runTestCommand(cli, ["stdin-tty"]);
+    expect(stdinTty.exitCode).toBe(2);
+    expect(stdinTty.error?.detail.kind).toBe("stdin");
+
+    const stdinEmpty = await runTestCommand(cli, ["stdin-empty"]);
+    expect(stdinEmpty.exitCode).toBe(1);
+    expect(stdinEmpty.error?.detail.kind).toBe("stdin");
+
+    const pipeFail = await runTestCommand(cli, ["pipe-fail"]);
+    expect(pipeFail.exitCode).toBe(1);
+    expect(pipeFail.error?.detail.kind).toBe("pipe");
+
+    const promptCancel = await runTestCommand(cli, ["prompt-cancel"]);
+    expect(promptCancel.exitCode).toBe(130);
+    expect(promptCancel.error?.detail.kind).toBe("prompt");
   });
 });

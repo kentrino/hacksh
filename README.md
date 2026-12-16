@@ -1871,6 +1871,8 @@ codes, structured results and errors (`HackshError`, `kind` and `reason` codes, 
 - **No separate `schemaVersion`**: JSON output and structured events follow the package version;
   hacksh does not introduce an independent `schemaVersion` field.
 - **Forward-compatible consumers**: consumers should ignore unknown fields and unknown event kinds.
+  Adding optional fields to an existing event or summary is non-breaking and may ship in a minor
+  or patch release.
 - **Union additions**: adding a new event kind (`PrintEvent["type"]`) or error summary kind
   (`HackshErrorSummary["kind"]`) that can break exhaustive `switch` checks on public union types is
   released in a minor version.

@@ -24,6 +24,8 @@ export const detailUnexpectedKind: Main.HackshErrorKind = "unexpected";
 
 type Exact<A, B> =
   (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : never;
+type KeysOfUnion<T> = T extends unknown ? keyof T : never;
+
 export const deprecatedPrinterErrorKindEqualsSummaryKind: Exact<
   Printer.HackshErrorKind,
   Printer.HackshErrorSummaryKind
@@ -31,4 +33,44 @@ export const deprecatedPrinterErrorKindEqualsSummaryKind: Exact<
 export const summaryKindEqualsSummaryField: Exact<
   Printer.HackshErrorSummaryKind,
   Printer.HackshErrorSummary["kind"]
+> = true;
+
+// Pin published union discriminants and absence of schemaVersion against bundled declarations.
+export const printEventTypesPinned: Exact<
+  Printer.PrintEvent["type"],
+  "usage" | "version" | "error" | "log" | "prompt" | "wait" | "output" | "exec" | "exec-output"
+> = true;
+export const errorKindsPinned: Exact<
+  Main.HackshErrorKind,
+  "error" | "usage" | "validation" | "config" | "exec" | "exit" | "prompt" | "stdin" | "pipe"
+> = true;
+export const summaryKindsPinned: Exact<
+  Printer.HackshErrorSummaryKind,
+  | "error"
+  | "usage"
+  | "validation"
+  | "config"
+  | "exec"
+  | "exit"
+  | "prompt"
+  | "stdin"
+  | "pipe"
+  | "thrown"
+  | "unexpected"
+> = true;
+export const exitCodeCategoriesPinned: Exact<
+  Main.ExitCodeCategory,
+  "usage" | "stdin" | "pipe" | "error" | "unexpected"
+> = true;
+export const printEventOmitsSchemaVersion: Exact<
+  Extract<KeysOfUnion<Printer.PrintEvent>, "schemaVersion">,
+  never
+> = true;
+export const usageSummaryOmitsSchemaVersion: Exact<
+  Extract<keyof Main.UsageSummary, "schemaVersion">,
+  never
+> = true;
+export const commandTreeOmitsSchemaVersion: Exact<
+  Extract<keyof Main.CommandTreeNode, "schemaVersion">,
+  never
 > = true;
