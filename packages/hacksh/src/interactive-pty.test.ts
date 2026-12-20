@@ -250,3 +250,65 @@ it("discloses info properties and child history after command completion", async
     },
   ]);
 });
+
+async function runInlineSelectPrinter(argv: string[]) {
+  const indexUrl = new URL("./index.ts", import.meta.url).href;
+  const printerUrl = new URL("./printer-api.ts", import.meta.url).href;
+  const script = `
+    import { setTimeout } from "node:timers/promises";
+    import { z } from "zod";
+    import { defineCommand, runMain } from ${JSON.stringify(indexUrl)};
+    import { createPrettyPrinter } from ${JSON.stringify(printerUrl)};
+
+    const cli = defineCommand({
+      name: "pty-select",
+      args: z.object({ ascii: z.boolean().default(false) }),
+      async run({ logger, output }) {
+        logger.success("ready");
+        output.println("done");
+        await setTimeout(100);
+      },
+    });
+
+    await runMain(cli, {
+      argv: process.argv.slice(1),
+      selectPrinter: ({ rootArgs }) =>
+        rootArgs.ascii ? createPrettyPrinter({ symbols: "ascii" }) : undefined,
+    });
+  `;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", script, "--", ...argv], {
+    rows: 12,
+    cols: 40,
+    env: { PATH: process.env.PATH, NO_COLOR: "1" },
+  });
+  let output = "";
+  const data = child.onData((chunk) => {
+    output += chunk;
+  });
+  const timer = setTimeout(() => child.kill("SIGKILL"), 4000);
+  try {
+    const code = await new Promise<number>((resolve) =>
+      child.onExit((event) => resolve(event.exitCode)),
+    );
+    const parts = output.replaceAll("\r", "").split(leave);
+    const final = parts.length > 1 ? parts.pop() : undefined;
+    const screen = parts.join(leave) + (final === undefined ? "" : leave);
+    return { code, screen, final, output: output.replaceAll("\r", "") };
+  } finally {
+    clearTimeout(timer);
+    data.dispose();
+  }
+}
+
+it("keeps interactive mode when selectPrinter returns undefined and disables it when a custom printer is returned", async () => {
+  const auto = await runInlineSelectPrinter([]);
+  expect(auto.code).toBe(0);
+  expect(auto.screen).toContain(enter);
+  expect(auto.final?.replaceAll("\x1b[?25h", "")).toBe("done\n");
+
+  const custom = await runInlineSelectPrinter(["--ascii=1"]);
+  expect(custom.code).toBe(0);
+  expect(custom.output).not.toContain(enter);
+  expect(custom.output).toContain("+  [pty-select] ready");
+  expect(custom.output).toContain("done");
+});

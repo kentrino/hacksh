@@ -1,3 +1,4 @@
+export { getContext, withContext, type HackshContext } from "./context.ts";
 export { defineCommand, defineCommandWith } from "./command.ts";
 export type {
   CommandContext,
@@ -87,6 +88,8 @@ export type {
   ExitCodeCategory,
   ExitCodeOverrides,
   ExplainCommandOptions,
+  PrinterSelectionContext,
+  PrinterSelector,
   RunCommandOptions,
   RunMainOptions,
 } from "./run.ts";

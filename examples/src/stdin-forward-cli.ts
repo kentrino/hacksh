@@ -107,11 +107,17 @@ function isMainModule(): boolean {
   return pathToFileURL(realpathSync(entry)).href === import.meta.url;
 }
 
-if (isMainModule()) {
-  const argv = process.argv.slice(2);
-  const useCustomPrinter = argv.includes("--events") || argv.includes("--events=true");
-  await runMain(stdinForwardCli, {
+export function runStdinForwardCli(
+  argv: readonly string[] = process.argv.slice(2),
+  options?: { env?: Readonly<Record<string, string | undefined>> },
+): Promise<void> {
+  return runMain(stdinForwardCli, {
     argv,
-    printer: useCustomPrinter ? createEventJsonPrinter() : undefined,
+    env: options?.env,
+    selectPrinter: ({ rootArgs }) => (rootArgs.events ? createEventJsonPrinter() : undefined),
   });
+}
+
+if (isMainModule()) {
+  await runStdinForwardCli();
 }

@@ -4,7 +4,9 @@ import * as mini from "zod/mini";
 import {
   defineCommand,
   describeCommandTree,
+  explainCommand,
   HackshError,
+  parseArgs,
   renderUsage,
   summarizeUsage,
   type ValidationIssue,
@@ -46,12 +48,12 @@ describe("argument parsing and validation", () => {
   ])("uses wrapped metadata for aliases and environment fallback with %s", async (_name, args) => {
     const command = defineCommand({ args });
     const env = { CUSTOM_VALUE: "environment" };
-    await expect(parseCommandArgs(command, [], undefined, env)).resolves.toMatchObject({
+    await expect(parseCommandArgs(command, [], { sources: { env } })).resolves.toMatchObject({
       args: { value: "environment" },
     });
     for (const alias of ["-q", "-Q"]) {
       await expect(
-        parseCommandArgs(command, [alias, "cli"], undefined, env),
+        parseCommandArgs(command, [alias, "cli"], { sources: { env } }),
       ).resolves.toMatchObject({
         args: { value: "cli" },
       });
@@ -930,5 +932,252 @@ describe("non-repeatable options given more than once", () => {
     const serialized = JSON.stringify([result.error?.message, result.events]);
     expect(serialized).not.toContain("secret-a");
     expect(serialized).not.toContain("secret-b");
+  });
+});
+
+describe("shared option model across parsing, collision checks, help, and explain", () => {
+  it("pairs parsing and help for camelCase, kebab-case, aliases, negation, JSON, repeatable, and builtin short overrides", async () => {
+    const command = defineCommand({
+      name: "tool",
+      version: "1.0.0",
+      args: z.object({
+        hostName: z.string().optional().meta({ alias: "h" }),
+        verboseOutput: z.boolean().default(true).meta({ alias: "v" }),
+        "log-format": z.enum(["text", "json"]).default("text").meta({ alias: "f" }),
+        tag: z.array(z.string()).optional().meta({ alias: "t" }),
+        payload: z.object({ retries: z.number() }).optional().meta({ alias: "p" }),
+        positionals: z.tuple([z.string().optional()]),
+      }),
+    });
+
+    const usage = summarizeUsage(command);
+    expect(
+      usage.options.map(({ name, flags, takesValue, negatable, repeatable, valueType }) => ({
+        name,
+        flags,
+        takesValue,
+        negatable,
+        repeatable,
+        valueType,
+      })),
+    ).toEqual([
+      {
+        name: "host-name",
+        flags: ["-h", "--host-name"],
+        takesValue: true,
+        negatable: false,
+        repeatable: false,
+        valueType: "string",
+      },
+      {
+        name: "verbose-output",
+        flags: ["-v", "--verbose-output"],
+        takesValue: false,
+        negatable: true,
+        repeatable: false,
+        valueType: "boolean",
+      },
+      {
+        name: "log-format",
+        flags: ["-f", "--log-format"],
+        takesValue: true,
+        negatable: false,
+        repeatable: false,
+        valueType: "string",
+      },
+      {
+        name: "tag",
+        flags: ["-t", "--tag"],
+        takesValue: true,
+        negatable: false,
+        repeatable: true,
+        valueType: "string",
+      },
+      {
+        name: "payload",
+        flags: ["-p", "--payload"],
+        takesValue: true,
+        negatable: false,
+        repeatable: false,
+        valueType: "json",
+      },
+    ]);
+    expect(usage.builtins).toEqual([
+      { name: "help", flags: ["--help"], description: "Show help" },
+      { name: "version", flags: ["--version"], description: "Show version" },
+    ]);
+
+    const parsedCamel = await parseArgs(command, [
+      "--hostName",
+      "example.com",
+      "--no-verboseOutput",
+      "--log-format",
+      "json",
+      "--tag",
+      "a",
+      "-t",
+      "b",
+      "-p",
+      '{"retries":3}',
+      "target",
+    ]);
+    expect(parsedCamel.args).toEqual({
+      hostName: "example.com",
+      verboseOutput: false,
+      "log-format": "json",
+      tag: ["a", "b"],
+      payload: { retries: 3 },
+      positionals: ["target"],
+    });
+
+    const parsedKebabAndShorts = await parseArgs(command, [
+      "-h",
+      "api.local",
+      "-v",
+      "-f",
+      "text",
+      "--payload",
+      '{"retries":1}',
+    ]);
+    expect(parsedKebabAndShorts.args).toEqual({
+      hostName: "api.local",
+      verboseOutput: true,
+      "log-format": "text",
+      payload: { retries: 1 },
+      positionals: [],
+    });
+  });
+
+  it("pairs root/subcommand collision checks with help option descriptors", async () => {
+    const colliding = defineCommand({
+      name: "tool",
+      args: z.object({
+        dryRun: z.boolean().default(false).meta({ alias: "d" }),
+      }),
+      subCommands: {
+        deploy: defineCommand({
+          args: z.object({
+            "dry-run": z.boolean().default(false),
+          }),
+          run() {},
+        }),
+      },
+    });
+
+    const usage = summarizeUsage(colliding, { commandPath: ["deploy"] });
+    expect(usage.rootOptions.map((option) => option.name)).toEqual(["dry-run"]);
+    expect(usage.options.map((option) => option.name)).toEqual(["dry-run"]);
+    await expect(runTestCommand(colliding, ["deploy"])).rejects.toThrow(
+      /Option `--dry-run` on `deploy` collides with `--dry-run` on `tool`/,
+    );
+  });
+
+  it("aligns run and explain on precedence, explicit false vs omission, and parent positionals", async () => {
+    let observedRoot: Record<string, unknown> | undefined;
+    let observedChild: Record<string, unknown> | undefined;
+    const rootArgsSchema = z.object({
+      profile: z.string().default("default-profile"),
+      color: z.boolean().default(true),
+      positionals: z.tuple([z.string()]),
+    });
+    const cli = defineCommand({
+      name: "app",
+      args: rootArgsSchema,
+      subCommands: {
+        deploy: defineCommand({
+          rootArgs: rootArgsSchema,
+          args: z.object({
+            dryRun: z.boolean().default(false),
+            note: z.string().default("default-note"),
+            positionals: z.tuple([z.string()]),
+          }),
+          run(ctx) {
+            observedRoot = { ...ctx.rootArgs };
+            observedChild = { ...ctx.args };
+          },
+        }),
+      },
+    });
+
+    const env = {
+      APP_PROFILE: "env-profile",
+      APP_COLOR: "true",
+      APP_DEPLOY_NOTE: "env-note",
+    };
+    const config = {
+      layers: [
+        {
+          scope: "project" as const,
+          file: "/repo/app.config.json",
+          data: {
+            profile: "project-profile",
+            color: true,
+            deploy: { dryRun: true, note: "project-note" },
+          },
+        },
+        {
+          scope: "user" as const,
+          file: "/home/.config/app/config.json",
+          data: {
+            profile: "user-profile",
+            deploy: { note: "user-note" },
+          },
+        },
+      ],
+    };
+
+    // Explicit false (--no-color) overrides env/config; omitted dryRun falls through to project config;
+    // parent positionals are not required or passed to the subcommand.
+    const argv = ["--no-color", "deploy", "prod"];
+    const outcome = await runTestCommand(cli, argv, { env, config });
+    expect(outcome.exitCode).toBe(0);
+    expect(observedRoot).toEqual({ profile: "env-profile", color: false });
+    expect(observedRoot).not.toHaveProperty("positionals");
+    expect(observedChild).toEqual({
+      dryRun: true,
+      note: "env-note",
+      positionals: ["prod"],
+    });
+
+    const explanation = await explainCommand(cli, argv, { env, config });
+    expect(explanation.ok).toBe(true);
+    expect(explanation.commandPath).toEqual(["deploy"]);
+    expect(explanation.segments).toHaveLength(2);
+    expect(explanation.segments[0]?.values).toMatchObject([
+      {
+        name: "profile",
+        status: "set",
+        source: { kind: "env", name: "APP_PROFILE" },
+        value: "env-profile",
+      },
+      {
+        name: "color",
+        status: "set",
+        source: { kind: "option", flag: "--no-color" },
+        value: false,
+      },
+    ]);
+    expect(explanation.segments[0]?.values.some((item) => item.kind === "argument")).toBe(false);
+    expect(explanation.segments[1]?.values).toMatchObject([
+      {
+        name: "dry-run",
+        status: "set",
+        source: { kind: "config", scope: "project", keyPath: ["deploy", "dryRun"] },
+        value: true,
+      },
+      {
+        name: "note",
+        status: "set",
+        source: { kind: "env", name: "APP_DEPLOY_NOTE" },
+        value: "env-note",
+      },
+      {
+        name: "ARG1",
+        kind: "argument",
+        status: "set",
+        source: { kind: "positional", position: 1 },
+        value: "prod",
+      },
+    ]);
   });
 });

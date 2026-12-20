@@ -21,6 +21,7 @@ interactive input with `prompt`.
   - [Structured logging](#structured-logging)
   - [Interactive input](#interactive-input)
   - [Cancellation and exit status](#cancellation-and-exit-status)
+  - [Shared execution context](#shared-execution-context)
 - [Pipe commands](#pipe-commands)
   - [Check a pipe before running it](#check-a-pipe-before-running-it)
 - [Output](#output)
@@ -981,6 +982,55 @@ does not receive these errors. The stack follows as a `debug` log record with th
 its `error` property, so the default `info` level hides it. Set `<CLI_NAME>_LOG_LEVEL=debug`, pass
 `logLevel: "debug"`, or write a log file to see it. `runCommand` still rejects with these values.
 
+### Shared execution context
+
+Deep helper functions and workspace packages can read the running command's `logger`, `signal`,
+`exec`, and `wait` without threading `CommandContext` through every call signature. Import
+`getContext`, `withContext`, and `type HackshContext` from `hacksh/context` (or `hacksh`):
+
+```ts
+import { getContext, withContext } from "hacksh/context";
+
+export async function inspectRepo(cwd: string) {
+  const { logger, signal, exec, wait } = getContext();
+  logger.debug("Inspecting repository", { cwd });
+  signal.throwIfAborted();
+  return wait(() => exec("git", ["status", "--short"], { cwd }), {
+    message: "Scanning workspace",
+  });
+}
+
+// Narrow the logger or attach a scoped timeout for a subtree of async work:
+await withContext(
+  {
+    logger: getContext().logger.getChild("sync"),
+    signal: AbortSignal.timeout(5_000),
+  },
+  () => inspectRepo("./repo"),
+);
+```
+
+- Call `getContext()` inside functions rather than at module load time so it resolves the active
+  invocation context.
+- `withContext(patch, fn)` overrides only the fields given in `patch` and inherits the rest from
+  the enclosing scope across `await` boundaries. When `patch.signal` is set, it is combined with
+  the parent signal via `AbortSignal.any` so Ctrl-C or broken-pipe cancellation is preserved, and
+  `exec` and `wait` follow the combined signal unless also overridden.
+- Outside `runCommand`, `runMain`, `runTestCommand`, and `withContext` (such as unit tests or
+  standalone scripts), `getContext()` returns fallback implementations: a silent no-op `logger`
+  (including `.with()` and `.getChild()` chains), an un-aborted `signal`, and silent `exec` and
+  `wait` helpers.
+- In unit tests, use `withContext` to inject a test `exec`, `logger`, `wait`, or `signal` into
+  helpers directly, or test full commands with `runTestCommand` and `createStubExec`:
+
+```ts
+import { withContext } from "hacksh/context";
+
+await withContext({ exec: fakeExec, logger: testLogger }, async () => {
+  await inspectRepo("/tmp/demo");
+});
+```
+
 ## Pipe commands
 
 A command that reads JSON from stdin or writes JSON to stdout declares that contract with
@@ -1189,9 +1239,12 @@ messages. The renderer presents only the semantic events that the command emits.
 
 ### Entry points
 
-- `hacksh` exports command definition and execution, logging configuration (`LogDestination` and
+- `hacksh` exports command definition and execution, `getContext` / `withContext`, logging configuration (`LogDestination` and
   `LogLevel`), errors and their details (such as `ValidationIssue` and `StdinIssueSummary`), and
   usage inspection (`summarizeUsage` and its summary types).
+- `hacksh/context` exports `getContext`, `withContext`, and `HackshContext` for libraries and
+  helpers that need the active invocation's `logger`, `signal`, `exec`, and `wait` without
+  importing interactive terminal dependencies.
 - `hacksh/printer` exports printer factories, terminal-mode helpers, `Printer`, `PrintEvent`, and
   renderer payload types such as `LogRecord` and `HackshErrorSummary`.
 - `hacksh/testing` exports helpers for testing commands.
@@ -1379,6 +1432,24 @@ const printer: Printer = {
 
 await runCommand(main, ["--help"], { printer });
 // events[0] is { type: "usage", usage, text, stream: "stdout" }
+```
+
+To choose a printer from validated root options and the resolved terminal mode (for example an
+`--ascii` or `--events` flag), pass `selectPrinter({ rootArgs, mode })` to `runMain` or
+`runCommand` instead of `printer` (combining both is a type error and throws `TypeError` at
+runtime). `rootArgs` is inferred from the root command's named options without positional
+arguments. `selectPrinter` runs synchronously once after all root and subcommand arguments
+validate, and before interactive output or the command handler starts; it is not called for
+`--help`, `--version`, or routing and validation failures. Returning `undefined` keeps automatic
+output selection (including the interactive run view), while returning a `Printer` replaces the
+primary printer (with `logLevel` reapplied and interactive mode disabled) without duplicating file
+logs:
+
+```ts
+await runMain(cli, {
+  selectPrinter: ({ rootArgs }) =>
+    rootArgs.ascii ? createPrettyPrinter({ symbols: "ascii" }) : undefined,
+});
 ```
 
 Use `eventStream` from `hacksh/printer` to follow the built-in printer's `stdout` and `stderr`

@@ -2,7 +2,15 @@ import { describe, expect, it } from "vite-plus/test";
 import { z } from "zod";
 import * as mini from "zod/mini";
 import type { $ZodType } from "zod/v4/core";
-import { isArrayInput, readArgInfo, schemaCarriesConstraint } from "./schema.ts";
+import {
+  aliasList,
+  BOOLEAN_SPELLINGS,
+  isArrayInput,
+  kebabCase,
+  parseBooleanValue,
+  readArgInfo,
+  schemaCarriesConstraint,
+} from "./index.ts";
 
 type TestApi = {
   string: () => $ZodType;
@@ -174,4 +182,19 @@ it("does not infer choices from unions, literals, or refinements", () => {
   expect(readArgInfo(z.union([z.literal("small"), z.literal("large")])).choices).toBeUndefined();
   expect(readArgInfo(z.literal(["small", "large"])).choices).toBeUndefined();
   expect(readArgInfo(z.string().refine((value) => value === "small")).choices).toBeUndefined();
+});
+
+it("normalizes option names, aliases, and explicit boolean spellings", () => {
+  expect(kebabCase("dryRun")).toBe("dry-run");
+  expect(kebabCase("http2Port")).toBe("http2-port");
+  expect(kebabCase("already-kebab")).toBe("already-kebab");
+  expect(aliasList("v")).toEqual(["v"]);
+  expect(aliasList(["v", "V"])).toEqual(["v", "V"]);
+  expect(BOOLEAN_SPELLINGS).toEqual(["true", "false", "1", "0"]);
+  expect(parseBooleanValue("true")).toBe(true);
+  expect(parseBooleanValue("1")).toBe(true);
+  expect(parseBooleanValue("false")).toBe(false);
+  expect(parseBooleanValue("0")).toBe(false);
+  expect(parseBooleanValue("TRUE")).toBeUndefined();
+  expect(parseBooleanValue("yes")).toBeUndefined();
 });

@@ -1,11 +1,13 @@
 export {
   assertRootCommandTree,
   assertValidCommandName,
+  describeOptions,
   findSubcommand,
   resolveCommandPath,
   validateCommand,
   type AnyCommandSpec,
   type CommandSpec,
+  type OptionDescriptor,
   type RawArgs,
   type ResolvedRootNamedArgs,
 } from "./command.ts";
@@ -33,10 +35,12 @@ export {
   settleCommandArgs,
   tokenizeCommandArgs,
   type ArgLayerResolution,
+  type ArgSources,
   type BuiltinFlagSummary,
   type ParseArgsOptions,
   type ParseArgsResult,
   type ParsedCommand,
+  type ResolveArgLayersOptions,
   type SettledCommandArgs,
   type TokenizedCommandArgs,
 } from "./parser.ts";

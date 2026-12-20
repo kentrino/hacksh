@@ -3,7 +3,7 @@ import { z } from "zod";
 import { setUsageCommand } from "./errors.ts";
 import { defineCommand, HackshError, runCommand, runMain } from "./index.ts";
 import { createPrettyPrinter, type PrintEvent } from "./printer-api.ts";
-import { selectOutputPrinter } from "./output.ts";
+import { selectOutputPrinter } from "./output-policy.ts";
 
 afterEach(() => vi.restoreAllMocks());
 

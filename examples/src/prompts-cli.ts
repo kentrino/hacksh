@@ -154,11 +154,18 @@ function isMainModule(): boolean {
   return pathToFileURL(realpathSync(entry)).href === import.meta.url;
 }
 
-if (isMainModule()) {
-  const argv = process.argv.slice(2);
-  const useAscii = argv.includes("--ascii") || argv.includes("--ascii=true");
-  await runMain(promptsCli, {
+export function runPromptsCli(
+  argv: readonly string[] = process.argv.slice(2),
+  options?: { env?: Readonly<Record<string, string | undefined>> },
+): Promise<void> {
+  return runMain(promptsCli, {
     argv,
-    printer: useAscii ? createPrettyPrinter({ symbols: "ascii" }) : undefined,
+    env: options?.env,
+    selectPrinter: ({ rootArgs }) =>
+      rootArgs.ascii ? createPrettyPrinter({ symbols: "ascii" }) : undefined,
   });
+}
+
+if (isMainModule()) {
+  await runPromptsCli();
 }

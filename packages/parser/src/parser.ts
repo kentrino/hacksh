@@ -1,10 +1,8 @@
 import { parseArgs as parseNodeArgs } from "node:util";
 import { safeParseAsync, type $ZodIssue, type output } from "zod/v4/core";
 import {
-  aliasList,
   BOOLEAN_SPELLINGS,
   kebabCase,
-  namedOptionForm,
   omitPositionals,
   optionConfigKey,
   parseBooleanValue,
@@ -13,10 +11,14 @@ import {
   readPositionals,
   schemaShape,
   type ArgsSchema,
-  type NamedOptionForm,
   type Positionals,
 } from "@hacksh/schema";
-import type { AnyCommandSpec, RawArgs } from "./command.ts";
+import {
+  describeOptions,
+  type AnyCommandSpec,
+  type OptionDescriptor,
+  type RawArgs,
+} from "./command.ts";
 import { lookupConfigValue, type LoadedConfig } from "./config.ts";
 import { envEncoding, jsonObject, optionEnvNames, readEnvValue } from "./environment.ts";
 import type { ResolvedCandidate, ResolvedField, ValueSource } from "./provenance.ts";
@@ -54,15 +56,20 @@ export interface ParseArgsResult<S extends ArgsSchema> {
   rawArgs: RawArgs;
 }
 
-interface OptionDefinition {
-  readonly key: string;
-  readonly kebabName: string;
-  readonly takesValue: boolean;
-  readonly form: NamedOptionForm;
+export interface ArgSources {
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly envPath?: readonly string[];
+  readonly config?: LoadedConfig;
+}
+
+export interface ResolveArgLayersOptions {
+  readonly sources?: ArgSources;
+  readonly allowUnknownArgs?: boolean;
+  readonly includePositionals?: boolean;
 }
 
 interface OptionModel {
-  readonly definitions: Map<string, OptionDefinition>;
+  readonly definitions: Map<string, OptionDescriptor>;
   readonly parserOptions: Record<string, { type: "string" | "boolean"; short?: string }>;
   readonly aliases: Set<string>;
 }
@@ -73,7 +80,7 @@ interface KnownOptionToken {
   readonly span: number;
   /** Ancestor index passed to `tokenizeCommandArgs`. Absent when the current command owns the option. */
   readonly owner: number | undefined;
-  readonly definition: OptionDefinition;
+  readonly definition: OptionDescriptor;
   readonly value: string | boolean;
   /** Flag text from the tokenizer, such as `-V` or `--name`, without a separate value. */
   readonly rawName: string;
@@ -117,30 +124,20 @@ interface IndexedIssue {
 }
 
 function optionModel(command: AnyCommandSpec): OptionModel {
-  const definitions = new Map<string, OptionDefinition>();
+  const definitions = new Map<string, OptionDescriptor>();
   const parserOptions: OptionModel["parserOptions"] = {};
   const allAliases = new Set<string>();
 
-  if (command.args) {
-    for (const [key, schema] of Object.entries(schemaShape(command.args))) {
-      if (key === POSITIONALS_KEY) continue;
-      const info = readArgInfo(schema);
-      const aliases = info.alias === undefined ? [] : aliasList(info.alias);
-      const definition: OptionDefinition = {
-        key,
-        kebabName: kebabCase(key),
-        takesValue: info.takesValue,
-        form: namedOptionForm(schema) ?? "single",
-      };
-      const type = definition.takesValue ? "string" : "boolean";
-      for (const name of new Set([key, definition.kebabName])) {
-        definitions.set(name, definition);
+  for (const option of describeOptions(command)) {
+    const type = option.takesValue ? "string" : "boolean";
+    const aliasSet = new Set(option.aliases);
+    for (const name of option.acceptedNames) {
+      definitions.set(name, option);
+      if (aliasSet.has(name)) {
+        allAliases.add(name);
+        parserOptions[name] = { type, short: name };
+      } else {
         parserOptions[name] = { type };
-      }
-      for (const alias of aliases) {
-        allAliases.add(alias);
-        definitions.set(alias, definition);
-        parserOptions[alias] = { type, short: alias };
       }
     }
   }
@@ -580,19 +577,19 @@ function zodIssues(
 ): ValidationIssue[] {
   const positionals = input[POSITIONALS_KEY];
   const positionalCount = Array.isArray(positionals) ? positionals.length : 0;
-  const shape = command.args ? schemaShape(command.args) : {};
+  const optionsByKey = new Map(describeOptions(command).map((option) => [option.key, option]));
   return issues.flatMap((issue) => {
     const missing = missingFixedTuple(command, issue, positionalCount);
     if (missing) return missing;
     const [key, element] = issue.path;
     const source = typeof key === "string" ? valueSources.get(key)?.[0] : undefined;
-    const option = typeof key === "string" && key !== POSITIONALS_KEY ? kebabCase(key) : undefined;
+    const descriptor = typeof key === "string" ? optionsByKey.get(key) : undefined;
+    const option =
+      descriptor?.kebabName ??
+      (typeof key === "string" && key !== POSITIONALS_KEY ? kebabCase(key) : undefined);
     const positional = positionalPosition(command, issue.path);
-    const schema = typeof key === "string" && option !== undefined ? shape[key] : undefined;
     const index =
-      typeof element === "number" && schema && namedOptionForm(schema) === "repeatable"
-        ? element + 1
-        : undefined;
+      typeof element === "number" && descriptor?.form === "repeatable" ? element + 1 : undefined;
     return [
       {
         arg: displayName(command, issue.path),
@@ -711,12 +708,11 @@ function positionalFields(
 export function resolveArgLayers(
   command: AnyCommandSpec,
   tokenized: TokenizedCommandArgs,
-  env: Readonly<Record<string, string | undefined>> | undefined,
-  envPath: readonly string[] | undefined,
-  config: LoadedConfig | undefined,
-  allowUnknownArgs = command.allowUnknownArgs ?? false,
-  includePositionals = true,
+  options: ResolveArgLayersOptions = {},
 ): ArgLayerResolution {
+  const { env, envPath, config } = options.sources ?? {};
+  const allowUnknownArgs = options.allowUnknownArgs ?? command.allowUnknownArgs ?? false;
+  const includePositionals = options.includePositionals ?? true;
   const input: Record<string, unknown> = {};
   const positionals = includePositionals ? commandPositionals(command) : undefined;
   const positionalValues: string[] = [];
@@ -789,20 +785,20 @@ export function resolveArgLayers(
     !allowUnknownArgs && extraArgs.length > 0 ? extraArgs.map(unexpectedArgumentIssue) : [];
   const environmentIssues: ValidationIssue[] = [];
   const shape = command.args ? schemaShape(command.args) : {};
+  const describedOptions = describeOptions(command);
+  const optionsByKey = new Map(describedOptions.map((option) => [option.key, option]));
   const candidatesByKey = new Map<string, ResolvedCandidate[]>();
 
-  for (const [key, schema] of Object.entries(shape)) {
-    if (key === POSITIONALS_KEY) continue;
-    const form = namedOptionForm(schema);
-    const recorded = attempts.get(key) ?? [];
+  for (const option of describedOptions) {
+    const recorded = attempts.get(option.key) ?? [];
     const candidates: ResolvedCandidate[] = [];
-    if (recorded.length > 0 && form === "repeatable") {
+    if (recorded.length > 0 && option.form === "repeatable") {
       const count = recorded.length > 1 ? recorded.length : undefined;
       candidates.push(
         candidate(
           optionSource(recorded[0]!.token.enteredFlag, count),
-          input[key],
-          input[key] !== undefined,
+          input[option.key],
+          input[option.key] !== undefined,
         ),
       );
     } else {
@@ -812,16 +808,17 @@ export function resolveArgLayers(
         );
       }
     }
-    candidatesByKey.set(key, candidates);
+    candidatesByKey.set(option.key, candidates);
   }
 
   if (env && command.args) {
     for (const [key, envName] of optionEnvNames(command, envPath)) {
       const value = readEnvValue(env, envName);
       if (value === undefined) continue;
+      const option = optionsByKey.get(key)!;
       const candidates = candidatesByKey.get(key) ?? [];
       candidatesByKey.set(key, candidates);
-      const encoding = envEncoding(namedOptionForm(shape[key]!) ?? "single");
+      const encoding = envEncoding(option.form);
       if (encoding) {
         const decoded = encoding.decode(value);
         candidates.push(candidate({ kind: "env", name: envName }, decoded ?? value, true));
@@ -831,7 +828,7 @@ export function resolveArgLayers(
             arg: envName,
             message: encoding.message,
             reason: "invalid-json",
-            option: kebabCase(key),
+            option: option.kebabName,
             env: envName,
           });
           continue;
@@ -839,7 +836,7 @@ export function resolveArgLayers(
         input[key] = decoded;
         continue;
       }
-      const takesValue = readArgInfo(shape[key]!).takesValue;
+      const takesValue = option.takesValue;
       const parsedBoolean = takesValue ? undefined : parseBooleanValue(value);
       const valid = takesValue || parsedBoolean !== undefined;
       const parsed = takesValue ? value : parsedBoolean;
@@ -850,7 +847,7 @@ export function resolveArgLayers(
           arg: envName,
           message: booleanMessage,
           reason: "invalid-boolean",
-          option: kebabCase(key),
+          option: option.kebabName,
           env: envName,
         });
         continue;
@@ -860,14 +857,13 @@ export function resolveArgLayers(
   }
 
   if (config && command.args) {
-    for (const [key, schema] of Object.entries(shape)) {
-      if (key === POSITIONALS_KEY) continue;
-      const keyPath = optionConfigKey(key, schema, envPath);
+    for (const option of describedOptions) {
+      const keyPath = optionConfigKey(option.key, option.schema, envPath);
       if (keyPath === undefined) continue;
       for (const layer of config.layers) {
         const found = lookupConfigValue(layer.data, keyPath);
         if (!found.found) continue;
-        const candidates = candidatesByKey.get(key) ?? [];
+        const candidates = candidatesByKey.get(option.key) ?? [];
         candidates.push(
           candidate(
             { kind: "config", scope: layer.scope, file: layer.file, keyPath: [...keyPath] },
@@ -875,29 +871,29 @@ export function resolveArgLayers(
             true,
           ),
         );
-        candidatesByKey.set(key, candidates);
-        if (input[key] === undefined) input[key] = found.value;
+        candidatesByKey.set(option.key, candidates);
+        if (input[option.key] === undefined) input[option.key] = found.value;
       }
     }
   }
 
   const fields: ResolvedField[] = [];
-  for (const [key, schema] of Object.entries(shape)) {
+  for (const [key] of Object.entries(shape)) {
     if (key === POSITIONALS_KEY) {
       if (positionals) fields.push(...positionalFields(positionals, positionalValues));
       continue;
     }
-    const info = readArgInfo(schema);
+    const option = optionsByKey.get(key)!;
     const candidates = candidatesByKey.get(key) ?? [];
-    if (info.defaultValue !== undefined) {
-      candidates.push(candidate({ kind: "default" }, info.defaultValue, true));
+    if (option.info.defaultValue !== undefined) {
+      candidates.push(candidate({ kind: "default" }, option.info.defaultValue, true));
     }
     fields.push({
       key,
-      name: kebabCase(key),
+      name: option.kebabName,
       kind: "option",
       flag: optionFlag(key, candidates),
-      secret: info.secret,
+      secret: option.info.secret,
       candidates,
     });
   }
@@ -936,21 +932,10 @@ function sourceMap(fields: readonly ResolvedField[]): ReadonlyMap<string, readon
 export async function settleCommandArgs(
   command: AnyCommandSpec,
   tokenized: TokenizedCommandArgs,
-  env: Readonly<Record<string, string | undefined>> | undefined,
-  envPath: readonly string[] | undefined,
-  config: LoadedConfig | undefined,
-  allowUnknownArgs?: boolean,
-  includePositionals = true,
+  options: ResolveArgLayersOptions = {},
 ): Promise<SettledCommandArgs> {
-  const resolved = resolveArgLayers(
-    command,
-    tokenized,
-    env,
-    envPath,
-    config,
-    allowUnknownArgs,
-    includePositionals,
-  );
+  const includePositionals = options.includePositionals ?? true;
+  const resolved = resolveArgLayers(command, tokenized, options);
   const issues = [...layerIssues(resolved)];
   if (issues.length > 0 || !command.args) {
     return {

@@ -1,4 +1,10 @@
-import { builtinFlags, commandEnvPath, envEncoding, optionEnvNames } from "@hacksh/parser";
+import {
+  builtinFlags,
+  commandEnvPath,
+  describeOptions,
+  envEncoding,
+  optionEnvNames,
+} from "@hacksh/parser";
 import {
   assertRootCommandTree,
   resolveCommandPath,
@@ -7,10 +13,7 @@ import {
 } from "./command.ts";
 import { summarizeErrors } from "./errors.ts";
 import {
-  aliasList,
   BOOLEAN_SPELLINGS,
-  kebabCase,
-  namedOptionForm,
   POSITIONALS_KEY,
   readArgInfo,
   readInputShape,
@@ -192,35 +195,29 @@ function describeCommand(
   }
 
   const envNames = optionEnvNames(command, envPath);
-  const options = Object.entries(shape)
-    .filter(([key]) => key !== POSITIONALS_KEY)
-    .map(([key, schema]): UsageOptionSummary => {
-      const info = readArgInfo(schema);
-      const aliases =
-        info.alias === undefined ? [] : aliasList(info.alias).map((item) => `-${item}`);
-      const name = kebabCase(key);
-      const form = namedOptionForm(schema);
-      const fields = inputFields(schema);
-      const valueType = form && (form === "json" ? "json" : fields.valueType);
-      const valueName = info.valueName ?? (form === "json" ? "JSON" : name);
-      const envName = envNames.get(key);
-      return {
-        name,
-        flags: [...aliases, `--${name}`],
-        takesValue: info.takesValue,
-        negatable: !info.takesValue,
-        ...(info.takesValue ? { valueName } : {}),
-        ...(valueType === undefined ? {} : { valueType }),
-        opaque: fields.opaque,
-        required: info.required,
-        repeatable: form === "repeatable",
-        ...(info.description === undefined ? {} : { description: info.description }),
-        ...(info.choices === undefined ? {} : { choices: info.choices }),
-        ...defaultField(info),
-        ...(envName === undefined ? {} : { env: envName }),
-        secret: info.secret,
-      };
-    });
+  const options = describeOptions(command).map((option): UsageOptionSummary => {
+    const { key, kebabName: name, aliases, takesValue, form, schema, info } = option;
+    const fields = inputFields(schema);
+    const valueType = form === "json" ? "json" : fields.valueType;
+    const valueName = info.valueName ?? (form === "json" ? "JSON" : name);
+    const envName = envNames.get(key);
+    return {
+      name,
+      flags: [...aliases.map((item) => `-${item}`), `--${name}`],
+      takesValue,
+      negatable: !takesValue,
+      ...(takesValue ? { valueName } : {}),
+      ...(valueType === undefined ? {} : { valueType }),
+      opaque: fields.opaque,
+      required: info.required,
+      repeatable: form === "repeatable",
+      ...(info.description === undefined ? {} : { description: info.description }),
+      ...(info.choices === undefined ? {} : { choices: info.choices }),
+      ...defaultField(info),
+      ...(envName === undefined ? {} : { env: envName }),
+      secret: info.secret,
+    };
+  });
 
   const version = displayVersion(command);
   return {

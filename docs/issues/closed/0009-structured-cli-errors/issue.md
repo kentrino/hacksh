@@ -50,4 +50,4 @@ terminal-output の実装により、CLI でも JSON の `error` イベントを
 - `docs/issues/closed/0027-unknown-arguments/issue.md`
 - `docs/issues/closed/0028-invocation-cancellation/issue.md`
 - `docs/issues/closed/0030-argument-environment/issue.md`
-- `docs/issues/parked/0033-public-compatibility/issue.md`
+- `docs/issues/open/0033-public-compatibility/issue.md`

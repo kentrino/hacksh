@@ -6,10 +6,13 @@ import {
   checkPipe,
   defineCommand,
   definePipeCommand,
+  getContext,
   pipe,
   runCommand,
   runMain,
+  withContext,
   HackshError,
+  type HackshContext,
   parseArgs,
   renderUsage,
   showUsage,
@@ -34,6 +37,8 @@ import {
   type LogLevel,
   type LogRunInfo,
   type Output,
+  type PrinterSelectionContext,
+  type PrinterSelector,
   type RunCommandOptions,
   type RunMainOptions,
   type CommandDef,
@@ -79,6 +84,11 @@ import {
   type WaitState,
   type NonInteractiveReason as PrinterNonInteractiveReason,
 } from "./printer-api.ts";
+import {
+  getContext as getSubpathContext,
+  withContext as withSubpathContext,
+  type HackshContext as SubpathHackshContext,
+} from "./context.ts";
 import { createStubPrompter, runTestCommand, type StubPrompter } from "./testing.ts";
 
 describe("argument metadata types", () => {
@@ -1326,5 +1336,96 @@ describe("public pipe check API", () => {
     expectTypeOf(checkPipe(listPackages, onlyPublic)).toEqualTypeOf<void>();
     // @ts-expect-error list-packages declares no input
     checkPipe(onlyPublic, listPackages);
+  });
+});
+
+describe("public selectPrinter API", () => {
+  it("infers root named args without positionals on runCommand and runMain and rejects fixed printer combinations", () => {
+    const rootSchema = z.object({
+      positionals: z.tuple([z.string()]).optional(),
+      ascii: z.boolean().default(false),
+      format: z.enum(["text", "json"]).default("text"),
+    });
+    const child = defineCommand({
+      args: z.object({ target: z.string().default("all") }),
+      run() {},
+    });
+    const root = defineCommand({
+      name: "tool",
+      args: rootSchema,
+      subCommands: { child },
+      run() {},
+    });
+    const fixed: Printer = { print: () => undefined };
+
+    type ExpectedRootArgs = { ascii: boolean; format: "text" | "json" };
+    expectTypeOf<PrinterSelectionContext<ExpectedRootArgs>>().toEqualTypeOf<{
+      readonly rootArgs: ExpectedRootArgs;
+      readonly mode: TerminalMode;
+    }>();
+    expectTypeOf<PrinterSelector<ExpectedRootArgs>>().toEqualTypeOf<
+      (context: PrinterSelectionContext<ExpectedRootArgs>) => Printer | undefined
+    >();
+
+    const checkTypes = () => {
+      void runCommand(root, ["child"], {
+        selectPrinter({ rootArgs, mode }) {
+          expectTypeOf(rootArgs).toEqualTypeOf<ExpectedRootArgs>();
+          expectTypeOf<Extract<keyof typeof rootArgs, "positionals">>().toEqualTypeOf<never>();
+          expectTypeOf(mode).toEqualTypeOf<TerminalMode>();
+          return rootArgs.ascii ? createPrettyPrinter({ symbols: "ascii" }) : undefined;
+        },
+      });
+      void runMain(root, {
+        argv: ["child"],
+        selectPrinter({ rootArgs, mode }) {
+          expectTypeOf(rootArgs).toEqualTypeOf<ExpectedRootArgs>();
+          expectTypeOf<Extract<keyof typeof rootArgs, "positionals">>().toEqualTypeOf<never>();
+          expectTypeOf(mode).toEqualTypeOf<TerminalMode>();
+          return undefined;
+        },
+      });
+      void runCommand(root, ["child"], {
+        printer: fixed,
+        // @ts-expect-error printer and selectPrinter cannot both be set
+        selectPrinter: () => undefined,
+      });
+      void runMain(root, {
+        argv: ["child"],
+        printer: fixed,
+        // @ts-expect-error printer and selectPrinter cannot both be set
+        selectPrinter: () => undefined,
+      });
+      void showUsage(root, {
+        // @ts-expect-error showUsage only accepts a fixed printer
+        selectPrinter: () => undefined,
+      });
+      const wrapRunCommand = (options: RunCommandOptions) => runCommand(root, [], options);
+      const wrapRunMain = (options: RunMainOptions) => runMain(root, options);
+      const wrapRunMainSpread = (options?: RunMainOptions) =>
+        runMain(root, { ...options, logLevel: "debug" });
+      void wrapRunCommand;
+      void wrapRunMain;
+      void wrapRunMainSpread;
+    };
+    void checkTypes;
+  });
+});
+
+describe("public context API", () => {
+  it("exports getContext, withContext, and HackshContext from both hacksh and hacksh/context", () => {
+    expectTypeOf<HackshContext>().toEqualTypeOf<SubpathHackshContext>();
+    expectTypeOf(getContext).toEqualTypeOf<() => HackshContext>();
+    expectTypeOf(getSubpathContext).toEqualTypeOf<() => HackshContext>();
+    expectTypeOf(withContext).toEqualTypeOf(withSubpathContext);
+    expectTypeOf(getContext().logger).toEqualTypeOf<Logger>();
+    expectTypeOf(getContext().signal).toEqualTypeOf<AbortSignal>();
+    expectTypeOf(getContext().exec).toEqualTypeOf<Exec>();
+    expectTypeOf(withContext({ logger: getContext().logger }, () => 42)).toEqualTypeOf<number>();
+    expectTypeOf(withContext({}, async () => "ok")).toEqualTypeOf<Promise<string>>();
+
+    // @ts-expect-error internal store helpers are not exported on hacksh/context
+    type InternalHelper = typeof import("./context.ts").runWithInvocationContext;
+    expectTypeOf<InternalHelper>().toBeAny();
   });
 });

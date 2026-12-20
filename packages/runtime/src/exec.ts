@@ -4,7 +4,6 @@ import {
   type ExecFailure,
   type ExecFailureReason,
 } from "@hacksh/errors";
-import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn, type ChildProcess } from "node:child_process";
 import type { Readable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
@@ -720,16 +719,6 @@ async function execute(
   } finally {
     if (holdTerminal) context.terminal.release();
   }
-}
-
-const execContexts = new AsyncLocalStorage<ExecContext>();
-
-export function runWithExecContext<T>(context: ExecContext, run: () => T): T {
-  return execContexts.run(context, run);
-}
-
-export function activeExecContext(): ExecContext | undefined {
-  return execContexts.getStore();
 }
 
 export function createExecWithRunner(
