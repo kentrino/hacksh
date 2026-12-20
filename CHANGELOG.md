@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.35.0](https://github.com/kentrino/hacksh/compare/v0.34.0...v0.35.0) (2026-12-20)
+
+
+### Features
+
+* **workspace,ui:** move hacksh to packages/hacksh and add interactive run view ([#102](https://github.com/kentrino/hacksh/issues/102)) ([4c2194e](https://github.com/kentrino/hacksh/commit/4c2194ead56418de9721391f6dad638bbfb54f70))
+
 ## [0.34.0](https://github.com/kentrino/hacksh/compare/v0.33.0...v0.34.0) (2026-12-12)
 
 
