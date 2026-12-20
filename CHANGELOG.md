@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.40.0](https://github.com/kentrino/hacksh/compare/v0.39.0...v0.40.0) (2026-12-20)
+
+
+### Features
+
+* add inline verbose logs, subcommand picker, zsh completion, and packable CLI example ([#112](https://github.com/kentrino/hacksh/issues/112)) ([9f11fdc](https://github.com/kentrino/hacksh/commit/9f11fdc789d06a54a6958afb3eb45c98012b27b6))
+
 ## [0.39.0](https://github.com/kentrino/hacksh/compare/v0.38.0...v0.39.0) (2026-12-20)
 
 
