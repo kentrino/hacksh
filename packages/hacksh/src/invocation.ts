@@ -1,4 +1,4 @@
-import { commandEnvPath } from "@hacksh/parser";
+import { commandEnvPath, resolveArgLayers, tokenizeCommandArgs } from "@hacksh/parser";
 import { resolveTerminalMode, type Printer } from "@hacksh/printer";
 import {
   createExec,
@@ -20,8 +20,14 @@ import type {
   ResolvedRootNamedArgs,
   RootCommandDef,
 } from "./command.ts";
+import { isAutoPromptEligible, pickSubcommand, promptMissingArgs } from "./auto-prompt.ts";
 import { commandErrorExitCode, reportCommandError } from "./command-error.ts";
 import { createOutput } from "./command-output.ts";
+import {
+  handleCompleteInvocation,
+  isBuiltinCompletionCommand,
+  withCompletionSupport,
+} from "./completion.ts";
 import { runWithInvocationContext } from "@hacksh/context";
 import {
   attachUsageCommand,
@@ -211,7 +217,8 @@ async function executeCommand<Data>(
 ): Promise<number> {
   const { printer } = output;
   const argEnv = env ?? process.env;
-  const resolved = resolveCommand(root, argv);
+  let effectiveArgv: readonly string[] = argv;
+  let resolved = resolveCommand(root, effectiveArgv);
   if (root.version !== undefined && resolved.segments[0]?.tokenized.version) {
     const version =
       root.version === "auto" ? await resolvePackageVersion(process.argv[1]) : root.version;
@@ -223,14 +230,50 @@ async function executeCommand<Data>(
     return 0;
   }
 
-  const loadedConfig = await invocationConfig(root, argEnv, location);
+  let sharedPrompter: Prompter | undefined;
+  const getPrompter = (): Prompter => {
+    sharedPrompter ??=
+      hooks?.prompt ??
+      new PromptController({
+        interactive: output.interactive,
+        ...(output.nonInteractiveReason === undefined
+          ? {}
+          : { nonInteractiveReason: output.nonInteractiveReason }),
+        input: output.input,
+        print: (event) => output.printChecked(event),
+        terminal: output.terminal,
+        signal,
+      });
+    return sharedPrompter;
+  };
+
+  while (
+    !resolved.command.run &&
+    resolved.segments.every((segment) => segment.rawArgs.length === 0) &&
+    isAutoPromptEligible(output, resolved.autoPrompt) &&
+    visibleCommandKeys(resolved.command).length > 0
+  ) {
+    const picked = await pickSubcommand(root, resolved, getPrompter());
+    effectiveArgv = [...effectiveArgv, picked];
+    resolved = resolveCommand(root, effectiveArgv);
+  }
+
+  const isBuiltinCompletion = isBuiltinCompletionCommand(resolved.command);
+  const loadedConfig = isBuiltinCompletion
+    ? undefined
+    : await invocationConfig(root, argEnv, location);
   const parseSegment = (
     segment: CommandSegment,
     path: readonly string[],
     includePositionals = true,
+    overrides?: {
+      readonly rawArgs?: readonly string[];
+      readonly tokenized?: CommandSegment["tokenized"];
+      readonly positionalOverrides?: ReadonlyMap<number, string>;
+    },
   ): ReturnType<typeof parseCommandArgs> =>
-    parseCommandArgs(segment.command, segment.rawArgs, {
-      tokenized: segment.tokenized,
+    parseCommandArgs(segment.command, overrides?.rawArgs ?? segment.rawArgs, {
+      tokenized: overrides?.tokenized ?? segment.tokenized,
       sources: {
         env: argEnv,
         envPath: commandEnvPath(root.name, path),
@@ -241,13 +284,58 @@ async function executeCommand<Data>(
       includePositionals,
       ancestors: path.length === 0 ? [] : [root],
       builtins: { help: true, version: path.length === 0 && root.version !== undefined },
+      positionalOverrides: overrides?.positionalOverrides,
     });
+  const resolveTerminalOverrides = async (): Promise<
+    | {
+        readonly rawArgs: readonly string[];
+        readonly tokenized: CommandSegment["tokenized"];
+        readonly positionalOverrides?: ReadonlyMap<number, string>;
+      }
+    | undefined
+  > => {
+    if (
+      !resolved.command.run ||
+      !resolved.command.args ||
+      !resolved.segments.every((segment) => segment.rawArgs.length === 0) ||
+      !isAutoPromptEligible(output, resolved.autoPrompt)
+    ) {
+      return undefined;
+    }
+    const path = resolved.commandPath;
+    const ancestors = path.length === 0 ? [] : [root];
+    const acceptVersion = path.length === 0 && root.version !== undefined;
+    const layers = resolveArgLayers(resolved.command, resolved.tokenized, {
+      sources: {
+        env: argEnv,
+        envPath: commandEnvPath(root.name, path),
+        config: loadedConfig,
+      },
+      allowUnknownArgs: resolved.allowUnknownArgs,
+      includePositionals: true,
+      ancestors,
+      builtins: { help: true, version: acceptVersion },
+    });
+    const autoResult = await promptMissingArgs(resolved.command, layers, getPrompter());
+    if (autoResult.kind !== "collected") return undefined;
+    return {
+      rawArgs: autoResult.argv,
+      tokenized: tokenizeCommandArgs(resolved.command, autoResult.argv, ancestors, acceptVersion),
+      ...(autoResult.positionalOverrides.size > 0
+        ? { positionalOverrides: autoResult.positionalOverrides }
+        : {}),
+    };
+  };
   const rootSegment = resolved.parents[0];
   let rootArgs: Record<string, unknown>;
   let parsed: Awaited<ReturnType<typeof parseCommandArgs>>;
   if (rootSegment === undefined) {
-    parsed = await parseSegment(resolved, resolved.commandPath);
+    const overrides = await resolveTerminalOverrides();
+    parsed = await parseSegment(resolved, resolved.commandPath, true, overrides);
     rootArgs = namedOptionValues(parsed.args);
+  } else if (isBuiltinCompletion) {
+    rootArgs = {};
+    parsed = await parseSegment(resolved, resolved.commandPath, true);
   } else {
     const rootParsed = await parseSegment(rootSegment, [], false);
     rootArgs = namedOptionValues(rootParsed.args);
@@ -255,7 +343,8 @@ async function executeCommand<Data>(
       const parent = resolved.parents[index]!;
       await parseSegment(parent, resolved.commandPath.slice(0, index), false);
     }
-    parsed = await parseSegment(resolved, resolved.commandPath);
+    const overrides = await resolveTerminalOverrides();
+    parsed = await parseSegment(resolved, resolved.commandPath, true, overrides);
   }
   const pipeCommand = readPipeCommand(resolved.command);
   if (!resolved.command.run) {
@@ -275,7 +364,7 @@ async function executeCommand<Data>(
   const commandPath = [...resolved.commandPath];
   const category = [...(root.name === undefined ? [] : [root.name]), ...commandPath];
   output.setCategory(category);
-  if (selectPrinter) {
+  if (selectPrinter && !isBuiltinCompletion) {
     const mode =
       output.mode ??
       resolveTerminalMode({
@@ -288,7 +377,7 @@ async function executeCommand<Data>(
     if (selected !== undefined) output.setPrimaryPrinter?.(selected);
   }
   const contract = pipeCommand?.contract;
-  if (contract === undefined && output.startInteractive) {
+  if (contract === undefined && !isBuiltinCompletion && output.startInteractive) {
     await output.startInteractive(signal);
     signal.throwIfAborted();
   }
@@ -349,18 +438,7 @@ async function executeCommand<Data>(
           ...(options?.stream === undefined ? {} : { stream: options.stream }),
         }),
       output: createOutput(printer),
-      prompt:
-        hooks?.prompt ??
-        new PromptController({
-          interactive: output.interactive,
-          ...(output.nonInteractiveReason === undefined
-            ? {}
-            : { nonInteractiveReason: output.nonInteractiveReason }),
-          input: output.input,
-          print: (event) => output.printChecked(event),
-          terminal: output.terminal,
-          signal,
-        }),
+      prompt: getPrompter(),
       stdin: stdin!,
     });
     invoke = () => resolved.command.run?.(context);
@@ -498,27 +576,32 @@ export function invokeWithOutput<Data>(
   options: OutputOptions,
   invocation: Invocation<Data>,
 ): Promise<CommandOutcome> {
+  const effectiveRoot = withCompletionSupport(root);
+  if (effectiveRoot.completion === true && argv[0] === "__complete") {
+    const exitCode = handleCompleteInvocation(effectiveRoot, argv, options);
+    return Promise.resolve({ exitCode });
+  }
   return withPreparedOutput(
-    root,
+    effectiveRoot,
     options,
     {
       signal: invocation.signal,
       isSuccess: (outcome) => outcome.exitCode === 0 && !outcome.error,
       onPrepareError: (error, fallback) => {
         if (error instanceof HackshError) {
-          return handleCommandError(error, fallback, root, invocation);
+          return handleCommandError(error, fallback, effectiveRoot, invocation);
         }
         if (!invocation.reportUnexpected) throw error;
         // The log level may be what failed to resolve, so the fallback uses the default level.
         return reportUnexpectedError(
           error,
           filterLogPrinter(fallback, "info"),
-          root,
+          effectiveRoot,
           invocation.exitCodes,
         );
       },
     },
-    (output) => invokeCommand(root, argv, output, invocation),
+    (output) => invokeCommand(effectiveRoot, argv, output, invocation),
   );
 }
 

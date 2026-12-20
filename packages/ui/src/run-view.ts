@@ -130,6 +130,29 @@ function PromptView({
         choice.selected ? theme.strongGreen : undefined,
         rail,
       );
+      if (choice.selected && prompt.detailsOpen && choice.details?.length) {
+        const blockWidth = Math.max(...choice.details.map((line) => stringWidth(line)));
+        for (const detailLine of choice.details) {
+          const padded =
+            " " + detailLine + " ".repeat(Math.max(0, blockWidth - stringWidth(detailLine))) + " ";
+          rows.push(
+            createElement(
+              Text,
+              { key: rows.length, wrap: "hard" },
+              createElement(Text, { color: color ? theme.gray : undefined }, rail),
+              "   ",
+              createElement(
+                Text,
+                {
+                  color: color ? theme.foreground : undefined,
+                  backgroundColor: color ? theme.elevatedSurface : undefined,
+                },
+                padded,
+              ),
+            ),
+          );
+        }
+      }
     }
   }
   if (prompt.choices?.length === 0)
@@ -177,7 +200,7 @@ function Activity({
     // anywhere in the terminal and move up as the terminal scrolls.
     const top = cursor === undefined ? 1 : cursor - lines.length;
     const target = lines[y - top]?.target;
-    if (target === "verbose" || target === "outputs") toggle(target);
+    if (target === "outputs") toggleOutputs();
     else if (target !== undefined && target !== "logs") {
       setExpanded((previous) => {
         const next = new Set(previous);
@@ -224,23 +247,19 @@ function Activity({
     };
   }, [stdin, stdout]);
 
-  function toggle(section: "verbose" | "outputs") {
-    if (section === "verbose") {
-      setVerbose(!verbose);
-      select(verbose ? "logs" : "verbose");
-    } else {
-      setOutputs(!outputs);
-      select(outputs ? "logs" : "outputs");
-    }
+  function toggleOutputs() {
+    setOutputs(!outputs);
+    select(outputs ? "logs" : "outputs");
   }
 
   useInput((input, key) => {
     if (key.ctrl && input === "c") onInterrupt?.();
-    else if (input === "v") toggle("verbose");
-    else if (input === "o") toggle("outputs");
+    else if (input === "v") {
+      setVerbose((previous) => !previous);
+      select("logs");
+    } else if (input === "o") toggleOutputs();
     else if (key.tab) {
-      if (focus === "logs" && verbose) select("verbose");
-      else if (focus !== "outputs" && outputs) select("outputs");
+      if (focus === "logs" && outputs) select("outputs");
       else select("logs");
     } else if ((key.upArrow || key.pageUp) && current.more) {
       setOffset(current.start + (key.pageUp ? current.rows.length : 1));
@@ -258,7 +277,9 @@ function Activity({
       const body = color && countStyle ? text.slice(0, countStyle.start) : text;
       const fill =
         color && background
-          ? " ".repeat(Math.max(0, width - stringWidth(text) - (rail?.length ?? 0)))
+          ? " ".repeat(
+              Math.max(0, width - stringWidth(text) - (rail?.length ?? 0) - (tree?.length ?? 0)),
+            )
           : "";
       return createElement(
         Text,
@@ -281,13 +302,14 @@ function Activity({
           },
           color && valueStyle
             ? body.slice(0, valueStyle.start)
-            : body + fill || (countStyle ? "" : " "),
+            : body || (countStyle || fill ? "" : " "),
           color &&
             valueStyle &&
             createElement(Text, { color: theme[valueStyle.color] }, body.slice(valueStyle.start)),
           color &&
             countStyle &&
             createElement(Text, { color: theme[countStyle.color] }, text.slice(countStyle.start)),
+          fill,
         ),
       );
     }),

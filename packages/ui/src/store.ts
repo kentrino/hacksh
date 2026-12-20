@@ -38,7 +38,9 @@ interface Prompt {
     selected: boolean;
     focused?: boolean;
     hint?: string;
+    details?: readonly string[];
   }[];
+  readonly detailsOpen?: boolean;
   readonly multiselect?: boolean;
   readonly help: string;
   readonly error?: string;
@@ -53,6 +55,12 @@ export type RunAction =
   | { readonly type: "output"; readonly text: string }
   | { readonly type: "prompt"; readonly prompt: Prompt | undefined };
 
+export interface VerboseRange {
+  readonly position: number;
+  readonly start: number;
+  readonly end: number;
+}
+
 export interface RunStore {
   readonly entries: readonly (
     | Message
@@ -62,6 +70,7 @@ export interface RunStore {
   )[];
   readonly history: ReadonlyMap<object, readonly string[]>;
   readonly verbose: readonly Verbose[];
+  readonly verboseRanges: readonly VerboseRange[];
   readonly outputs: readonly string[];
   readonly prompt?: Prompt;
 }
@@ -71,6 +80,7 @@ export function reduceRun(previous: RunStore | undefined, actions: readonly RunA
   const entries = [...(previous?.entries ?? [])];
   const history = new Map(previous?.history);
   const verbose = [...(previous?.verbose ?? [])];
+  const verboseRanges = [...(previous?.verboseRanges ?? [])];
   const outputs = [...(previous?.outputs ?? [])];
   const changed = new Map<object, string[]>();
   let prompt = previous?.prompt;
@@ -79,9 +89,22 @@ export function reduceRun(previous: RunStore | undefined, actions: readonly RunA
       case "prompt":
         prompt = action.prompt;
         break;
-      case "verbose":
+      case "verbose": {
+        const index = verbose.length;
         verbose.push(action);
+        const position = entries.length;
+        const last = verboseRanges.at(-1);
+        if (last && last.position === position) {
+          verboseRanges[verboseRanges.length - 1] = {
+            position,
+            start: last.start,
+            end: index + 1,
+          };
+        } else {
+          verboseRanges.push({ position, start: index, end: index + 1 });
+        }
         break;
+      }
       case "output":
         outputs.push(action.text);
         break;
@@ -127,5 +150,5 @@ export function reduceRun(previous: RunStore | undefined, actions: readonly RunA
   }
   // The printer owns complete failure diagnostics. The view shows only five recent lines.
   for (const [id, lines] of changed) history.set(id, lines.slice(-5));
-  return { entries, history, verbose, outputs, prompt };
+  return { entries, history, verbose, verboseRanges, outputs, prompt };
 }

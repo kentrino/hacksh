@@ -50,19 +50,25 @@ it("keeps the invocation muted and highlights only the latest line until expande
   expect(frame(finished).some((row) => row.background)).toBe(false);
   expect(frame(finished, [0])[2]?.text).toBe("Frame 2");
 });
-it("wraps expanded metadata, keeps verbose folded and joins partial results", () => {
+it("wraps expanded metadata, shows latest trailing verbose inline, and joins partial results", () => {
   const actions: RunAction[] = [
     { type: "message", title: "Ready", details: ["日本語日本語"] },
     { type: "verbose", text: "debug" },
     { type: "output", text: "hello " },
     { type: "output", text: "world\n" },
   ];
-  expect(frame(actions)[1]?.text).toBe("▸ Verbose (1)");
+  expect(frame(actions).some((line) => line.text.includes("Verbose"))).toBe(false);
+  expect(frame(actions)[1]).toMatchObject({
+    rail: "   ",
+    text: "debug",
+    background: true,
+    tint: "logText",
+  });
   expect(frame(actions, [0], 11).map((line) => (line.rail ?? "") + line.text)).toEqual([
     "▾ Ready",
     "│  日本語日",
     "╰─ 本語",
-    "▸ Verbose (1)",
+    "   debug",
     "▾ Outputs (2)",
     "│  hello wo",
     "│  rld",
@@ -102,7 +108,7 @@ it("keeps nested array fields independent across siblings, messages and verbose 
   const view = () => layout(store, 60, 80, opened, true, true, "logs", 0).lines;
   function toggle(label: string, occurrence = 0) {
     const target = view().filter((row) => row.text === label)[occurrence]?.target;
-    if (target === undefined || target === "logs" || target === "verbose" || target === "outputs")
+    if (target === undefined || target === "logs" || target === "outputs")
       throw new Error("Not expandable: " + label);
     if (!opened.delete(target)) opened.add(target);
   }
@@ -181,20 +187,182 @@ it("dims only the count when a structured title wraps across rows", () => {
   }
 });
 
-it("closes verbose and output sections with standalone rails independent of keyboard focus", () => {
+it("closes output section with standalone rail independent of keyboard focus and omits verbose header", () => {
   const store = reduceRun(undefined, [
     { type: "verbose", text: "trace" },
     { type: "output", text: "result\n" },
   ]);
-  for (const focus of ["verbose", "outputs"] as const) {
+  for (const focus of ["logs", "outputs"] as const) {
     const { lines } = layout(store, 40, 12, new Set(), true, true, focus, 0);
     expect(lines.map((row) => (row.rail ?? "") + row.text)).toEqual([
-      "▾ Verbose (1)",
-      "│  trace",
-      "╰─╴",
+      "   trace",
       "▾ Outputs (1)",
       "│  result",
       "╰─╴",
     ]);
   }
+  const empty = reduceRun(undefined, [{ type: "message", title: "Done" }]);
+  expect(
+    layout(empty, 40, 12, new Set(), false, true, "logs", 0).lines.map(
+      (row) => (row.rail ?? "") + row.text,
+    ),
+  ).toEqual(["Done", "▾ Outputs (0)"]);
+});
+
+it("preserves verbose ordering across single-frame and multi-frame updates without mutating prior ranges", () => {
+  const waitId = {};
+  const cmdId = {};
+  const actions: RunAction[] = [
+    { type: "verbose", text: "boot-0" },
+    { type: "verbose", text: "boot-1" },
+    { type: "message", title: "start" },
+    { type: "verbose", text: "mid-0" },
+    { type: "output", text: "out\n" },
+    { type: "prompt", prompt: undefined },
+    { type: "verbose", text: "mid-1" },
+    { type: "wait", id: waitId, frame: 0, status: "active", message: "waiting" },
+    { type: "verbose", text: "after-wait-0" },
+    { type: "wait", id: waitId, frame: 1, status: "done", message: "waited" },
+    { type: "verbose", text: "after-wait-1" },
+    { type: "command", id: cmdId, name: "node", invocation: "$ node x" },
+    { type: "verbose", text: "after-cmd-0" },
+    { type: "line", id: cmdId, text: "stdout line" },
+    { type: "command-end", id: cmdId, status: "done" },
+    { type: "verbose", text: "after-cmd-1" },
+    { type: "line", text: "standalone" },
+    { type: "verbose", text: "tail-0" },
+    { type: "verbose", text: "tail-1" },
+  ];
+
+  const singleFrame = reduceRun(undefined, actions);
+  let multiFrame = reduceRun(undefined, []);
+  const rangeSnapshots: (typeof multiFrame.verboseRanges)[] = [];
+  for (const action of actions) {
+    multiFrame = reduceRun(multiFrame, [action]);
+    rangeSnapshots.push(multiFrame.verboseRanges.map((r) => ({ ...r })));
+  }
+
+  expect(multiFrame.verboseRanges).toEqual(singleFrame.verboseRanges);
+  expect(singleFrame.verboseRanges).toEqual([
+    { position: 0, start: 0, end: 2 },
+    { position: 1, start: 2, end: 4 },
+    { position: 2, start: 4, end: 6 },
+    { position: 3, start: 6, end: 8 },
+    { position: 4, start: 8, end: 10 },
+  ]);
+
+  // Verify previous snapshot ranges were not mutated when extending a range.
+  const first = reduceRun(undefined, [{ type: "verbose", text: "one" }]);
+  const second = reduceRun(first, [{ type: "verbose", text: "two" }]);
+  expect(first.verboseRanges).toEqual([{ position: 0, start: 0, end: 1 }]);
+  expect(second.verboseRanges).toEqual([{ position: 0, start: 0, end: 2 }]);
+
+  const renderFull = (store: typeof singleFrame) =>
+    layout(store, 60, 40, new Set(), true, false, "logs", 0)
+      .lines.slice(0, -1)
+      .map((row) => (row.rail ?? "") + row.text);
+  expect(renderFull(multiFrame)).toEqual(renderFull(singleFrame));
+  expect(renderFull(singleFrame)).toEqual([
+    "   boot-0",
+    "   boot-1",
+    "start",
+    "   mid-0",
+    "   mid-1",
+    "✓ waited",
+    "   after-wait-0",
+    "   after-wait-1",
+    "✓ node",
+    "   $ node x",
+    "   after-cmd-0",
+    "   after-cmd-1",
+    "│  standalone",
+    "   tail-0",
+    "   tail-1",
+  ]);
+});
+
+it("overwrites trailing verbose in normal mode, clears on next log, and round-trips full history with multiline and fields", () => {
+  const s1 = reduceRun(undefined, [
+    { type: "message", title: "読み込み開始" },
+    { type: "verbose", text: "seed = 42", fields: { seed: 42 } },
+  ]);
+  const s2 = reduceRun(s1, [
+    {
+      type: "verbose",
+      text: "layers = 128\nwrapping-tail-line",
+      details: ["detail A", "detail B"],
+    },
+  ]);
+  const s3 = reduceRun(s2, [{ type: "message", title: "読み込み完了" }]);
+  const s4 = reduceRun(s3, [{ type: "verbose", text: "post-0123456789" }]);
+
+  const normalRows = (store: typeof s1, width = 40) =>
+    layout(store, width, 20, new Set(), false, false, "logs", 0).lines.slice(0, -1);
+
+  expect(normalRows(s1).map((r) => (r.rail ?? "") + r.text)).toEqual([
+    "読み込み開始",
+    "   seed = 42",
+  ]);
+  expect(normalRows(s1)[1]).toMatchObject({ background: true, tint: "logText", rail: "   " });
+
+  // Overwrites in place with last wrapped line only.
+  expect(normalRows(s2, 13).map((r) => (r.rail ?? "") + r.text)).toEqual([
+    "読み込み開始",
+    "   ail-line",
+  ]);
+  expect(normalRows(s2, 40).map((r) => (r.rail ?? "") + r.text)).toEqual([
+    "読み込み開始",
+    "   wrapping-tail-line",
+  ]);
+
+  // Next regular log removes the trailing verbose row and its black background completely.
+  expect(normalRows(s3).map((r) => (r.rail ?? "") + r.text)).toEqual([
+    "読み込み開始",
+    "読み込み完了",
+  ]);
+  expect(normalRows(s3).some((r) => r.background)).toBe(false);
+
+  // Full history expands both ranges in original positions, preserving details & fields expansion.
+  const expanded = new Set<Disclosure>(["field:v0", "field:v1"]);
+  const fullS3 = layout(s3, 40, 20, expanded, true, false, "logs", 0).lines.slice(0, -1);
+  expect(fullS3.map((r) => (r.rail ?? "") + (r.tree ?? "") + r.text)).toEqual([
+    "読み込み開始",
+    "   ▾ seed = 42 {1}",
+    "   │    seed: 42",
+    "   ╰─╴",
+    "   ▾ layers = 128",
+    "   wrapping-tail-line",
+    "   │  detail A",
+    "   ╰─ detail B",
+    "読み込み完了",
+  ]);
+  expect(fullS3[1]?.background).toBe(true);
+  expect(fullS3[2]?.background).toBe(true);
+  expect(fullS3[3]?.background).toBeUndefined();
+
+  // Mid-run toggle with trailing verbose present (s4): full shows all, normal keeps only trailing last line.
+  const fullS4 = layout(s4, 13, 20, new Set(), true, false, "logs", 0).lines.slice(0, -1);
+  expect(fullS4.map((r) => (r.rail ?? "") + r.text)).toEqual([
+    "読み込み開始",
+    "   ▸ seed = 4",
+    "   2 {1}",
+    "   ▸ layers =",
+    "    128",
+    "   wrapping-t",
+    "   ail-line",
+    "読み込み完了",
+    "   post-01234",
+    "   56789",
+  ]);
+  expect(normalRows(s4, 13).map((r) => (r.rail ?? "") + r.text)).toEqual([
+    "読み込み開始",
+    "読み込み完了",
+    "   56789",
+  ]);
+  const initialFull = renderToString(
+    createElement(RunView, { store: s3, color: false, initialVerbose: true }),
+  );
+  expect(initialFull).toContain("seed = 42");
+  expect(initialFull).toContain("layers = 128");
+  expect(initialFull).not.toContain("Verbose");
 });

@@ -9,6 +9,7 @@ import {
 import type { ArgsSchema } from "@hacksh/schema";
 import type { Printer, PrintStream, UsageSummary } from "@hacksh/printer";
 import type { AnyCommandDef, RootCommandDef } from "./command.ts";
+import { withCompletionSupport } from "./completion.ts";
 import { createPrettyPrinter } from "./printer-api.ts";
 
 export type { CommandTreeNode, UsageOptions };
@@ -30,7 +31,7 @@ export type {
 export function describeCommandTree(
   root: RootCommandDef<ArgsSchema, Record<string, any>, any, any>,
 ): CommandTreeNode {
-  return describeTree(root);
+  return describeTree(withCompletionSupport(root));
 }
 
 /**
@@ -38,7 +39,7 @@ export function describeCommandTree(
  * It does not validate the command tree.
  */
 export function summarizeUsage(root: AnyCommandDef, options?: UsageOptions): UsageSummary {
-  return summarize(root, options);
+  return summarize(withCompletionSupport(root), options);
 }
 
 export interface ShowUsageOptions extends UsageOptions {
@@ -49,7 +50,7 @@ export interface ShowUsageOptions extends UsageOptions {
 
 /** Generate usage text without writing to stdout or stderr. It does not validate the command tree. */
 export function renderUsage(command: AnyCommandDef, options?: UsageOptions): string {
-  return render(command, options);
+  return render(withCompletionSupport(command), options);
 }
 
 /**

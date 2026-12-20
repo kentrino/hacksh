@@ -7,6 +7,7 @@ interactive input with `prompt`.
 
 - [Install](#install)
 - [Quick start](#quick-start)
+- [Examples and packaging](#examples-and-packaging)
 - [Arguments](#arguments)
   - [Options and flags](#options-and-flags)
   - [Positional arguments](#positional-arguments)
@@ -31,6 +32,8 @@ interactive input with `prompt`.
   - [Printers and events](#printers-and-events)
   - [Standalone parsing and help](#standalone-parsing-and-help)
   - [Errors](#errors)
+- [Compatibility](#compatibility)
+- [Security](#security)
 - [Development](#development)
 - [Name and acknowledgments](#name-and-acknowledgments)
 
@@ -42,7 +45,9 @@ pnpm add hacksh zod
 
 hacksh is an ESM package and supports Node.js 22.18 or newer. Zod is a peer dependency, so an
 application controls the Zod 4 version it uses. The public schema types and schema inspection use
-the shared `zod/v4/core` API and accept schemas created with either `zod` or `zod/mini`.
+the shared `zod/v4/core` API and accept schemas created with either `zod` or `zod/mini`. See
+[Compatibility](#compatibility) for CI-verified environments, `0.x` breaking-change rules, and
+structured event stability.
 
 ## Quick start
 
@@ -86,6 +91,37 @@ captures output with one final newline removed, throws on failure, and observes 
 cancellation. See [Arguments](#arguments) for option and positional rules,
 [The run context](#the-run-context) for `exec`, `output`, `logger`, `prompt`, and `signal`, and
 [Output](#output) for how results and logs are split between stdout and stderr.
+
+## Examples and packaging
+
+Runnable examples live under [`examples/`](./examples/README.md). To go from a runnable command to
+a distributable npm `bin` package, see the minimal packable CLI in
+[`examples/packable-cli/`](./examples/packable-cli/README.md):
+
+- **Requirements**: Node.js `>=22.18.0` (`"type": "module"`, no build step) and executable
+  permissions on the `bin` script (`chmod +x bin/hacksh-greet.js`, starting with
+  `#!/usr/bin/env node`).
+- **Package layout**: `package.json` declares `bin`, `files` (`["bin", "src"]`), `engines`, and
+  runtime dependencies (`hacksh` and `zod`), keeping `test/` out of the published tarball.
+- **Run → Test → Pack → Local install**:
+
+```sh
+# 1. Build hacksh in this workspace and run the CLI
+pnpm build
+node examples/packable-cli/bin/hacksh-greet.js World --greeting Hi --repeat 2
+
+# 2. Run unit tests with node:test and hacksh/testing
+(cd examples/packable-cli && node --test)
+
+# 3. Pack the CLI into a tarball (no npm publish or GitHub auth needed)
+pnpm --dir examples/packable-cli pack
+
+# 4. Verify local install and installed bin end-to-end (same flow as CI)
+pnpm test:packed
+```
+
+See [`examples/packable-cli/README.md`](./examples/packable-cli/README.md) for the manual local
+install commands into a temporary project outside the workspace.
 
 ## Arguments
 
@@ -1449,7 +1485,7 @@ blanket-wrap unknown exceptions in `HackshError`: doing so would hide that disti
 Interactive non-pipe commands using the default printer with all three process streams
 connected to a terminal show an inline Ink run view below the command. Logs wrap to the
 terminal width. Click a log message to inspect its details. Objects and arrays with
-children can be expanded independently, including in Verbose. Click a command to
+children can be expanded independently, including in inline verbose logs. Click a command to
 expand its latest line into up to five recent lines. The invocation stays muted
 and printed child output has a gray background when color is enabled.
 
@@ -1458,11 +1494,12 @@ actual background as `#RRGGBB`. This adjusts the interactive colors without chan
 the terminal background. Without an override, the printer assumes white for
 `COLORFGBG` background indices 7 and 15 and a dark background otherwise.
 
-- Click **Verbose** or press **v** to reveal debug and trace lines. An explicit log level
+- Press **v** to toggle full inline history of debug and trace lines. In normal mode, only the
+  latest verbose line appears inline until the next regular log arrives. An explicit log level
   puts the matching records in the main log instead.
 - Click **Outputs** or press **o** to hide or show the results. The count tracks stdout
   events, including partial writes. The panel starts open.
-- Press **Tab** to cycle between the log and open panels. Scroll with the arrow keys or Page Up and Page Down. Press End to return to the
+- Press **Tab** to switch focus between the log and **Outputs** when open. Scroll with the arrow keys or Page Up and Page Down. Press End to return to the
   latest lines.
 
 When the command succeeds, the view clears its own lines and writes the stdout results. Warnings and error logs are transient too.
@@ -1831,6 +1868,60 @@ const result = await runTestCommand(onlyPublic, [], {
 result.records; // [{ name: "b", version: "2" }]
 ```
 
+## Compatibility
+
+### Supported environments and verification
+
+- **Package requirements**: Node.js `>=22.18.0`, ESM (`"type": "module"`), and `zod` `^4.0.0` (peer
+  dependency; both `zod` and `zod/mini` are supported through `zod/v4/core`).
+- **CI-verified environments**:
+  - Ubuntu (`ubuntu-latest`) with Node.js 22 and Node.js 24 runs the full format, lint, type check,
+    test, and build suite (`vp run ready`).
+  - Ubuntu (`ubuntu-latest`) with the minimum supported version Node.js `22.18.0` runs the
+    packed-tarball consumer checks (`pnpm test:packed`): installing the packed tarball, checking
+    consumer types against published declarations, running the example suite, verifying public
+    entry-point contracts, and packing and installing the `examples/packable-cli` `bin` into an
+    isolated project outside the workspace.
+- **Not in initial support guarantee**: Windows, macOS, Deno, and Bun are not verified in CI and
+  are outside the initial compatibility guarantee.
+
+### Versioning and 0.x breaking changes
+
+While hacksh is on `0.x`, breaking changes that improve the API or CLI ergonomics are not deferred
+to `1.0`. Breaking changes may occur relatively frequently across minor releases — check the release
+notes before upgrading a minor version.
+
+- **Minor releases** (for example `0.34.0` → `0.35.0`): breaking changes are restricted to minor
+  bumps. Release notes document the affected surface and migration examples.
+- **Patch releases** (for example `0.34.0` → `0.34.1`): preserve public contracts.
+
+### Public contracts and structured events
+
+Compatibility applies to the machine-facing surface: exported TypeScript types and runtime APIs
+(`hacksh`, `hacksh/context`, `hacksh/printer`, `hacksh/testing`), CLI argument parsing and exit
+codes, structured results and errors (`HackshError`, `kind` and `reason` codes, `ValidationIssue`,
+`StdinIssue`, `HackshErrorSummary`), and structured `PrintEvent` and JSONL log records.
+
+- **No separate `schemaVersion`**: JSON output and structured events follow the package version;
+  hacksh does not introduce an independent `schemaVersion` field.
+- **Forward-compatible consumers**: consumers should ignore unknown fields and unknown event kinds.
+  Adding optional fields to an existing event or summary is non-breaking and may ship in a minor
+  or patch release.
+- **Union additions**: adding a new event kind (`PrintEvent["type"]`) or error summary kind
+  (`HackshErrorSummary["kind"]`) that can break exhaustive `switch` checks on public union types is
+  released in a minor version.
+- **Breaking changes**: removing, renaming, or changing the type or meaning of existing public
+  fields, error codes (`kind` or `reason`), or exit codes is a breaking change.
+- **Not fixed**: human-readable presentation — error message wording, help layout, colors, and
+  symbols — is not part of the stability contract and may change without a breaking bump.
+  Zod-owned fields on `ValidationIssue.zod` follow the installed Zod 4 version and are outside
+  hacksh's stability contract.
+
+## Security
+
+To report a security vulnerability privately instead of opening a public issue, see
+[`SECURITY.md`](./SECURITY.md).
+
 ## Development
 
 | Command                | Description                                |
@@ -1855,7 +1946,8 @@ toolchain (Xcode Command Line Tools on macOS).
 
 The regular `vp test` suite includes the examples and resolves their imports to source.
 CI also installs the tarball in a temporary copy of the examples on Node 22.18.0,
-checks their types against the published declarations, and reruns the example tests.
+checks their types against the published declarations, reruns the example tests, and packs and
+installs `examples/packable-cli` into an outside temporary project to verify its `bin`.
 
 ## Name and acknowledgments
 

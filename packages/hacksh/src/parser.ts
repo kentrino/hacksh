@@ -52,6 +52,7 @@ export async function parseCommandArgs<S extends ArgsSchema>(
     includePositionals: options.includePositionals,
     ancestors: options.ancestors,
     builtins: options.builtins,
+    positionalOverrides: options.positionalOverrides,
   });
   if (settled.issues.length > 0) {
     throw invalidArguments(command, settled.issues, options.commandPath);

@@ -30,4 +30,4 @@ parked: needs-decision
 - `src/pretty.ts` — Unicode 表示幅・折り返し計算と描画
 - `src/terminal.ts` — 端末幅と Unicode 設定
 - `docs/themes/composable-output.md`
-- `docs/issues/open/0033-public-compatibility/issue.md`
+- `docs/issues/closed/0033-public-compatibility/issue.md`

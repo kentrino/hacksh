@@ -3,7 +3,7 @@ import { stripVTControlCharacters } from "node:util";
 import wrap from "wrap-ansi";
 import type { RunStore } from "./store.ts";
 
-export type Section = "logs" | "verbose" | "outputs";
+export type Section = "logs" | "outputs";
 export type Disclosure = number | `field:${string}`;
 export interface Row {
   text: string;
@@ -215,6 +215,92 @@ function page(count: number, read: (i: number) => Row[], height: number, offset:
     more: size > height + start,
   };
 }
+function verbosePreviewRow(text: string, width: number): Row {
+  const parts = wrap(text, Math.max(1, width - 3), options).split("\n");
+  return {
+    text: parts.at(-1) ?? "",
+    rail: "   ",
+    background: true,
+    tint: "logText",
+  };
+}
+
+function verboseRows(
+  store: RunStore,
+  index: number,
+  width: number,
+  expanded: ReadonlySet<Disclosure>,
+): Row[] {
+  const group = entryRows(
+    store,
+    `field:v${index}`,
+    store.verbose[index]!,
+    Math.max(1, width - 3),
+    expanded,
+  );
+  return group.map((row) => ({
+    ...row,
+    rail: "   " + (row.rail ?? ""),
+    ...(row.rail?.endsWith(railEnd) ? {} : { background: true, tint: row.tint ?? "logText" }),
+  }));
+}
+
+function logPage(
+  store: RunStore,
+  width: number,
+  expanded: ReadonlySet<Disclosure>,
+  verbose: boolean,
+  height: number,
+  offset: number,
+) {
+  if (!verbose) {
+    const trailing = store.verboseRanges.at(-1);
+    const hasTrailing = trailing !== undefined && trailing.position === store.entries.length;
+    return page(
+      store.entries.length + (hasTrailing ? 1 : 0),
+      (i) =>
+        i === store.entries.length
+          ? [verbosePreviewRow(store.verbose[trailing!.end - 1]!.text, width)]
+          : entryRows(store, i, store.entries[i]!, width, expanded),
+      height,
+      offset,
+    );
+  }
+  let entryIndex = store.entries.length;
+  let rangeIndex = store.verboseRanges.length - 1;
+  let verboseIndex = -1;
+  return page(
+    store.entries.length + store.verbose.length,
+    () => {
+      if (verboseIndex >= 0) {
+        const current = verboseIndex;
+        const range = store.verboseRanges[rangeIndex]!;
+        if (current === range.start) {
+          rangeIndex--;
+          verboseIndex = -1;
+        } else {
+          verboseIndex = current - 1;
+        }
+        return verboseRows(store, current, width, expanded);
+      }
+      const range = rangeIndex >= 0 ? store.verboseRanges[rangeIndex] : undefined;
+      if (range && range.position === entryIndex) {
+        const current = range.end - 1;
+        if (current === range.start) {
+          rangeIndex--;
+        } else {
+          verboseIndex = current - 1;
+        }
+        return verboseRows(store, current, width, expanded);
+      }
+      entryIndex--;
+      return entryRows(store, entryIndex, store.entries[entryIndex]!, width, expanded);
+    },
+    height,
+    offset,
+  );
+}
+
 export function layout(
   store: RunStore,
   width: number,
@@ -225,57 +311,31 @@ export function layout(
   focus: Section,
   offset: number,
 ) {
-  const available = Math.max(0, height - 2);
-  const share = Math.floor(available / (1 + Number(verbose) + Number(outputs)));
+  const available = Math.max(0, height - 1);
+  const share = Math.floor(available / (1 + Number(outputs)));
   const position = (name: Section) => (focus === name ? offset : 0);
-  function sectionPage(target: "verbose" | "outputs", count: number, read: (i: number) => Row[]) {
-    // On very short screens keep the last content row visible.
-    const footer = count && share >= 2 ? [closingRail(target)] : [];
-    const content = page(count, read, share - footer.length, position(target));
-    return { ...content, footer };
-  }
-  const details = sectionPage("verbose", verbose ? store.verbose.length : 0, (i) => {
-    const group = entryRows(
-      store,
-      `field:v${i}`,
-      store.verbose[i]!,
-      Math.max(1, width - 3),
-      expanded,
-    );
-    return group.map((row) => ({
-      ...row,
-      rail: "│  " + (row.rail ?? ""),
-    }));
-  });
   const outputLines =
     outputs && store.outputs.length ? store.outputs.join("").replace(/\n$/u, "").split("\n") : [];
-  const results = sectionPage("outputs", outputLines.length, (i) =>
-    branches([outputLines[i]!], width, "outputs", false),
-  );
-  const logHeight =
-    available -
-    details.rows.length -
-    details.footer.length -
-    results.rows.length -
-    results.footer.length;
-  const logs = page(
-    store.entries.length,
-    (i) => entryRows(store, i, store.entries[i]!, width, expanded),
-    logHeight,
-    position("logs"),
-  );
-  const current = { logs, verbose: details, outputs: results }[focus];
+  // On very short screens keep the last content row visible.
+  const footer = outputLines.length && share >= 2 ? [closingRail("outputs")] : [];
+  const results = {
+    ...page(
+      outputLines.length,
+      (i) => branches([outputLines[i]!], width, "outputs", false),
+      share - footer.length,
+      position("outputs"),
+    ),
+    footer,
+  };
+  const logHeight = available - results.rows.length - results.footer.length;
+  const logs = logPage(store, width, expanded, verbose, logHeight, position("logs"));
+  const current = { logs, outputs: results }[focus];
   const lines = logs.rows.slice();
-  function header(target: Section, open: boolean, label: string, count: number) {
-    lines.push({
-      target,
-      text: `${open ? "▾" : "▸"} ${label} (${count})`,
-      tint: target === "outputs" ? "strongCyan" : "gray",
-    });
-  }
-  if (height >= 2) header("verbose", verbose, "Verbose", store.verbose.length);
-  lines.push(...details.rows, ...details.footer);
-  header("outputs", outputs, "Outputs", store.outputs.length);
+  lines.push({
+    target: "outputs",
+    text: `${outputs ? "▾" : "▸"} Outputs (${store.outputs.length})`,
+    tint: "strongCyan",
+  });
   lines.push(...results.rows, ...results.footer);
   return { lines, current };
 }

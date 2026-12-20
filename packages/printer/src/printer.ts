@@ -230,6 +230,7 @@ export interface PromptChoiceState {
   value: string;
   label: string;
   hint?: string;
+  details?: readonly string[];
   selected: boolean;
 }
 
@@ -253,6 +254,7 @@ export interface SelectPromptState extends PromptStateBase {
   kind: "select";
   choices: readonly PromptChoiceState[];
   value: string;
+  detailsOpen?: boolean;
 }
 
 export interface MultiselectPromptState extends PromptStateBase {

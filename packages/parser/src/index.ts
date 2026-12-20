@@ -1,6 +1,7 @@
 export {
   assertRootCommandTree,
   assertValidCommandName,
+  BUILTIN_COMPLETION_COMMAND,
   commandAliases,
   describeOptions,
   findSubcommand,
