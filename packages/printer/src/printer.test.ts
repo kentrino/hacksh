@@ -578,6 +578,8 @@ describe("pretty printer", () => {
   });
 
   it.each([
+    ["Japanese query", 80, "日本", 1, 10],
+    ["Japanese query at the margin", 9, "日本", 2, 1],
     ["fullwidth before the margin", 10, "abcd界", 2, 3],
     ["pending wrap at the margin", 10, "abcde", 2, 1],
     ["combining and emoji graphemes", 80, "a\u0301👨‍👩‍👧‍👦🇯🇵1️⃣", 1, 13],

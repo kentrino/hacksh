@@ -7,11 +7,11 @@ import {
   createStubStdin,
   runTestCommand,
 } from "hacksh/testing";
-import { cliOptions } from "./cli-options.ts";
-import { promptsCli, runPromptsCli } from "./prompts-cli.ts";
-import { runStdinForwardCli, stdinForwardCli } from "./stdin-forward-cli.ts";
+import { features, runFeatures } from "./features.ts";
+import { preview } from "./preview.ts";
 
 const exampleDir = dirname(fileURLToPath(import.meta.url));
+const data = { invokedAt: "2026-01-01T00:00:00.000Z" };
 const initialExitCode = process.exitCode;
 
 afterEach(() => {
@@ -20,9 +20,29 @@ afterEach(() => {
 });
 
 describe("hacksh examples", () => {
-  it("runs cli-options types with positionals, arrays, objects, and records", async () => {
+  it.each(["", "render", "config", "config show"])(
+    "shows preview help without running a command %s",
+    async (path) => {
+      const exec = createStubExec(() => ({ stdout: "" }));
+      const result = await runTestCommand(preview, [...path.split(" ").filter(Boolean), "--help"], {
+        exec,
+      });
+      expect(result.exitCode).toBe(0);
+      expect(exec.calls).toHaveLength(0);
+    },
+  );
+
+  it("renders a named scene without prompts", async () => {
+    const exec = createStubExec(() => ({ stdout: "" }));
+    const result = await runTestCommand(preview, ["render", "-y", "-n", "Dawn"], { exec });
+    expect(result.exitCode).toBe(0);
+    expect(exec.calls).toHaveLength(1);
+    expect(JSON.stringify(result.events)).toContain("Rendered Dawn over Sapporo");
+  });
+
+  it("runs features types with positionals, arrays, objects, and records", async () => {
     const result = await runTestCommand(
-      cliOptions,
+      features,
       [
         "--profile",
         "prod",
@@ -42,7 +62,7 @@ describe("hacksh examples", () => {
         "--labels",
         '{"team":"cli"}',
       ],
-      { data: { invokedAt: "2026-01-01T00:00:00.000Z" } },
+      { data },
     );
 
     expect(result.exitCode).toBe(0);
@@ -50,7 +70,7 @@ describe("hacksh examples", () => {
       (event) => event.type === "output" && event.kind === "json",
     );
     expect(jsonEvent?.data).toEqual({
-      rootArgs: { profile: "prod", dryRun: false, verbose: false },
+      rootArgs: { profile: "prod", dryRun: false, verbose: false, ascii: false, events: false },
       size: "large",
       items: ["a.txt", "b.txt"],
       count: 3,
@@ -61,11 +81,11 @@ describe("hacksh examples", () => {
     });
   });
 
-  it("loads config and env precedence in cli-options meta", async () => {
-    const result = await runTestCommand(cliOptions, ["meta", "top-secret", "-X", "direct"], {
+  it("loads config and env precedence in features meta", async () => {
+    const result = await runTestCommand(features, ["meta", "top-secret", "-X", "direct"], {
       config: { cwd: exampleDir },
-      env: { CLI_OPTIONS_META_DERIVED: "from-env" },
-      data: { invokedAt: "2026-01-01T00:00:00.000Z" },
+      env: { FEATURES_META_DERIVED: "from-env" },
+      data,
     });
 
     expect(result.exitCode).toBe(0);
@@ -81,11 +101,11 @@ describe("hacksh examples", () => {
     });
   });
 
-  it("stubs exec in cli-options exec", async () => {
+  it("stubs exec in features exec", async () => {
     const exec = createStubExec(() => ({ stdout: "stubbed-output\n" }));
-    const result = await runTestCommand(cliOptions, ["exec", "--secret", "s3cr3t"], {
+    const result = await runTestCommand(features, ["exec", "--secret", "s3cr3t"], {
       exec,
-      data: { invokedAt: "2026-01-01T00:00:00.000Z" },
+      data,
     });
 
     expect(result.exitCode).toBe(0);
@@ -101,14 +121,44 @@ describe("hacksh examples", () => {
     });
   });
 
-  it("stubs prompts in prompts-cli all", async () => {
+  it.each([
+    ["data", data],
+    ["paths", expect.objectContaining({ config: expect.any(String), cache: expect.any(String) })],
+    [
+      "tree",
+      expect.objectContaining({
+        name: "features",
+        commands: expect.arrayContaining([expect.objectContaining({ name: "autocomplete" })]),
+      }),
+    ],
+  ] as const)("inspects %s without running other features", async (command, expected) => {
+    const result = await runTestCommand(features, [command], { data });
+    expect(result.exitCode).toBe(0);
+    expect(result.events).toEqual([{ type: "output", kind: "json", data: expected }]);
+  });
+
+  it("keeps log records separate from command output", async () => {
+    const logged = await runTestCommand(features, ["log"], { data });
+    expect(logged.exitCode).toBe(0);
+    expect(logged.events.some((event) => event.type === "log")).toBe(true);
+    expect(logged.events.some((event) => event.type === "output")).toBe(false);
+    const printed = await runTestCommand(
+      features,
+      ["--profile", "prod", "output", "--format", "json"],
+      { data },
+    );
+    expect(printed.exitCode).toBe(0);
+    expect(printed.events).toEqual([{ type: "output", kind: "json", data: { profile: "prod" } }]);
+  });
+
+  it("stubs the preview configuration workflow", async () => {
     const prompt = createStubPrompter([
       { kind: "autocomplete", value: "node" },
       { kind: "select", value: "staging" },
       { kind: "text", value: "v1.2.3" },
       { kind: "confirm", value: true },
     ]);
-    const result = await runTestCommand(promptsCli, ["all"], { prompt });
+    const result = await runTestCommand(preview, ["configure"], { prompt });
 
     expect(result.exitCode).toBe(0);
     expect(prompt.calls.map((call) => call.kind)).toEqual([
@@ -131,8 +181,9 @@ describe("hacksh examples", () => {
     });
   });
 
-  it("stubs stdin and forwards unknown/passthrough args in stdin-forward-cli", async () => {
-    const stdinResult = await runTestCommand(stdinForwardCli, ["read-json-lines"], {
+  it("reads JSON lines from stubbed stdin", async () => {
+    const stdinResult = await runTestCommand(features, ["read-json-lines"], {
+      data,
       stdin: createStubStdin(['{"name":"alpha","count":1}', '{"name":"beta"}'].join("\n")),
     });
     expect(stdinResult.exitCode).toBe(0);
@@ -143,17 +194,13 @@ describe("hacksh examples", () => {
       count: 2,
       records: [{ name: "alpha", count: 1 }, { name: "beta" }],
     });
-
-    const forwardResult = await runTestCommand(stdinForwardCli, [
-      "allow-unknown-args",
-      "-p",
-      "wrap",
-      "--extra",
-      "pos",
-      "--",
-      "--raw-flag",
-      "value",
-    ]);
+  });
+  it("forwards unknown and passthrough arguments separately", async () => {
+    const forwardResult = await runTestCommand(
+      features,
+      ["allow-unknown-args", "-p", "wrap", "--extra", "pos", "--", "--raw-flag", "value"],
+      { data },
+    );
     expect(forwardResult.exitCode).toBe(0);
     const forwardJson = forwardResult.events.find(
       (event) => event.type === "output" && event.kind === "json",
@@ -166,7 +213,7 @@ describe("hacksh examples", () => {
     });
   });
 
-  it("selects ASCII or default printer in prompts-cli from parsed root options and env", async () => {
+  it("selects ASCII or default printer in features from parsed root options and env", async () => {
     const capturePrompts = async (
       argv: readonly string[],
       env: Readonly<Record<string, string | undefined>> = {},
@@ -180,7 +227,7 @@ describe("hacksh examples", () => {
         errors.push(args.map(String).join(" "));
       });
       try {
-        await runPromptsCli(argv, { env: { NO_COLOR: "1", ...env } });
+        await runFeatures(argv, { env: { NO_COLOR: "1", ...env } });
       } finally {
         logSpy.mockRestore();
         errorSpy.mockRestore();
@@ -193,13 +240,13 @@ describe("hacksh examples", () => {
     expect(viaFlag.stderr).not.toContain("│  Running final step");
 
     const viaEnv = await capturePrompts(["wait", "--duration-ms", "0"], {
-      PROMPTS_CLI_ASCII: "1",
+      FEATURES_ASCII: "1",
     });
     expect(viaEnv.stderr).toContain("|  Running final step");
     expect(viaEnv.stderr).not.toContain("│  Running final step");
 
     const explicitFalse = await capturePrompts(["--ascii=false", "wait", "--duration-ms", "0"], {
-      PROMPTS_CLI_ASCII: "1",
+      FEATURES_ASCII: "1",
     });
     expect(explicitFalse.stderr).toContain("│  Running final step");
     expect(explicitFalse.stderr).not.toContain("|  Running final step");
@@ -209,7 +256,7 @@ describe("hacksh examples", () => {
     expect(afterSeparator.stderr).not.toContain("|  Running final step");
   });
 
-  it("selects event JSON or default printer in stdin-forward-cli from parsed root options and env", async () => {
+  it("selects event JSON or default printer in features from parsed root options and env", async () => {
     const captureStdinForward = async (
       argv: readonly string[],
       env: Readonly<Record<string, string | undefined>> = {},
@@ -231,7 +278,7 @@ describe("hacksh examples", () => {
         return true;
       }) as typeof process.stderr.write);
       try {
-        await runStdinForwardCli(argv, { env: { NO_COLOR: "1", ...env } });
+        await runFeatures(argv, { env: { NO_COLOR: "1", ...env } });
       } finally {
         logSpy.mockRestore();
         errorSpy.mockRestore();
@@ -253,7 +300,7 @@ describe("hacksh examples", () => {
     });
 
     const viaEnv = await captureStdinForward(["allow-unknown-args"], {
-      STDIN_FORWARD_CLI_EVENTS: "1",
+      FEATURES_EVENTS: "1",
     });
     expect(JSON.parse(viaEnv.stdout.trim())).toMatchObject({
       type: "output",
@@ -262,7 +309,7 @@ describe("hacksh examples", () => {
     });
 
     const explicitFalse = await captureStdinForward(["--events=false", "allow-unknown-args"], {
-      STDIN_FORWARD_CLI_EVENTS: "1",
+      FEATURES_EVENTS: "1",
     });
     expect(JSON.parse(explicitFalse.stdout.trim())).toEqual({
       prefix: "forwarded",

@@ -1,0 +1,13 @@
+{
+  "name": "@hacksh/config",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@hacksh/errors": "workspace:*",
+    "@hacksh/parser": "workspace:*"
+  }
+}

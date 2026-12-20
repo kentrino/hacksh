@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { defineCommand, HackshError, runMain } from "../../../src/index.ts";
+import { defineCommand, HackshError, runMain } from "../../../packages/hacksh/src/index.ts";
 
 const deploy = defineCommand({
   allowUnknownArgs: true,

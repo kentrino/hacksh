@@ -303,6 +303,28 @@ importers:
         specifier: 'catalog:'
         version: 0.2.8(@types/node@24.19.2)(@vitest/coverage-v8@4.1.10)(@voidzero-dev/vite-plus-core@0.2.8(@types/node@24.19.2)(typescript@7.0.2))(typescript@7.0.2)
 
+  packages/config:
+    dependencies:
+      '@hacksh/errors':
+        specifier: workspace:*
+        version: link:../errors
+      '@hacksh/parser':
+        specifier: workspace:*
+        version: link:../parser
+
+  packages/context:
+    dependencies:
+      '@hacksh/logging':
+        specifier: workspace:*
+        version: link:../logging
+      '@hacksh/runtime':
+        specifier: workspace:*
+        version: link:../runtime
+    devDependencies:
+      '@hacksh/errors':
+        specifier: workspace:*
+        version: link:../errors
+
   packages/errors:
     dependencies:
       zod:
@@ -327,12 +349,27 @@ importers:
         specifier: ^4.0.0
         version: 4.6.7
     devDependencies:
+      '@hacksh/config':
+        specifier: workspace:*
+        version: link:../config
+      '@hacksh/context':
+        specifier: workspace:*
+        version: link:../context
       '@hacksh/errors':
         specifier: workspace:*
         version: link:../errors
+      '@hacksh/help':
+        specifier: workspace:*
+        version: link:../help
+      '@hacksh/logging':
+        specifier: workspace:*
+        version: link:../logging
       '@hacksh/parser':
         specifier: workspace:*
         version: link:../parser
+      '@hacksh/pipe':
+        specifier: workspace:*
+        version: link:../pipe
       '@hacksh/printer':
         specifier: workspace:*
         version: link:../printer
@@ -342,6 +379,37 @@ importers:
       '@hacksh/schema':
         specifier: workspace:*
         version: link:../schema
+      '@hacksh/testing':
+        specifier: workspace:*
+        version: link:../testing
+
+  packages/help:
+    dependencies:
+      '@hacksh/errors':
+        specifier: workspace:*
+        version: link:../errors
+      '@hacksh/parser':
+        specifier: workspace:*
+        version: link:../parser
+      '@hacksh/schema':
+        specifier: workspace:*
+        version: link:../schema
+      zod:
+        specifier: ^4.0.0
+        version: 4.6.7
+    devDependencies:
+      '@hacksh/printer':
+        specifier: workspace:*
+        version: link:../printer
+
+  packages/logging:
+    dependencies:
+      '@hacksh/errors':
+        specifier: workspace:*
+        version: link:../errors
+      '@hacksh/printer':
+        specifier: workspace:*
+        version: link:../printer
 
   packages/parser:
     dependencies:
@@ -351,6 +419,21 @@ importers:
       '@hacksh/schema':
         specifier: workspace:*
         version: link:../schema
+      zod:
+        specifier: ^4.0.0
+        version: 4.6.7
+
+  packages/pipe:
+    dependencies:
+      '@hacksh/errors':
+        specifier: workspace:*
+        version: link:../errors
+      '@hacksh/printer':
+        specifier: workspace:*
+        version: link:../printer
+      '@hacksh/runtime':
+        specifier: workspace:*
+        version: link:../runtime
       zod:
         specifier: ^4.0.0
         version: 4.6.7
@@ -390,6 +473,18 @@ importers:
       zod:
         specifier: ^4.0.0
         version: 4.6.7
+
+  packages/testing:
+    dependencies:
+      '@hacksh/context':
+        specifier: workspace:*
+        version: link:../context
+      '@hacksh/printer':
+        specifier: workspace:*
+        version: link:../printer
+      '@hacksh/runtime':
+        specifier: workspace:*
+        version: link:../runtime
 
   packages/theme:
     dependencies:

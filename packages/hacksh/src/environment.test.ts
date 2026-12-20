@@ -9,7 +9,7 @@ import {
   runCommand,
   HackshError,
 } from "./index.ts";
-import type { LoadedConfig } from "./config.ts";
+import type { LoadedConfig } from "@hacksh/config";
 import type { PrintEvent, Printer } from "./printer-api.ts";
 
 function deployTree(capture: (args: object) => void = () => undefined) {

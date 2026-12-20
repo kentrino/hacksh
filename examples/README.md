@@ -1,67 +1,76 @@
-# hacksh Examples
+# hacksh examples
 
-Each example is a self-contained single-file CLI using the public `hacksh`, `hacksh/printer`, and `hacksh/testing` entry points. Subcommands are named after the CLI options and APIs they demonstrate.
+Build the workspace with `pnpm build` at the repository root. Run these two CLIs
+with Node.js 22.18 or later.
 
-This directory is a private `pnpm` workspace package (`hacksh-examples`) that depends on `hacksh` via `workspace:*`, mirroring an external consumer.
+- `pnpm --dir examples features --help` lists small commands for trying one API at a time.
+- `pnpm --dir examples preview --help` opens the help for a simulated aurora preview application.
 
-Run `vp test examples` from the repository root to test the examples against source.
-CI repeats the same tests in a temporary project with the packed tarball installed
-and type-checks the examples without source aliases. Run `pnpm test:packed` from
-the repository root to repeat these checks locally.
+## Features
 
-Running `pnpm test` inside `examples/` uses the workspace package in `dist/`.
-Run `vp pack` from the repository root before that or before invoking an individual CLI directly with Node.js (>= 22.18).
+Each command works independently. Add `--help` after any subcommand to inspect its options.
 
-## Files
-
-| File                                                     | Coverage                                                                                                                                                                                                                                                                                                  |
-| -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`src/cli-options.ts`](./src/cli-options.ts)             | Root options (`rootArgs`), `version`, `subCommands`, `hidden: true`, `defineCommandWith`, argument types (`types`), metadata (`meta`), `config` + `explainCommand` + `describeCommandTree` (`explain`), `exec` (`exec`), `logger` + `output` + `paths` (`log-output`), and error/exit handling (`errors`) |
-| [`cli-options.config.json`](./cli-options.config.json)   | Config fixture loaded by `src/cli-options.ts` (`profile`, `meta.derived`, `auth.token`)                                                                                                                                                                                                                   |
-| [`src/prompts-cli.ts`](./src/prompts-cli.ts)             | `prompt.autocomplete`, `prompt.select`, `prompt.text`, `prompt.confirm`, `ctx.wait` (`end: "vanish"`), and `createPrettyPrinter({ symbols: "ascii" })`                                                                                                                                                    |
-| [`src/stdin-forward-cli.ts`](./src/stdin-forward-cli.ts) | `stdin.readText`, `stdin.readLines`, `stdin.readJson`, `stdin.readJsonLines`, `allowUnknownArgs: true`, `rawArgs.unknown`, `rawArgs.passthrough` (`--`), and custom `Printer` + `eventStream`                                                                                                             |
-| [`src/examples.test.ts`](./src/examples.test.ts)         | Testing commands with `runTestCommand`, `createStubExec`, `createStubPrompter`, and `createStubStdin`                                                                                                                                                                                                     |
-
-## Dashboard
-
-Run `pnpm --dir examples dashboard` from the repository root in a terminal with a
-256-color palette. The demo samples an aurora with a local Node.js child process
-using only arithmetic. It makes no network requests or file changes.
-
-After the aurora appears, you have 15 seconds to explore. Press **v** to reveal the
-debug messages, **o** to hide or show the artwork, and **Tab** to select a panel.
-Use **Page Up** to scroll back through the child process output and **End** to
-return to the latest lines. You can also click either panel header to toggle it.
-
-When the dashboard closes, the artwork is written to stdout. Set `NO_COLOR=1` to
-see the block art in monochrome. With `pnpm --dir examples dashboard | cat`, the
-artwork is plain text, diagnostics go to stderr, and the demo skips the 15-second
-pause.
-
-## Try it
+| Command                                                   | What to try                                                                                            |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `types`                                                   | Parse typed options and positional arguments                                                           |
+| `meta`                                                    | Resolve option metadata from flags, environment variables and [project config](./features.config.json) |
+| `explain`                                                 | Inspect the source of each argument after `--`                                                         |
+| `tree`                                                    | Print the command tree as JSON                                                                         |
+| `exec`                                                    | Run a child with argument redaction, dry-run or failure handling                                       |
+| `log`                                                     | Emit structured logs                                                                                   |
+| `output`                                                  | Choose text or JSON output                                                                             |
+| `paths`                                                   | Inspect application directories                                                                        |
+| `data`                                                    | Read typed invocation data                                                                             |
+| `errors`                                                  | Observe error and exit-code handling                                                                   |
+| `hidden`                                                  | Run a command omitted from help                                                                        |
+| `autocomplete`, `select`, `text`, `confirm`               | Try each prompt in a terminal                                                                          |
+| `wait`                                                    | Compare a temporary spinner with a persistent result                                                   |
+| `read-text`, `read-lines`, `read-json`, `read-json-lines` | Read piped input                                                                                       |
+| `allow-unknown-args`                                      | Compare unknown arguments with passthrough arguments                                                   |
 
 ```sh
-# 1. Options, metadata, config, provenance, exec, logging, and errors
-node examples/src/cli-options.ts --help
-node examples/src/cli-options.ts types large a.txt b.txt -c 2 --no-overwrite --tag v1 --tag latest --filter '{"region":"us-east"}' --labels '{"team":"cli"}'
-node examples/src/cli-options.ts meta --help
-CLI_OPTIONS_META_DERIVED=from-env node examples/src/cli-options.ts explain -- meta top-secret -x direct
-node examples/src/cli-options.ts explain --tree
-node examples/src/cli-options.ts --dry-run exec --secret my-token
-node examples/src/cli-options.ts exec --secret my-token --stream-output --allow-fail
-node examples/src/cli-options.ts -v log-output --format json
-node examples/src/cli-options.ts hidden
-
-# 2. Interactive prompts and spinners (run in a TTY for input prompts; wait works anywhere)
-node examples/src/prompts-cli.ts --help
-node examples/src/prompts-cli.ts --ascii wait --duration-ms 150
-node examples/src/prompts-cli.ts all
-
-# 3. Stdin readers, unknown/passthrough forwarding, and custom Printer events
-printf '{"name":"alpha","count":1}\n{"name":"beta"}\n' | node examples/src/stdin-forward-cli.ts read-json-lines
-node examples/src/stdin-forward-cli.ts allow-unknown-args -p demo --extra pos -- --raw-flag value
-node examples/src/stdin-forward-cli.ts --events allow-unknown-args -- --raw-flag
-
-# 4. Run the testing example
-vp test examples
+node examples/src/features.ts types large a.txt b.txt -c 2 --no-overwrite --tag v1 --tag latest --filter '{"region":"us-east"}' --labels '{"team":"cli"}'
+FEATURES_META_DERIVED=from-env node examples/src/features.ts explain -- meta demo -x direct
+node examples/src/features.ts --dry-run exec
+node examples/src/features.ts exec --stream-output --allow-fail
+node examples/src/features.ts --profile prod output --format json
+node examples/src/features.ts --ascii wait --duration-ms 150
+node examples/src/features.ts autocomplete
+printf '{"name":"alpha","count":1}\n{"name":"beta"}\n' | node examples/src/features.ts read-json-lines
+node examples/src/features.ts allow-unknown-args -p demo --extra pos -- --raw-flag value
+node examples/src/features.ts --events allow-unknown-args -- --raw-flag
 ```
+
+The root flags `--ascii` and `--events` select a printer. Event JSON takes precedence
+when both are enabled. Use `-P` for the root profile and `-p` for the forwarding prefix.
+
+## Preview
+
+```sh
+pnpm --dir examples preview list
+pnpm --dir examples preview config show
+pnpm --dir examples preview render
+pnpm --dir examples preview render -y -n Dawn
+pnpm --dir examples preview render --fail
+pnpm --dir examples preview dashboard
+pnpm --dir examples preview configure
+pnpm --dir examples preview release
+```
+
+`render` prompts for a palette, location and scene name. Use `-y` for defaults or
+`--fail` to inspect child process diagnostics. `configure` walks through runtime,
+environment, release tag and confirmation prompts. `release` simulates checks and
+publishing with a local child process. These demos do not publish or save anything.
+
+`dashboard` samples an aurora locally and shows it for 15 seconds in a terminal.
+Press **v** for debug messages, **o** to toggle the artwork, **Tab** to select a
+panel, **Page Up** for earlier child output and **End** for the latest lines.
+Click a panel header to toggle it. Set `NO_COLOR=1` for monochrome art.
+Piping to `cat` skips the pause and separates artwork on stdout from diagnostics on stderr.
+
+## Tests
+
+Run `vp test examples` from the repository root to test against source. The tests
+exercise the same two CLIs with stubs from `hacksh/testing` and in real PTYs.
+Run `pnpm test:packed` to install the tarball in a temporary workspace, check its
+public types and repeat the tests against the installed package.

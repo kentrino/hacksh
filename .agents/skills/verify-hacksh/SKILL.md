@@ -12,7 +12,7 @@ All paths are relative to the repository root. Run every command from there.
 ## Layout
 
 - `verify-hacksh.local/` is the work root. It is ignored by the repo's `*.local` rule, so nothing in it can be committed. Never put verification files anywhere else in the tree.
-- `verify-hacksh.local/scratch/<run>/` holds consumers and PTY step files for one run. Consumers here import `../../../src/index.ts` and resolve `zod` from the repo's `node_modules`.
+- `verify-hacksh.local/scratch/<run>/` holds consumers and PTY step files for one run. Consumers here import `../../../packages/hacksh/src/index.ts` and resolve `zod` from the repo's `node_modules`.
 - `verify-hacksh.local/evidence/<run>/<label>.{json,txt}` holds proof. Cleanup never touches it.
 - `<run>` is a short name you pick per verification (`[A-Za-z0-9_.-]`). Use a fresh name per run; parallel agents must use different names.
 
@@ -39,7 +39,7 @@ Ready means `doctor` passes.
 node .agents/skills/verify-hacksh/scripts/doctor.mjs
 ```
 
-Read-only. Checks Node >= 22.18, installed dependencies, that `verify-hacksh.local/` is git-ignored, that `expect` exists, that `src/index.ts` loads with its main exports, and prints the source revision (with a note if `src/` has uncommitted changes, which is expected while verifying a change). Exit 0 means the checkout is drivable. Run it first, and again whenever a drive fails unexpectedly.
+Read-only. Checks Node >= 22.18, installed dependencies, that `verify-hacksh.local/` is git-ignored, that `expect` exists, that `packages/hacksh/src/index.ts` loads with its main exports, and prints the source revision (with a note if `packages/` has uncommitted changes, which is expected while verifying a change). Exit 0 means the checkout is drivable. Run it first, and again whenever a drive fails unexpectedly.
 
 ## Drive
 

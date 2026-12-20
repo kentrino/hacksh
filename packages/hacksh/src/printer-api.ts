@@ -5,14 +5,14 @@ import {
 } from "@hacksh/printer";
 
 export { eventStream, resolveTerminalMode } from "@hacksh/printer";
-export { filterLogPrinter } from "./logger.ts";
 export {
+  filterLogPrinter,
   combinePrinters,
   createFileLogPrinter,
   formatLogRecordJsonl,
   formatLogRecordText,
-} from "./log-file.ts";
-export type { FileLogPrinter, FileLogPrinterOptions } from "./log-file.ts";
+} from "@hacksh/logging";
+export type { FileLogPrinter, FileLogPrinterOptions } from "@hacksh/logging";
 
 /** Create the fixed human-readable renderer used for pretty output. */
 export function createPrettyPrinter(options: PrettyPrinterOptions = {}): Printer {

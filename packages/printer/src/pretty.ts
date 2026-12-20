@@ -301,6 +301,46 @@ function eventLines(event: MarkedEvent): string[] {
   }
 }
 
+function formatDecorated(
+  event: DecoratedEvent,
+  color: boolean,
+  symbols: PrettySymbols,
+  activePrompt: boolean,
+) {
+  if (event.type === "exec-output") {
+    const bar = colorize(color, "gray", symbols.bar);
+    return {
+      lines: [`${bar}${event.text ? `  ${colorize(color, "gray", event.text)}` : ""}`],
+      rawLines: [event.text],
+    };
+  }
+  const mark = eventMark(event);
+  const lines = eventLines(event);
+  const completed = activePrompt && event.type === "prompt" && event.prompt.status === "submitted";
+  const firstPrefix =
+    event.type === "wait" && event.wait.frame !== undefined
+      ? colorize(color, "cyan", symbols.spinner[event.wait.frame % symbols.spinner.length]!)
+      : colorize(color, markStyles[mark], symbols.marks[mark]);
+  const barPrefix = colorize(color, "gray", symbols.bar);
+  return {
+    rawLines: lines,
+    lines: lines.map((line, index) => {
+      const prefix = index === 0 ? firstPrefix : barPrefix;
+      if (!line) return prefix;
+      return prefix + "  " + (completed ? colorize(color, "white", line) : line);
+    }),
+  };
+}
+
+export function formatRunEvent(
+  event: Exclude<PrintEvent, PromptPrintEvent | WaitPrintEvent>,
+  color: boolean,
+) {
+  if (event.type === "output") return { lines: [], rawLines: [], text: outputText(event) };
+  const formatted = formatDecorated(event, color, unicodeSymbols, false);
+  return { ...formatted, text: formatted.lines.join("\n") + "\n" };
+}
+
 function colorize(enabled: boolean, style: TextStyle, text: string): string {
   return enabled ? styleText(style, text, { validateStream: false }) : text;
 }
@@ -530,26 +570,9 @@ export function createPrettyPrinter(options: PrettyPrinterInternalOptions = {}):
       if (event.prompt.kind === "select") return renderSelect(event.prompt, color);
       if (event.prompt.kind === "text") return renderText(event.prompt, color);
     }
-    if (event.type === "exec-output") {
-      const bar = colorize(color, "gray", symbols.bar);
-      return `${bar}${event.text ? `  ${colorize(color, "gray", event.text)}` : ""}`;
-    }
-    const mark = eventMark(event);
-    const lines = eventLines(event);
-    const completed =
-      options.renderActivePrompt && event.type === "prompt" && event.prompt.status === "submitted";
-    const firstPrefix =
-      event.type === "wait" && event.wait.frame !== undefined
-        ? colorize(color, "cyan", symbols.spinner[event.wait.frame % symbols.spinner.length]!)
-        : colorize(color, markStyles[mark], symbols.marks[mark]);
-    const barPrefix = colorize(color, "gray", symbols.bar);
-    return lines
-      .map((line, index) => {
-        const prefix = index === 0 ? firstPrefix : barPrefix;
-        if (!line) return prefix;
-        return prefix + "  " + (completed ? colorize(color, "white", line) : line);
-      })
-      .join("\n");
+    return formatDecorated(event, color, symbols, Boolean(options.renderActivePrompt)).lines.join(
+      "\n",
+    );
   }
 
   function settledWait(wait: WaitState): string {

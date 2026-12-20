@@ -25,6 +25,20 @@ afterEach(() => {
 });
 
 describe("checkWorkspaceBoundaries", () => {
+  it("allows the shared terminal driver only from tests", () => {
+    const driver = 'import "../../../scripts/test-support/terminal.ts";';
+    const root = createFixtureWorkspace({
+      "packages/ui/package.json": JSON.stringify({
+        name: "@hacksh/ui",
+        private: true,
+        exports: { ".": "./src/view.ts" },
+      }),
+      "packages/ui/src/view.test.ts": driver,
+      "packages/ui/src/view.ts": driver,
+    });
+    expect(checkWorkspaceBoundaries(root).map((v) => path.basename(v.file))).toEqual(["view.ts"]);
+  });
+
   it("passes on the real workspace", () => {
     const workspaceRoot = path.resolve(import.meta.dirname, "..");
     const violations = checkWorkspaceBoundaries(workspaceRoot);
@@ -296,4 +310,59 @@ describe("checkWorkspaceBoundaries", () => {
       ),
     ).toBe(true);
   });
+});
+
+it.each([
+  ["help", "hacksh"],
+  ["parser", "@hacksh/help"],
+  ["printer", "@hacksh/help"],
+  ["logging", "@hacksh/parser"],
+  ["context", "hacksh"],
+  ["testing", "hacksh"],
+  ["config", "hacksh"],
+  ["pipe", "hacksh"],
+  ["printer", "@hacksh/logging"],
+])("rejects type imports from %s to %s", (source, target) => {
+  const root = createFixtureWorkspace({
+    [`packages/${source}/package.json`]: JSON.stringify({
+      name: `@hacksh/${source}`,
+      private: true,
+      exports: { ".": "./src/index.ts" },
+    }),
+    [`packages/${source}/src/index.ts`]: `export type { Forbidden } from "${target}";`,
+    [`packages/${target.split("/").at(-1)}/package.json`]: JSON.stringify({
+      name: target,
+      private: target !== "hacksh",
+      exports: { ".": "./src/index.ts" },
+    }),
+  });
+  expect(checkWorkspaceBoundaries(root)).toContainEqual(
+    expect.objectContaining({
+      message: expect.stringContaining(`not allowed to import "${target}"`),
+      line: 1,
+    }),
+  );
+});
+
+it("keeps printer implementations out of help", () => {
+  const root = createFixtureWorkspace({
+    "packages/help/package.json": JSON.stringify({
+      name: "@hacksh/help",
+      private: true,
+      exports: { ".": "./src/index.ts" },
+      devDependencies: { "@hacksh/printer": "workspace:*" },
+    }),
+    "packages/printer/package.json": JSON.stringify({
+      name: "@hacksh/printer",
+      private: true,
+      exports: { ".": "./src/index.ts" },
+    }),
+    "packages/help/src/index.ts": [
+      'import type { UsageSummary } from "@hacksh/printer";',
+      'export type { UsageOptionSummary } from "@hacksh/printer";',
+      'import { createPrettyPrinter } from "@hacksh/printer";',
+      'void import("@hacksh/printer");',
+    ].join("\n"),
+  });
+  expect(checkWorkspaceBoundaries(root).map((v) => v.line)).toEqual([3, 4]);
 });

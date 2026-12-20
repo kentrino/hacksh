@@ -58,10 +58,10 @@ export type {
   PipeJson,
   PipeJsonLines,
 } from "./pipe.ts";
-export { loadConfig } from "./config.ts";
-export type { ConfigLayer, ConfigScope, LoadConfigOptions, LoadedConfig } from "./config.ts";
-export { resolveAppPaths } from "./paths.ts";
-export type { AppPaths, ResolveAppPathsOptions } from "./paths.ts";
+export { loadConfig } from "@hacksh/config";
+export type { ConfigLayer, ConfigScope, LoadConfigOptions, LoadedConfig } from "@hacksh/config";
+export { resolveAppPaths } from "@hacksh/config";
+export type { AppPaths, ResolveAppPathsOptions } from "@hacksh/config";
 export type { Output } from "./command-output.ts";
 export type {
   LogDestination,
@@ -69,8 +69,8 @@ export type {
   LogFileDestination,
   LogFileFormat,
   LogRunInfo,
-} from "./log-file.ts";
-export type { Logger, LogLevel } from "./logger.ts";
+} from "@hacksh/logging";
+export type { Logger, LogLevel } from "@hacksh/logging";
 export type { NonInteractiveReason } from "@hacksh/printer";
 export { parseArgs } from "./parser.ts";
 export type { ParseArgsOptions, ParseArgsResult } from "./parser.ts";

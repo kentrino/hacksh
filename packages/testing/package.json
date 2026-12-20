@@ -1,0 +1,14 @@
+{
+  "name": "@hacksh/testing",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@hacksh/context": "workspace:*",
+    "@hacksh/printer": "workspace:*",
+    "@hacksh/runtime": "workspace:*"
+  }
+}

@@ -39,11 +39,12 @@ check("verify-hacksh.local is git-ignored", () => {
 check("expect available for PTY drives", () =>
   execFileSync("which", ["expect"], { encoding: "utf8" }).trim(),
 );
-const imported = await import(pathToFileURL(join(repository, "src/index.ts")).href).then(
+const entry = "packages/hacksh/src/index.ts";
+const imported = await import(pathToFileURL(join(repository, entry)).href).then(
   (module) => ({ ok: true, module }),
   (error) => ({ ok: false, error }),
 );
-check("src/index.ts loads", () => {
+check(`${entry} loads`, () => {
   if (!imported.ok) throw imported.error;
   for (const name of ["defineCommand", "runMain", "runCommand"]) {
     if (typeof imported.module[name] !== "function") throw new Error(`missing export ${name}`);
@@ -54,14 +55,14 @@ const head = execFileSync("git", ["rev-parse", "--short", "HEAD"], {
   cwd: repository,
   encoding: "utf8",
 }).trim();
-const dirty = execFileSync("git", ["status", "--porcelain", "--", "src"], {
+const dirty = execFileSync("git", ["status", "--porcelain", "--", "packages"], {
   cwd: repository,
   encoding: "utf8",
 }).trim();
 checks.push({
   name: "source revision",
   ok: true,
-  detail: `${head}${dirty ? " + uncommitted src changes" : ""}`,
+  detail: `${head}${dirty ? " + uncommitted package changes" : ""}`,
 });
 
 for (const { name, ok, detail } of checks)

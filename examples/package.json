@@ -3,10 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "cli-options": "node src/cli-options.ts",
-    "dashboard": "node src/dashboard.ts",
-    "prompts-cli": "node src/prompts-cli.ts",
-    "stdin-forward-cli": "node src/stdin-forward-cli.ts",
+    "features": "node src/features.ts",
+    "preview": "node src/preview.ts",
     "test": "vp test"
   },
   "dependencies": {

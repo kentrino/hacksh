@@ -13,8 +13,8 @@ import type { Printer, PrintStream } from "@hacksh/printer";
 import type { Exec, Prompter, Stdin, WaitOptions } from "@hacksh/runtime";
 import type { ArgsSchema, EmptyArgs } from "@hacksh/schema";
 import type { Output } from "./command-output.ts";
-import type { Logger } from "./logger.ts";
-import type { AppPaths } from "./paths.ts";
+import type { Logger } from "@hacksh/logging";
+import type { AppPaths } from "@hacksh/config";
 
 export {
   assertRootCommandTree,

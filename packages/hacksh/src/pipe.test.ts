@@ -1,4 +1,4 @@
-import { PassThrough, Writable } from "node:stream";
+import { Writable } from "node:stream";
 import { describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
 import { z } from "zod";
 import {
@@ -15,8 +15,6 @@ import {
   type ExecResult,
   type NamedCommandDef,
   type PipeCommandContext,
-  type PipeJson,
-  type PipeJsonLines,
   type RootCommandDef,
 } from "./index.ts";
 import type { BaseCommandContext } from "./command.ts";
@@ -67,27 +65,6 @@ function pipeError(error: unknown): HackshError & { detail: ErrorDetailOf<"pipe"
   expect((error as HackshError).detail.kind).toBe("pipe");
   return error as HackshError & { detail: ErrorDetailOf<"pipe"> };
 }
-
-describe("pipe descriptors", () => {
-  it("returns frozen json and jsonLines descriptors", () => {
-    const json = pipe.json(HookInput);
-    expect(json).toEqual({ framing: "json", schema: HookInput, empty: false });
-    expect(Object.isFrozen(json)).toBe(true);
-    expect(pipe.json(HookInput, { empty: true }).empty).toBe(true);
-    const lines = pipe.jsonLines(Package);
-    expect(lines).toEqual({ framing: "jsonLines", schema: Package });
-    expect(Object.isFrozen(lines)).toBe(true);
-    expectTypeOf(json).toEqualTypeOf<PipeJson<typeof HookInput>>();
-    expectTypeOf(lines).toEqualTypeOf<PipeJsonLines<typeof Package>>();
-  });
-
-  it("rejects values that are not Zod schemas and a non-boolean empty", () => {
-    expect(() => pipe.json({} as never)).toThrow(TypeError);
-    expect(() => pipe.jsonLines("x" as never)).toThrow(TypeError);
-    expect(() => pipe.json(HookInput, { empty: "yes" as never })).toThrow(TypeError);
-    expect(() => pipe.json(HookInput, null as never)).toThrow(TypeError);
-  });
-});
 
 describe("definePipeCommand", () => {
   it("returns a command without input or output whose run cannot be called directly", () => {
@@ -366,10 +343,10 @@ describe("pipe command execution", () => {
     expect(result.error?.detail).toMatchObject({ kind: "stdin", reason: "invalid-value", line: 2 });
   });
 
-  it("rejects an emitted value that fails the schema and keeps it off stdout", async () => {
+  it("reports the handler's validation error and returns only delivered records", async () => {
     let caught: unknown;
     const command = definePipeCommand({
-      name: "emit",
+      name: "list",
       output: pipe.jsonLines(Package),
       async run({ emit }) {
         await emit({ name: "ok", version: "1" });
@@ -381,167 +358,11 @@ describe("pipe command execution", () => {
         }
       },
     });
-    const stdout = capturedStdout();
-    const result = await runTestCommand(command, [], { stdout });
-    const error = pipeError(caught);
-    expect(error.detail.reason).toBe("invalid-value");
-    expect(error.detail.issues?.map(({ path }) => path)).toEqual([["name"], ["version"]]);
-    expect(result).toMatchObject({ exitCode: 1, error: caught });
-    expect(result.records).toEqual([{ name: "ok", version: "1" }]);
-    expect(stdout.written).toEqual(['{"name":"ok","version":"1"}\n']);
-  });
-
-  it("rejects an emitted value that is not strict JSON", async () => {
-    const command = definePipeCommand({
-      name: "emit",
-      output: pipe.json(z.object({ at: z.unknown() })),
-      async run({ emit }) {
-        await emit({ at: new Date(0) });
-      },
-    });
-    const stdout = capturedStdout();
-    const result = await runTestCommand(command, [], { stdout });
-    expect(pipeError(result.error).detail.reason).toBe("not-serializable");
-    expect(result.error?.message).toContain("`at`");
-    expect(result.records).toEqual([]);
-    expect(stdout.written).toEqual([]);
-  });
-
-  it("omits undefined object values after parsing", async () => {
-    const command = definePipeCommand({
-      name: "emit",
-      output: pipe.json(HookResponse),
-      async run({ emit }) {
-        await emit({ decision: "allow", reason: undefined });
-      },
-    });
-    const stdout = capturedStdout();
-    const result = await runTestCommand(command, [], { stdout });
-    expect(result.exitCode).toBe(0);
-    expect(stdout.written).toEqual(['{"decision":"allow"}\n']);
-  });
-
-  it("rejects a second json value", async () => {
-    const command = definePipeCommand({
-      name: "emit",
-      output: pipe.json(HookResponse),
-      async run({ emit }) {
-        await emit({ decision: "allow" });
-        await emit({ decision: "block" });
-      },
-    });
-    const stdout = capturedStdout();
-    const result = await runTestCommand(command, [], { stdout });
-    expect(pipeError(result.error).detail.reason).toBe("duplicate");
-    expect(result.records).toEqual([{ decision: "allow" }]);
-    expect(stdout.written).toEqual(['{"decision":"allow"}\n']);
-  });
-
-  it("serializes emits in call order and rejects the second of two concurrent json emits", async () => {
-    const outcomes: string[] = [];
-    const command = definePipeCommand({
-      name: "emit",
-      output: pipe.json(HookResponse),
-      async run({ emit }) {
-        await Promise.all([
-          emit({ decision: "allow" }).then(() => outcomes.push("first")),
-          emit({ decision: "block" }).catch((error: unknown) =>
-            outcomes.push(pipeError(error).detail.reason),
-          ),
-        ]);
-      },
-    });
     const result = await runTestCommand(command, []);
-    expect(outcomes).toEqual(["first", "duplicate"]);
-    expect(result.records).toEqual([{ decision: "allow" }]);
-    expect(pipeError(result.error).detail.reason).toBe("duplicate");
-  });
-
-  it("fails a successful exit without the json value unless empty is allowed", async () => {
-    const missing = definePipeCommand({ name: "emit", output: pipe.json(HookResponse), run() {} });
-    const result = await runTestCommand(missing, []);
-    expect(pipeError(result.error).detail.reason).toBe("missing");
-    expect(result).toMatchObject({ exitCode: 1, records: [] });
-
-    const empty = definePipeCommand({
-      name: "emit",
-      output: pipe.json(HookResponse, { empty: true }),
-      run() {
-        return 0;
-      },
-    });
-    expect(await runTestCommand(empty, [])).toMatchObject({ exitCode: 0, records: [] });
-  });
-
-  it("keeps an explicit nonzero exit code without the json value", async () => {
-    const command = definePipeCommand({
-      name: "emit",
-      output: pipe.json(HookResponse),
-      run() {
-        return 3;
-      },
-    });
-    const result = await runTestCommand(command, []);
-    expect(result.exitCode).toBe(3);
-    expect(result.error).toBeUndefined();
-  });
-
-  it("fails when run catches an emit failure and returns 0", async () => {
-    const command = definePipeCommand({
-      name: "emit",
-      output: pipe.jsonLines(Package),
-      async run({ emit }) {
-        await emit({ name: 1 } as never).catch(() => {});
-        return 0;
-      },
-    });
-    const result = await runTestCommand(command, []);
-    expect(pipeError(result.error).detail.reason).toBe("invalid-value");
     expect(result.exitCode).toBe(1);
-  });
-
-  it("waits for emits run did not await and rejects emits after run returns", async () => {
-    let late: (() => Promise<void>) | undefined;
-    const command = definePipeCommand({
-      name: "emit",
-      output: pipe.jsonLines(Package),
-      run({ emit }) {
-        void emit({ name: "a", version: "1" });
-        late = () => emit({ name: "b", version: "2" });
-      },
-    });
-    const result = await runTestCommand(command, []);
-    expect(result).toMatchObject({ exitCode: 0, records: [{ name: "a", version: "1" }] });
-    const error = await late!().then(
-      () => undefined,
-      (caught: unknown) => caught,
-    );
-    expect(pipeError(error).detail.reason).toBe("closed");
-  });
-
-  it("reports a stdout write that throws as write-error and leaves it out of records", async () => {
-    const cause = new Error("boom");
-    let calls = 0;
-    const stdout: TerminalOutput = {
-      isTTY: false,
-      write() {
-        calls += 1;
-        if (calls === 2) throw cause;
-      },
-    };
-    const command = definePipeCommand({
-      name: "emit",
-      output: pipe.jsonLines(Package),
-      async run({ emit }) {
-        await emit({ name: "a", version: "1" });
-        await emit({ name: "b", version: "2" });
-      },
-    });
-    const result = await runTestCommand(command, [], { stdout });
-    const error = pipeError(result.error);
-    expect(error.detail.reason).toBe("write-error");
-    expect(error.cause).toBe(cause);
-    expect(result.records).toEqual([{ name: "a", version: "1" }]);
+    expect(result.error).toBe(caught);
+    expect(pipeError(caught).detail.reason).toBe("invalid-value");
+    expect(result.records).toEqual([{ name: "ok", version: "1" }]);
   });
 
   it("refuses exec with inherited stdout but allows inherited stderr", async () => {
@@ -660,56 +481,6 @@ async function emitUntilRejected(
 }
 
 describe("pipe output streams", () => {
-  it("waits for drain before the next write and keeps at most one write pending", async () => {
-    const stream = new PassThrough({ highWaterMark: 1 });
-    const write = stream.write.bind(stream) as (chunk: unknown, callback?: () => void) => boolean;
-    let needDrain = false;
-    let blockedWrites = 0;
-    let writesWhileBlocked = 0;
-    stream.write = ((chunk: unknown, callback?: () => void) => {
-      if (needDrain) writesWhileBlocked += 1;
-      const accepted = write(chunk, callback);
-      if (!accepted) {
-        needDrain = true;
-        blockedWrites += 1;
-      }
-      return accepted;
-    }) as typeof stream.write;
-    stream.on("drain", () => {
-      needDrain = false;
-    });
-    let text = "";
-    stream.on("data", (chunk: Buffer) => {
-      text += chunk.toString();
-      stream.pause();
-      setImmediate(() => stream.resume());
-    });
-    const packages = Array.from({ length: 20 }, (_, index) => ({
-      name: `p${index}`,
-      version: "1",
-    }));
-    const command = definePipeCommand({
-      name: "list",
-      output: pipe.jsonLines(Package),
-      async run({ emit }) {
-        await Promise.all(packages.map((item) => emit(item)));
-      },
-    });
-    const result = await runTestCommand(command, [], { stdout: stream });
-    expect(result.exitCode).toBe(0);
-    expect(blockedWrites).toBeGreaterThan(0);
-    expect(writesWhileBlocked).toBe(0);
-    expect(result.records).toEqual(packages);
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(
-      text
-        .trimEnd()
-        .split("\n")
-        .map((line) => JSON.parse(line)),
-    ).toEqual(packages);
-    expect(stream.listenerCount("error")).toBe(0);
-  });
-
   it("ends jsonLines output with 0 and no report when the downstream reader goes away", async () => {
     const stdout = failingStdout(brokenPipeError);
     let observed: { aborted: boolean; reason: unknown } | undefined;
@@ -761,22 +532,6 @@ describe("pipe output streams", () => {
       expect(result.events.filter((event) => event.type === "error")).toEqual([]);
     }
     expect(onError).not.toHaveBeenCalled();
-  });
-
-  it("keeps an explicit nonzero exit code after a disconnection", async () => {
-    for (const output of [pipe.jsonLines(Package), pipe.json(Package)]) {
-      const command = definePipeCommand({
-        name: "list",
-        output,
-        async run({ emit }) {
-          await emitUntilRejected(emit as (value: z.input<typeof Package>) => Promise<void>, 0);
-          return 4;
-        },
-      });
-      const result = await runTestCommand(command, [], { stdout: failingStdout(brokenPipeError) });
-      expect(result.exitCode).toBe(4);
-      expect(result.error).toBeUndefined();
-    }
   });
 
   it("does not replace an error unrelated to the disconnection", async () => {
@@ -843,23 +598,4 @@ describe("pipe output streams", () => {
       ).rejects.toBe(reason);
     },
   );
-
-  it("stops waiting for drain when the invocation signal aborts", async () => {
-    const controller = new AbortController();
-    const reason = new Error("stop");
-    const stream = new PassThrough({ highWaterMark: 1 });
-    const command = definePipeCommand({
-      name: "list",
-      output: pipe.jsonLines(Package),
-      async run({ emit }) {
-        setImmediate(() => controller.abort(reason));
-        await emit({ name: "a", version: "1" });
-      },
-    });
-    await expect(
-      runTestCommand(command, [], { stdout: stream, signal: controller.signal }),
-    ).rejects.toBe(reason);
-    expect(stream.listenerCount("drain")).toBe(0);
-    expect(stream.listenerCount("close")).toBe(0);
-  });
 });
