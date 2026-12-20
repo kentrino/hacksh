@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.38.0](https://github.com/kentrino/hacksh/compare/v0.37.0...v0.38.0) (2026-12-20)
+
+
+### Features
+
+* **hacksh:** add interactive Ink help and extract internal packages ([#108](https://github.com/kentrino/hacksh/issues/108)) ([ee1d4a7](https://github.com/kentrino/hacksh/commit/ee1d4a7fb482b5241ce63e8d9751d8ead27c5d40))
+
 ## [0.37.0](https://github.com/kentrino/hacksh/compare/v0.36.0...v0.37.0) (2026-12-20)
 
 
