@@ -8,7 +8,7 @@
   },
   "dependencies": {
     "@hacksh/errors": "workspace:*",
-    "@hacksh/printer": "workspace:*",
+    "@hacksh/plain-printer": "workspace:*",
     "@hacksh/runtime": "workspace:*"
   },
   "peerDependencies": {

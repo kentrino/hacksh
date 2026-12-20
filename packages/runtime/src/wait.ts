@@ -1,4 +1,4 @@
-import type { PrintEvent, PromptStatus, WaitEnd, WaitState } from "@hacksh/printer";
+import type { PrintEvent, PromptStatus, WaitEnd, WaitState } from "@hacksh/plain-printer";
 import { terminalInUseMessage, type TerminalLock } from "./terminal.ts";
 
 export interface WaitOptions {

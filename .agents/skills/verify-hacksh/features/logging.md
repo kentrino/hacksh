@@ -6,7 +6,8 @@ By default, `runMain` reports a thrown `HackshError` as an `error` event, except
 
 ## Sub-features
 
-- `log-levels` emits all eight level/kind combinations with distinct pretty marks.
+- `log-levels` shows info and higher by default. Use `DEMO_LOG_LEVEL=trace` for all eight level/kind combinations.
+- `log-tree` groups concurrent `logger.group(name).step(name, fn)` calls. Keep the handler alive while testing. Check paths and completion order on stderr with pipes. In a PTY, click completed branches, press `p` to switch to chronological lines, and press `v` to reveal earlier trace and debug records. Check that a prompt accepts both letters and the previous view resumes. An explicit level stays fixed.
 - `log-properties` prints bound and per-call properties under the message.
 - `log-placeholders` interpolates `{target}`; unknown placeholders stay literal.
 - `log-category` shows `[root:sub:child]`.

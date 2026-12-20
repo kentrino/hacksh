@@ -1,0 +1,13 @@
+{
+  "extends": "../../../tsconfig.json",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "jsxImportSource": "@hacksh/plain-printer",
+    "rootDir": ".",
+    "declaration": true,
+    "noEmit": false,
+    "emitDeclarationOnly": false,
+    "rewriteRelativeImportExtensions": true
+  },
+  "include": ["line.tsx"]
+}

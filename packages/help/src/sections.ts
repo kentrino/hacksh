@@ -6,7 +6,7 @@ import type {
   UsageOptionSummary,
   UsageSummary,
   UsageValueType,
-} from "@hacksh/printer";
+} from "@hacksh/plain-printer";
 
 function details(
   item: UsageArgumentSummary | UsageOptionSummary,

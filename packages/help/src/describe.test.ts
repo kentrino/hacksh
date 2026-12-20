@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vite-plus/test";
-import type { UsageOptionSummary, UsageArgumentSummary } from "@hacksh/printer";
+import type { UsageOptionSummary, UsageArgumentSummary } from "@hacksh/plain-printer";
 import type { InputValueType } from "@hacksh/schema";
 import { describeCommandTree, summarizeUsage } from "./index.ts";
 import { z } from "zod";

@@ -4,12 +4,12 @@
   "type": "module",
   "scripts": {
     "build": "vp run hacksh#build",
-    "check": "vp check && node scripts/check-boundaries.ts",
-    "test": "vp test",
+    "check": "bash scripts/build-lines.sh && vp check && node scripts/check-boundaries.ts",
+    "test": "bash scripts/build-lines.sh && vp test",
     "test:packed": "bash scripts/test-packed.sh",
     "test:prompt-pty": "node scripts/probe-prompts-pty.mjs",
     "ready": "vp run check && vp run test && vp run build",
-    "prepare": "vp config"
+    "prepare": "bash scripts/build-lines.sh && vp config"
   },
   "devDependencies": {
     "@types/node": "catalog:",

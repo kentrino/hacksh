@@ -60,6 +60,12 @@ function getStubExecSet(): WeakSet<Exec> {
 
 function noop(): void {}
 
+function silentStep<T>(name: string, run: () => T): Promise<Awaited<T>>;
+function silentStep(name: string, properties?: unknown): void;
+function silentStep(_name: string, value?: unknown) {
+  if (typeof value === "function") return (async () => value())();
+}
+
 function createNoopLogger(category: readonly string[] = []): Logger {
   const frozenCategory = Object.freeze([...category]);
   const logger: Logger = {
@@ -70,7 +76,8 @@ function createNoopLogger(category: readonly string[] = []): Logger {
     warn: noop,
     error: noop,
     fatal: noop,
-    step: noop,
+    group: () => logger,
+    step: silentStep,
     success: noop,
     with: () => logger,
     getChild: (child) => createNoopLogger([...frozenCategory, child]),

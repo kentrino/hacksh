@@ -1,7 +1,17 @@
-import type { LogKind, LogLevel, LogProperties, LogRecord, Printer } from "@hacksh/printer";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
+import type {
+  LogKind,
+  LogLevel,
+  LogProperties,
+  LogRecord,
+  LogPrinter,
+  LogPrintEvent,
+} from "@hacksh/logger-contract";
+import { LogQueue } from "./log-queue.ts";
 import { summarizeErrors } from "@hacksh/errors";
 
-export type { LogKind, LogLevel, LogProperties, LogRecord };
+export type { LogKind, LogLevel, LogProperties, LogRecord, LogPrinter, LogPrintEvent };
 
 /** Accepted log level input, including `"warn"` as an alias for `"warning"`. */
 export type LogLevelInput = LogLevel | "warn";
@@ -63,19 +73,30 @@ export function validateLogLevel(value: unknown, source: string): LogLevel | und
   return parsed;
 }
 
+class LevelFilter implements LogPrinter {
+  readonly target: LogPrinter;
+  readonly threshold: LogLevel;
+  constructor(printer: LogPrinter, threshold: LogLevel) {
+    this.target = printer;
+    this.threshold = threshold;
+  }
+  print(event: LogPrintEvent) {
+    if (meetsLogLevel(event.record.level, this.threshold)) return this.target.print(event);
+  }
+}
+
 /**
- * Wrap a printer so only log events at or above `minLevel` are forwarded; non-log events always pass through.
+ * Forward log events at or above `minLevel`.
  * Accepts `"warn"` as an alias for `"warning"`.
  */
-export function filterLogPrinter(printer: Printer, minLevel: LogLevelInput): Printer {
+export function filterLogPrinter(printer: LogPrinter, minLevel: LogLevelInput): LogPrinter {
   const threshold: LogLevel = minLevel === "warn" ? "warning" : minLevel;
   if (threshold === "trace") return printer;
-  return {
-    print(event) {
-      if (event.type === "log" && !meetsLogLevel(event.record.level, threshold)) return;
-      return printer.print(event);
-    },
-  };
+  if (printer instanceof LevelFilter) {
+    if (meetsLogLevel(printer.threshold, threshold)) return printer;
+    return new LevelFilter(printer.target, threshold);
+  }
+  return new LevelFilter(printer, threshold);
 }
 
 export interface Logger {
@@ -87,7 +108,11 @@ export interface Logger {
   warn(message: string, properties?: LogProperties): void;
   error(message: string | Error, properties?: LogProperties): void;
   fatal(message: string | Error, properties?: LogProperties): void;
-  /** Emit a `"step"` log record at `"info"` level (shown at `"info"`, suppressed at `"warning"` and above). */
+  /** Create a persistent child scope without changing the category. */
+  group(name: string): Logger;
+  /** Time the callback, returning its result or rethrowing its failure. */
+  step<T>(name: string, run: () => T): Promise<Awaited<T>>;
+  /** Emit a single step at info level. */
   step(message: string, properties?: LogProperties): void;
   /** Emit a `"success"` log record at `"info"` level (shown at `"info"`, suppressed at `"warning"` and above). */
   success(message: string, properties?: LogProperties): void;
@@ -106,16 +131,35 @@ function interpolate(message: string, properties: LogProperties): string {
   });
 }
 
+type Path = NonNullable<LogRecord["scope"]>;
+interface ActiveStep {
+  owner: Path;
+  path: Path;
+  parent?: ActiveStep;
+  closed: boolean;
+}
+const active = new AsyncLocalStorage<ActiveStep>();
+
 function createBoundLogger(
-  printer: Printer,
+  printer: LogPrinter,
   category: readonly string[],
   boundProperties: LogProperties,
+  owner: Path = [],
 ): Logger {
+  function currentPath(): Path {
+    for (let step = active.getStore(); step; step = step.parent) {
+      if (step.owner === owner && !step.closed) return step.path;
+    }
+    return owner;
+  }
+
   function emit(
     level: LogLevel,
     kind: LogKind,
     input: string | Error,
     properties: LogProperties = {},
+    branch?: LogRecord["branch"],
+    scope = currentPath(),
   ): void {
     const rawMessage = input instanceof Error ? input.message : input;
     const mergedProperties = { ...boundProperties, ...properties };
@@ -125,14 +169,55 @@ function createBoundLogger(
     void printer.print({
       type: "log",
       record: {
+        ...(scope.length && { scope }),
+        ...(branch && { branch }),
         level,
         kind,
         category,
-        message: interpolate(rawMessage, mergedProperties),
+        message: branch ? rawMessage : interpolate(rawMessage, mergedProperties),
         rawMessage,
         properties: summarizedProperties,
         timestamp: Date.now(),
       },
+    });
+  }
+
+  function step<T>(name: string, run: () => T): Promise<Awaited<T>>;
+  function step(name: string, properties?: LogProperties): void;
+  function step<T>(name: string, value?: LogProperties | (() => T)) {
+    if (typeof value !== "function") return emit(LOG_KIND_LEVEL.step, "step", name, value);
+    const scope = currentPath();
+    const id = randomUUID();
+    const state: ActiveStep = {
+      owner,
+      path: [...scope, { id, name }],
+      parent: active.getStore(),
+      closed: false,
+    };
+    const start = performance.now();
+    emit("info", "step", name, {}, { type: "step-start", id }, scope);
+    return active.run(state, async () => {
+      let success = false;
+      try {
+        const result = await value();
+        success = true;
+        return result;
+      } finally {
+        state.closed = true;
+        emit(
+          success ? "info" : "error",
+          "step",
+          name,
+          {},
+          {
+            type: "step-end",
+            id,
+            success,
+            durationMs: Math.round(performance.now() - start),
+          },
+          scope,
+        );
+      }
     });
   }
 
@@ -144,15 +229,46 @@ function createBoundLogger(
     warn: (message, properties) => emit("warning", "message", message, properties),
     error: (message, properties) => emit("error", "message", message, properties),
     fatal: (message, properties) => emit("fatal", "message", message, properties),
-    step: (message, properties) => emit(LOG_KIND_LEVEL.step, "step", message, properties),
+    step,
+    group(name) {
+      const id = randomUUID();
+      const scope = currentPath();
+      emit("info", "step", name, {}, { type: "group", id }, scope);
+      return createBoundLogger(printer, category, boundProperties, [...scope, { id, name }]);
+    },
     success: (message, properties) => emit(LOG_KIND_LEVEL.success, "success", message, properties),
     with: (properties) =>
-      createBoundLogger(printer, category, { ...boundProperties, ...properties }),
-    getChild: (child) => createBoundLogger(printer, [...category, child], boundProperties),
+      createBoundLogger(printer, category, { ...boundProperties, ...properties }, owner),
+    getChild: (child) => createBoundLogger(printer, [...category, child], boundProperties, owner),
   };
 }
 
-/** Create the logger for one command invocation. */
-export function createLogger(printer: Printer, category: readonly string[]): Logger {
+/** The root owns the queue shared by every derived logger. */
+export interface StandaloneLogger extends Logger {
+  /** Wait for submitted writes and reject with the first output failure, if any. */
+  flush(): Promise<void>;
+}
+
+export function createLogger(
+  printer: LogPrinter,
+  category: readonly string[] = [],
+): StandaloneLogger {
+  // Apply filters before submission so a file's close() sees all accepted records.
+  const target = printer instanceof LevelFilter ? printer.target : printer;
+  const queue =
+    target instanceof LogQueue
+      ? target
+      : new LogQueue((event) => target.print(event), target.flush?.bind(target));
+  const submit: LogPrinter = { print: (event) => queue.submit(event) };
+  const logger = createBoundLogger(
+    printer instanceof LevelFilter ? new LevelFilter(submit, printer.threshold) : submit,
+    [...category],
+    {},
+  );
+  return { ...logger, flush: () => queue.flush() };
+}
+
+/** The CLI already queues logs together with all other output. */
+export function createCommandLogger(printer: LogPrinter, category: readonly string[]): Logger {
   return createBoundLogger(printer, [...category], {});
 }

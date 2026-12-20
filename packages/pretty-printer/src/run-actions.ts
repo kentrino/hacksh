@@ -1,19 +1,39 @@
+import { renderLine, type Line } from "../dist/line.js";
 import { basename } from "node:path";
 import { stripVTControlCharacters } from "node:util";
-import type { RunAction } from "@hacksh/ui";
-import { normalizeJson } from "./serialization.ts";
-import { execGroup } from "./exec-group.ts";
-import { formatRunEvent } from "./pretty.ts";
+import type { Branch, LogHistory, RunAction } from "@hacksh/ui";
 import {
+  normalizeJson,
+  execGroup,
+  formatRunEvent,
   eventStream,
   type PrintEvent,
   type PromptPrintEvent,
   type WaitPrintEvent,
-} from "./printer.ts";
+} from "@hacksh/plain-printer";
+
+export function appendRows(
+  history: LogHistory,
+  rows: Line[],
+  lines: string[],
+  color: boolean,
+  hidden = false,
+) {
+  // A command argument can span multiple physical rows. Keep its prefix on the first.
+  const physical = rows.flatMap((row) =>
+    row.body
+      .split("\n")
+      .map((body, i) => (i ? { body, bodyTone: row.bodyTone } : { ...row, body })),
+  );
+  for (const [i, row] of physical.entries()) {
+    history.append({ text: lines[i]!, render: () => renderLine(row, color) }, hidden);
+  }
+}
 
 export function projectRunEvent(
   event: Exclude<PrintEvent, PromptPrintEvent | WaitPrintEvent>,
   options: { color: boolean; hideVerbose: boolean },
+  history?: LogHistory,
 ) {
   const { color, hideVerbose } = options;
   const formatted = formatRunEvent(event, color);
@@ -29,7 +49,33 @@ export function projectRunEvent(
     event.type === "log" &&
     (event.record.level === "debug" || event.record.level === "trace");
 
-  const [first = ""] = lines;
+  if (history) appendRows(history, formatted.rows, lines, color, hidden);
+  let parent: Branch | undefined;
+  if (history && event.type === "log") {
+    const { scope, branch, message, timestamp } = event.record;
+    const ensure = (id: string, name: string) => {
+      const exists = history.branches.has(id);
+      const node = history.register({ id, name }, parent);
+      if (!exists) actions.push({ type: "message", title: name, branch: node, parent });
+      return node;
+    };
+    for (const part of scope ?? []) parent = ensure(part.id, part.name);
+    if (branch) {
+      const node = ensure(branch.id, message);
+      if (branch.type === "step-start") {
+        node.started = timestamp;
+        history.running++;
+      } else if (branch.type === "step-end") history.finish(node, branch);
+      return { actions, output: undefined, logs: lines };
+    }
+  }
+  const [first = ""] =
+    parent && event.type === "log"
+      ? formatRunEvent(
+          { ...event, record: { ...event.record, scope: undefined, category: [] } },
+          color,
+        ).lines
+      : lines;
   if (event.type === "log") {
     const { record } = event;
     const [headline = "", ...details] = record.message.split("\n");
@@ -45,9 +91,10 @@ export function projectRunEvent(
       );
     actions.push(
       hidden
-        ? { type: "verbose", text: title, details, fields }
+        ? { type: "verbose", parent, text: title, details, fields }
         : {
             type: "message",
+            parent,
             title: record.kind === "success" ? stripVTControlCharacters(first) : title,
             completed: record.kind === "success",
             details,

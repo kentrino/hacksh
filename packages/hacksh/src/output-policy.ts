@@ -1,10 +1,11 @@
 import {
+  createPlainPrinter,
   resolveTerminalMode,
   type Printer,
   type TerminalInput,
   type TerminalMode,
   type TerminalOutput,
-} from "@hacksh/printer";
+} from "@hacksh/plain-printer";
 import { runtimeEnvNames } from "@hacksh/parser";
 import type { AnyCommandDef } from "./command.ts";
 import { HackshError, setUsageCommand } from "./errors.ts";
@@ -16,7 +17,6 @@ import {
   type LogDestination,
   type LogLevelInput,
 } from "@hacksh/logging";
-import { createPrettyPrinter } from "./printer-api.ts";
 
 export interface OutputOptions {
   /** Printer for all output. When set, it replaces the built-in pretty output. */
@@ -55,9 +55,9 @@ export function selectOutputPrinter(
   if (override) return override;
 
   if (options.stdout === undefined && options.stderr === undefined) {
-    return createPrettyPrinter({ color: mode.color });
+    return createPlainPrinter({ color: mode.color });
   }
-  return createPrettyPrinter({ color: mode.color, stdout, stderr });
+  return createPlainPrinter({ color: mode.color, stdout, stderr });
 }
 
 function readEnvironment(

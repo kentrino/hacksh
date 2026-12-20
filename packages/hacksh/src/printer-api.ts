@@ -1,20 +1,25 @@
 import {
-  createPrettyPrinter as createBasePrettyPrinter,
-  type PrettyPrinterOptions,
+  createPlainPrinter as createBasePrettyPrinter,
+  type PlainPrinterOptions as PrettyPrinterOptions,
   type Printer,
-} from "@hacksh/printer";
+} from "@hacksh/plain-printer";
 
-export { eventStream, resolveTerminalMode } from "@hacksh/printer";
+export {
+  createPlainPrinter as plain,
+  type PlainPrinterOptions,
+  eventStream,
+  resolveTerminalMode,
+} from "@hacksh/plain-printer";
+export { formatLogRecordJsonl, formatLogRecordText } from "@hacksh/logging";
 export {
   filterLogPrinter,
   combinePrinters,
   createFileLogPrinter,
-  formatLogRecordJsonl,
-  formatLogRecordText,
-} from "@hacksh/logging";
-export type { FileLogPrinter, FileLogPrinterOptions } from "@hacksh/logging";
+  type FileLogPrinter,
+} from "./log-printer.ts";
+export type { FileLogPrinterOptions } from "@hacksh/logging";
 
-/** Create the fixed human-readable renderer used for pretty output. */
+/** @deprecated Use plain() for the same linear output. */
 export function createPrettyPrinter(options: PrettyPrinterOptions = {}): Printer {
   return createBasePrettyPrinter(options);
 }
@@ -34,7 +39,7 @@ export type {
   OutputPrintEvent,
   OutputWriter,
   PasswordPromptState,
-  PrettyPrinterOptions,
+  PlainPrinterOptions as PrettyPrinterOptions,
   Printer,
   PrintEvent,
   PrintStream,
@@ -55,7 +60,7 @@ export type {
   WaitEnd,
   WaitPrintEvent,
   WaitState,
-} from "@hacksh/printer";
+} from "@hacksh/plain-printer";
 import type { HackshErrorSummary, HackshErrorSummaryKind } from "./errors.ts";
 export type { HackshErrorSummary, HackshErrorSummaryKind };
 

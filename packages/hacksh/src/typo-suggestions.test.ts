@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
-import { createPrettyPrinter, normalizeJson, type Printer } from "@hacksh/printer";
+import { createPlainPrinter, normalizeJson, type Printer } from "@hacksh/plain-printer";
 import { defineCommand, explainCommand, HackshError, parseArgs, runCommand } from "./index.ts";
 
 const silentPrinter = { print: () => undefined };
@@ -18,7 +18,7 @@ async function captureError(
 
 function capturePrettyAndJson() {
   const prettyStderr: string[] = [];
-  const pretty = createPrettyPrinter({
+  const pretty = createPlainPrinter({
     color: false,
     symbols: "unicode",
     stdout: { write: () => undefined },

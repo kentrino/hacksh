@@ -1,6 +1,6 @@
 import { resolveCommandPath, type AnyCommandDef } from "./command.ts";
 import { getUsageCommand, summarizeError, type HackshError } from "./errors.ts";
-import type { Printer } from "@hacksh/printer";
+import type { Printer } from "@hacksh/plain-printer";
 import type { ExitCodeOverrides } from "./run.ts";
 import { showUsage } from "./usage.ts";
 

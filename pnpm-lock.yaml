@@ -370,9 +370,12 @@ importers:
       '@hacksh/pipe':
         specifier: workspace:*
         version: link:../pipe
-      '@hacksh/printer':
+      '@hacksh/plain-printer':
         specifier: workspace:*
-        version: link:../printer
+        version: link:../plain-printer
+      '@hacksh/pretty-printer':
+        specifier: workspace:*
+        version: link:../pretty-printer
       '@hacksh/runtime':
         specifier: workspace:*
         version: link:../runtime
@@ -398,18 +401,23 @@ importers:
         specifier: ^4.0.0
         version: 4.6.7
     devDependencies:
-      '@hacksh/printer':
+      '@hacksh/plain-printer':
         specifier: workspace:*
-        version: link:../printer
+        version: link:../plain-printer
+
+  packages/logger-contract: {}
 
   packages/logging:
     dependencies:
       '@hacksh/errors':
         specifier: workspace:*
         version: link:../errors
-      '@hacksh/printer':
+      '@hacksh/logger-contract':
         specifier: workspace:*
-        version: link:../printer
+        version: link:../logger-contract
+      '@hacksh/shared':
+        specifier: workspace:*
+        version: link:../shared
 
   packages/parser:
     dependencies:
@@ -428,9 +436,9 @@ importers:
       '@hacksh/errors':
         specifier: workspace:*
         version: link:../errors
-      '@hacksh/printer':
+      '@hacksh/plain-printer':
         specifier: workspace:*
-        version: link:../printer
+        version: link:../plain-printer
       '@hacksh/runtime':
         specifier: workspace:*
         version: link:../runtime
@@ -438,11 +446,23 @@ importers:
         specifier: ^4.0.0
         version: 4.6.7
 
-  packages/printer:
+  packages/plain-printer:
     dependencies:
       '@hacksh/errors':
         specifier: workspace:*
         version: link:../errors
+      '@hacksh/logger-contract':
+        specifier: workspace:*
+        version: link:../logger-contract
+      '@hacksh/shared':
+        specifier: workspace:*
+        version: link:../shared
+
+  packages/pretty-printer:
+    dependencies:
+      '@hacksh/plain-printer':
+        specifier: workspace:*
+        version: link:../plain-printer
       '@hacksh/theme':
         specifier: workspace:*
         version: link:../theme
@@ -461,9 +481,9 @@ importers:
       '@hacksh/errors':
         specifier: workspace:*
         version: link:../errors
-      '@hacksh/printer':
+      '@hacksh/plain-printer':
         specifier: workspace:*
-        version: link:../printer
+        version: link:../plain-printer
       zod:
         specifier: ^4.0.0
         version: 4.6.7
@@ -474,14 +494,20 @@ importers:
         specifier: ^4.0.0
         version: 4.6.7
 
+  packages/shared:
+    dependencies:
+      '@hacksh/errors':
+        specifier: workspace:*
+        version: link:../errors
+
   packages/testing:
     dependencies:
       '@hacksh/context':
         specifier: workspace:*
         version: link:../context
-      '@hacksh/printer':
+      '@hacksh/plain-printer':
         specifier: workspace:*
-        version: link:../printer
+        version: link:../plain-printer
       '@hacksh/runtime':
         specifier: workspace:*
         version: link:../runtime

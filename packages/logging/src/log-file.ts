@@ -1,7 +1,10 @@
+import { closeSync, mkdirSync, openSync, writeFileSync } from "node:fs";
+import { LogQueue } from "./log-queue.ts";
 import { mkdir, open, type FileHandle } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { inspect, stripVTControlCharacters } from "node:util";
-import { normalizeJson, type Printer, type PrintEvent } from "@hacksh/printer";
+import { normalizeJson } from "@hacksh/shared";
+import { type LogPrinter, type LogPrintEvent } from "@hacksh/logger-contract";
 import {
   formatInvalidValue,
   meetsLogLevel,
@@ -53,12 +56,15 @@ export interface LogDirDestination extends LogDestinationBase {
 
 export type LogDestination = LogFileDestination | LogDirDestination;
 
-export interface FileLogPrinter extends Printer {
-  /** Close the underlying file handle if one was opened. */
+export interface FileLogPrinter extends LogPrinter {
+  print(event: LogPrintEvent): Promise<void>;
+  /** Wait for pending writes and close the file handle. */
   close(): Promise<void>;
 }
 
 export interface FileLogPrinterOptions {
+  /** Defaults to sync in hacksh/logging and async in hacksh/printer. Flush async writes before exit. */
+  mode?: "sync" | "async";
   /** Invocation metadata used when generating per-run filenames for `dir` destinations. */
   runInfo?: LogRunInfo | (() => LogRunInfo);
 }
@@ -231,39 +237,47 @@ function isExistsError(error: unknown): boolean {
   );
 }
 
-async function openDestinationHandle(
-  destination: LogDestination,
-  runInfo: LogRunInfo,
-): Promise<FileHandle> {
+function* destinationPaths(destination: LogDestination, runInfo: LogRunInfo) {
   if (destination.file !== undefined) {
-    await mkdir(dirname(destination.file), { recursive: true });
-    return open(destination.file, destination.append === false ? "w" : "a");
+    yield { path: destination.file, flags: destination.append === false ? "w" : "a" };
+    return;
   }
-
-  await mkdir(destination.dir, { recursive: true });
-  const format = destination.format ?? "jsonl";
-
   if (destination.filename !== undefined) {
-    const rawName =
+    const name =
       typeof destination.filename === "function"
         ? destination.filename(runInfo)
         : destination.filename;
-    const validated = validateFilename(rawName, "log.filename");
-    return open(join(destination.dir, validated), "a");
+    yield { path: join(destination.dir, validateFilename(name, "log.filename")), flags: "a" };
+    return;
   }
+  const { stem, ext } = defaultRunFilenameParts(runInfo, destination.format ?? "jsonl");
+  for (let attempt = 0; attempt < MAX_COLLISION_ATTEMPTS; attempt++) {
+    const suffix = attempt === 0 ? "" : "-" + attempt;
+    yield { path: join(destination.dir, stem + suffix + "." + ext), flags: "wx" };
+  }
+  throw new Error("Could not create a unique log file in " + destination.dir);
+}
 
-  const { stem, ext } = defaultRunFilenameParts(runInfo, format);
-  for (let attempt = 0; attempt < MAX_COLLISION_ATTEMPTS; attempt += 1) {
-    const suffix = attempt === 0 ? "" : `-${attempt}`;
-    const candidate = join(destination.dir, `${stem}${suffix}.${ext}`);
+function openSyncDestination(destination: LogDestination, runInfo: LogRunInfo) {
+  for (const { path, flags } of destinationPaths(destination, runInfo)) {
     try {
-      return await open(candidate, "wx");
+      return openSync(path, flags);
     } catch (error) {
-      if (isExistsError(error)) continue;
-      throw error;
+      if (flags !== "wx" || !isExistsError(error)) throw error;
     }
   }
-  throw new Error(`Could not create a unique log file in ${destination.dir}`);
+  throw new Error("Missing log destination");
+}
+
+async function openAsyncDestination(destination: LogDestination, runInfo: LogRunInfo) {
+  for (const { path, flags } of destinationPaths(destination, runInfo)) {
+    try {
+      return await open(path, flags);
+    } catch (error) {
+      if (flags !== "wx" || !isExistsError(error)) throw error;
+    }
+  }
+  throw new Error("Missing log destination");
 }
 
 /** Create a printer that writes structured log events to a file or per-run directory. */
@@ -275,7 +289,9 @@ export function createFileLogPrinter(
   const format = validated.format ?? "jsonl";
   const minLevel = validated.level;
   let handle: FileHandle | undefined;
-  let closed = false;
+  let fd: number | undefined;
+  const directory = validated.file !== undefined ? dirname(validated.file) : validated.dir;
+  const asyncMode = options.mode === "async";
 
   const getRunInfo = (record: LogRecord): LogRunInfo => {
     if (typeof options.runInfo === "function") return options.runInfo();
@@ -287,70 +303,29 @@ export function createFileLogPrinter(
     };
   };
 
-  return {
-    async print(event: PrintEvent): Promise<void> {
-      if (event.type !== "log") return;
-      if (!meetsLogLevel(event.record.level, minLevel)) return;
-      if (closed) return;
-      if (!handle) {
-        handle = await openDestinationHandle(validated, getRunInfo(event.record));
-      }
-      const line =
-        format === "text" ? formatLogRecordText(event.record) : formatLogRecordJsonl(event.record);
-      await handle.write(line, undefined, "utf8");
-    },
-    async close(): Promise<void> {
-      closed = true;
-      const current = handle;
-      handle = undefined;
-      if (current) await current.close();
-    },
-  };
-}
+  async function writeAsync(record: LogRecord, line: string) {
+    if (!handle) {
+      await mkdir(directory, { recursive: true });
+      handle = await openAsyncDestination(validated, getRunInfo(record));
+    }
+    await handle.writeFile(line, "utf8");
+  }
 
-/** Fan out each print event to every target printer in order, keeping synchronous printers synchronous. */
-export function combinePrinters(printers: readonly Printer[]): Printer {
-  if (printers.length === 1) return printers[0]!;
-  return {
-    print(event) {
-      let pending: Promise<void> | undefined;
-      let firstError: unknown;
-      let hasError = false;
-
-      const recordError = (error: unknown): void => {
-        if (!hasError) {
-          firstError = error;
-          hasError = true;
-        }
-      };
-
-      for (const printer of printers) {
-        if (pending) {
-          pending = pending.then(async () => {
-            try {
-              await printer.print(event);
-            } catch (error) {
-              recordError(error);
-            }
-          });
-          continue;
-        }
-        try {
-          const result = printer.print(event);
-          if (result) {
-            pending = Promise.resolve(result).catch(recordError);
-          }
-        } catch (error) {
-          recordError(error);
-        }
-      }
-
-      if (pending) {
-        return pending.then(() => {
-          if (hasError) throw firstError;
-        });
-      }
-      if (hasError) throw firstError;
-    },
-  };
+  const writes = new LogQueue(({ record }) => {
+    if (!meetsLogLevel(record.level, minLevel)) return;
+    const line = format === "text" ? formatLogRecordText(record) : formatLogRecordJsonl(record);
+    if (asyncMode) return writeAsync(record, line);
+    if (fd === undefined) {
+      mkdirSync(directory, { recursive: true });
+      fd = openSyncDestination(validated, getRunInfo(record));
+    }
+    writeFileSync(fd, line, "utf8");
+  });
+  let closing: Promise<void> | undefined;
+  return Object.assign(writes, { close: () => (closing ??= finish()) });
+  async function finish() {
+    await writes.stop();
+    if (fd !== undefined) closeSync(fd);
+    await handle?.close();
+  }
 }

@@ -1,3 +1,4 @@
+import { renderLine, type Line, type Tone } from "../dist/line.js";
 import { inspect, stripVTControlCharacters, styleText } from "node:util";
 import {
   eventStream,
@@ -30,7 +31,7 @@ type DecoratedEvent = Exclude<PrintEvent, OutputPrintEvent>;
 /** Events drawn with a mark and the generic line layout; child output has its own renderer. */
 type MarkedEvent = Exclude<DecoratedEvent, ExecOutputPrintEvent>;
 
-type PrettyMark =
+type PlainMark =
   | LogLevel
   | "step"
   | "success"
@@ -43,15 +44,15 @@ type PrettyMark =
   | "execSkip";
 type TextStyle = Parameters<typeof styleText>[0];
 
-interface PrettySymbols {
+interface PlainSymbols {
   bar: string;
   selected: string;
   unselected: string;
   spinner: readonly string[];
-  marks: Record<PrettyMark, string>;
+  marks: Record<PlainMark, string>;
 }
 
-const unicodeSymbols: PrettySymbols = {
+const unicodeSymbols: PlainSymbols = {
   bar: "│",
   selected: "●",
   unselected: "○",
@@ -75,7 +76,7 @@ const unicodeSymbols: PrettySymbols = {
   },
 };
 
-const asciiSymbols: PrettySymbols = {
+const asciiSymbols: PlainSymbols = {
   bar: "|",
   selected: "*",
   unselected: "o",
@@ -99,13 +100,13 @@ const asciiSymbols: PrettySymbols = {
   },
 };
 
-const markStyles: Record<PrettyMark, TextStyle> = {
+const markStyles: Record<PlainMark, Tone> = {
   trace: "gray",
   debug: "magenta",
   info: "blue",
   warning: "yellow",
   error: "red",
-  fatal: ["bgRed", "white", "bold"],
+  fatal: "fatal",
   step: "cyan",
   success: "green",
   usage: "cyan",
@@ -120,7 +121,7 @@ const markStyles: Record<PrettyMark, TextStyle> = {
 /** Symbol set for marks, the rail, choices, and the spinner. */
 export type SymbolSet = "unicode" | "ascii";
 
-export interface PrettyPrinterOptions {
+export interface PlainPrinterOptions {
   /**
    * One flag for both streams, or a flag per stream.
    * Omit it to decide per stream from `CI`, `NO_COLOR`, and whether the stream is a TTY.
@@ -133,7 +134,7 @@ export interface PrettyPrinterOptions {
   stderr?: TerminalOutput;
 }
 
-export interface PrettyPrinterInternalOptions extends PrettyPrinterOptions {
+export interface PlainPrinterInternalOptions extends PlainPrinterOptions {
   readonly frameContext?: () => readonly string[];
   readonly renderActivePrompt?: (prompt: PromptState) => string;
 }
@@ -243,7 +244,7 @@ function outputText(event: OutputPrintEvent): string {
   return `${JSON.stringify(normalizeJson(event.data), null, 2)}\n`;
 }
 
-function eventMark(event: MarkedEvent): PrettyMark {
+function eventMark(event: MarkedEvent): PlainMark {
   if (event.type === "usage") return "usage";
   if (event.type === "version") return "version";
   if (event.type === "error") return "errorEvent";
@@ -318,34 +319,89 @@ function eventLines(event: MarkedEvent): string[] {
   }
 }
 
-function formatDecorated(
+function describeLines(
   event: DecoratedEvent,
-  color: boolean,
-  symbols: PrettySymbols,
+  symbols: PlainSymbols,
   activePrompt: boolean,
-) {
+): { rows: Line[]; rawLines: string[] } {
   if (event.type === "exec-output") {
-    const bar = colorize(color, "gray", symbols.bar);
     return {
-      lines: [`${bar}${event.text ? `  ${colorize(color, "gray", event.text)}` : ""}`],
+      rows: [
+        {
+          mark: symbols.bar,
+          tone: "gray",
+          gap: event.text ? "  " : "",
+          body: event.text,
+          bodyTone: event.text ? "gray" : undefined,
+        },
+      ],
       rawLines: [event.text],
     };
   }
   const mark = eventMark(event);
-  const lines = eventLines(event);
+  if (event.type === "log") {
+    const { scope, branch, message } = event.record;
+    const path = scope?.map((part) => part.name.replace(/[\r\n]/gu, " ")).join(" › ");
+    const prefix = path ? "[" + path + "] " : undefined;
+    if (branch) {
+      if (branch.type === "group") return { rows: [], rawLines: [] };
+      const ascii = symbols === asciiSymbols;
+      const end = branch.type === "step-end" ? branch : undefined;
+      const icon = !end
+        ? ascii
+          ? ">"
+          : "→"
+        : end.success
+          ? symbols.marks.success
+          : ascii
+            ? "x"
+            : "✘";
+      const duration = end ? " (" + (end.durationMs / 1000).toFixed(1) + "s)" : "";
+      return {
+        rows: [
+          {
+            path: prefix,
+            mark: icon,
+            tone: !end ? "cyan" : end.success ? "green" : "red",
+            gap: " ",
+            body: message.replace(/[\r\n]/gu, " ") + duration,
+          },
+        ],
+        rawLines: [message],
+      };
+    }
+    if (scope?.length) {
+      const rawLines = logLines({ ...event.record, category: [] });
+      return {
+        rawLines,
+        rows: rawLines.map((body, i) => {
+          const badge = i === 0 && mark !== "info";
+          return {
+            path: prefix,
+            mark: badge ? symbols.marks[mark] : undefined,
+            tone: markStyles[mark],
+            gap: badge ? " " : "",
+            body,
+          };
+        }),
+      };
+    }
+  }
+  const rawLines = eventLines(event);
   const completed = activePrompt && event.type === "prompt" && event.prompt.status === "submitted";
-  const firstPrefix =
+  const spinner =
     event.type === "wait" && event.wait.frame !== undefined
-      ? colorize(color, "cyan", symbols.spinner[event.wait.frame % symbols.spinner.length]!)
-      : colorize(color, markStyles[mark], symbols.marks[mark]);
-  const barPrefix = colorize(color, "gray", symbols.bar);
+      ? symbols.spinner[event.wait.frame % symbols.spinner.length]
+      : undefined;
   return {
-    rawLines: lines,
-    lines: lines.map((line, index) => {
-      const prefix = index === 0 ? firstPrefix : barPrefix;
-      if (!line) return prefix;
-      return prefix + "  " + (completed ? colorize(color, "white", line) : line);
-    }),
+    rawLines,
+    rows: rawLines.map((body, i) => ({
+      mark: i === 0 ? (spinner ?? symbols.marks[mark]) : symbols.bar,
+      tone: i === 0 ? (spinner ? "cyan" : markStyles[mark]) : "gray",
+      gap: body ? "  " : "",
+      body,
+      bodyTone: completed && body ? "white" : undefined,
+    })),
   };
 }
 
@@ -353,9 +409,20 @@ export function formatRunEvent(
   event: Exclude<PrintEvent, PromptPrintEvent | WaitPrintEvent>,
   color: boolean,
 ) {
-  if (event.type === "output") return { lines: [], rawLines: [], text: outputText(event) };
-  const formatted = formatDecorated(event, color, unicodeSymbols, false);
-  return { ...formatted, text: formatted.lines.join("\n") + "\n" };
+  if (event.type === "output")
+    return { rows: [], lines: [], rawLines: [], text: outputText(event) };
+  const formatted = describeLines(event, unicodeSymbols, false);
+  const lines = formatted.rows.map((row) => renderLine(row, color));
+  return { ...formatted, lines, text: lines.join("\n") + "\n" };
+}
+
+export function settledWaitRows(wait: WaitState, symbols = unicodeSymbols): Line[] {
+  return wait.message.split("\n").map((body, i) => ({
+    mark: i ? symbols.bar : symbols.marks[wait.failed ? "fatal" : "success"],
+    tone: i ? "gray" : wait.failed ? "red" : "green",
+    gap: "  ",
+    body,
+  }));
 }
 
 function colorize(enabled: boolean, style: TextStyle, text: string): string {
@@ -458,7 +525,7 @@ function isTTYWriter(writer: OutputWriter): boolean {
 }
 
 /** Create the fixed human-readable renderer used for pretty output. */
-export function createPrettyPrinter(options: PrettyPrinterInternalOptions = {}): Printer {
+export function createPlainPrinter(options: PlainPrinterInternalOptions = {}): Printer {
   const useConsole = options.stdout === undefined && options.stderr === undefined;
   const stdout =
     options.stdout ?? (useConsole ? consoleWriter("log", process.stdout) : process.stdout);
@@ -649,17 +716,17 @@ export function createPrettyPrinter(options: PrettyPrinterInternalOptions = {}):
       if (event.prompt.kind === "text") return renderText(event.prompt, color);
       if (event.prompt.kind === "password") return renderPassword(event.prompt, color);
     }
-    return formatDecorated(event, color, symbols, Boolean(options.renderActivePrompt)).lines.join(
-      "\n",
-    );
+    return describeLines(event, symbols, Boolean(options.renderActivePrompt))
+      .rows.map((row) => renderLine(row, color))
+      .join("\n");
   }
 
   function settledWait(wait: WaitState): string {
-    const mark = wait.failed ? "fatal" : "success";
-    const style = wait.failed ? "red" : markStyles.success;
-    const bar = colorize(colors.stderr, "gray", symbols.bar);
-    const text = wait.message.split("\n").join(`\n${bar}  `);
-    return `${colorize(colors.stderr, style, symbols.marks[mark])}  ${text}\n`;
+    return (
+      settledWaitRows(wait, symbols)
+        .map((row) => renderLine(row, colors.stderr))
+        .join("\n") + "\n"
+    );
   }
 
   function eraseActivePrompt(): string {
@@ -808,6 +875,7 @@ export function createPrettyPrinter(options: PrettyPrinterInternalOptions = {}):
         printPrompt(event);
         return;
       }
+      if (event.type === "log" && event.record.branch?.type === "group") return;
       const rendered = render(event);
       const stream = eventStream(event) === "stdout" ? stdout : stderr;
       if (activePrompt && event.type === "error") {

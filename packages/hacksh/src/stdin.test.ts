@@ -5,7 +5,7 @@ import { z } from "zod";
 import { summarizeError } from "./errors.ts";
 import { defineCommand, HackshError, runCommand, type CommandContext, type Exec } from "./index.ts";
 import type { EmptyArgs } from "@hacksh/schema";
-import { createPrettyPrinter, type TerminalInput } from "@hacksh/printer";
+import { createPlainPrinter, type TerminalInput } from "@hacksh/plain-printer";
 import { createStubExec, createStubStdin, runTestCommand } from "./testing.ts";
 
 const quiet = { isTTY: false, write: () => undefined };
@@ -513,7 +513,7 @@ describe("context stdin", () => {
     });
 
     const stderr: string[] = [];
-    const pretty = createPrettyPrinter({
+    const pretty = createPlainPrinter({
       color: false,
       symbols: "unicode",
       stdout: { write: () => undefined },

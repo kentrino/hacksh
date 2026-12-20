@@ -59,6 +59,22 @@ if grep -r -n --include='*.js' --exclude='interactive-*.js' -E "(from|import|req
   echo "Unexpected ink/react import in non-interactive bundle" >&2
   exit 1
 fi
+cat > src/standalone-logging.ts <<'TS'
+import { logger, plain, pretty, createLogger, type LogPrinter, type LogRecord } from "hacksh/logging";
+for(const printer of [plain({color:false}),pretty({color:false})]){
+  const standalone=logger({printer});
+  standalone.info("standalone");
+  await standalone.flush();
+}
+const records: LogRecord[] = [];
+const printer: LogPrinter = { print({ record }) { records.push(record); } };
+const log = createLogger(printer);
+const result: number = await log.step("compute", async () => 42);
+log.info("Done", { result });
+await log.flush();
+TS
+node src/standalone-logging.ts </dev/null 2> standalone.log
+test "$(grep -c standalone standalone.log)" = 2
 pnpm exec tsc --noEmit
 pnpm test src
 # Verify packed HackshError narrowing, shared constructor identity, shared execution context,
@@ -81,6 +97,14 @@ node --input-type=module -e '
   import * as contextEntry from "hacksh/context";
   import { createPrettyPrinter, eventStream } from "hacksh/printer";
   import { runTestCommand } from "hacksh/testing";
+  import { createLogger } from "hacksh/logging";
+
+  const records = [];
+  const log = createLogger({ async print({ record }) { records.push(record); } });
+  const api = log.group("API");
+  await api.step("build", () => api.info("compiled"));
+  await log.flush();
+  assert.deepEqual(records.map(r => r.branch?.type ?? r.message), ["group", "step-start", "compiled", "step-end"]);
 
   const { getContext: getSubpathContext } = contextEntry;
   assert.deepEqual(Object.keys(contextEntry).sort(), ["getContext", "withContext"]);

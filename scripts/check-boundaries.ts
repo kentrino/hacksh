@@ -9,14 +9,17 @@ export const ALLOWED_INTERNAL_DEPS: Readonly<Record<string, readonly string[]>> 
   "@hacksh/parser": ["@hacksh/errors", "@hacksh/schema"],
   "@hacksh/theme": [],
   "@hacksh/ui": ["@hacksh/theme"],
-  "@hacksh/printer": ["@hacksh/errors", "@hacksh/theme", "@hacksh/ui"],
-  "@hacksh/runtime": ["@hacksh/errors", "@hacksh/printer"],
-  "@hacksh/logging": ["@hacksh/errors", "@hacksh/printer"],
-  "@hacksh/pipe": ["@hacksh/errors", "@hacksh/printer", "@hacksh/runtime"],
+  "@hacksh/logger-contract": [],
+  "@hacksh/shared": ["@hacksh/errors"],
+  "@hacksh/pretty-printer": ["@hacksh/plain-printer", "@hacksh/theme", "@hacksh/ui"],
+  "@hacksh/plain-printer": ["@hacksh/errors", "@hacksh/logger-contract", "@hacksh/shared"],
+  "@hacksh/runtime": ["@hacksh/errors", "@hacksh/plain-printer"],
+  "@hacksh/logging": ["@hacksh/errors", "@hacksh/logger-contract", "@hacksh/shared"],
+  "@hacksh/pipe": ["@hacksh/errors", "@hacksh/plain-printer", "@hacksh/runtime"],
   "@hacksh/context": ["@hacksh/errors", "@hacksh/logging", "@hacksh/runtime"],
   "@hacksh/config": ["@hacksh/errors", "@hacksh/parser"],
-  "@hacksh/testing": ["@hacksh/context", "@hacksh/printer", "@hacksh/runtime"],
-  "@hacksh/help": ["@hacksh/errors", "@hacksh/parser", "@hacksh/printer", "@hacksh/schema"],
+  "@hacksh/testing": ["@hacksh/context", "@hacksh/plain-printer", "@hacksh/runtime"],
+  "@hacksh/help": ["@hacksh/errors", "@hacksh/parser", "@hacksh/plain-printer", "@hacksh/schema"],
   hacksh: [
     "@hacksh/help",
     "@hacksh/testing",
@@ -27,7 +30,8 @@ export const ALLOWED_INTERNAL_DEPS: Readonly<Record<string, readonly string[]>> 
     "@hacksh/errors",
     "@hacksh/schema",
     "@hacksh/parser",
-    "@hacksh/printer",
+    "@hacksh/plain-printer",
+    "@hacksh/pretty-printer",
     "@hacksh/runtime",
   ],
 };
@@ -420,11 +424,11 @@ export function checkWorkspaceBoundaries(workspaceRoot: string): BoundaryViolati
 
         const { packageName: targetPkgName, subpath } = internalTarget;
 
-        if (pkg.name === "@hacksh/help" && targetPkgName === "@hacksh/printer" && !typeOnly) {
+        if (pkg.name === "@hacksh/help" && targetPkgName === "@hacksh/plain-printer" && !typeOnly) {
           violations.push({
             file: filePath,
             line,
-            message: "@hacksh/help may only use type-only imports from @hacksh/printer",
+            message: "@hacksh/help may only use type-only imports from @hacksh/plain-printer",
           });
           continue;
         }

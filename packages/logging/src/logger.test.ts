@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
-import type { LogRecord } from "@hacksh/printer";
+import type { LogRecord } from "./index.ts";
 import { createLogger, filterLogPrinter, formatLogRecordJsonl } from "./index.ts";
 
 afterEach(() => vi.restoreAllMocks());
@@ -169,4 +169,130 @@ it("filters step and success at info and normalizes warn in filterLogPrinter", (
   ]);
   expect(collect("warning")).toEqual([["warning", "message"]]);
   expect(collect("warn")).toEqual([["warning", "message"]]);
+});
+
+it("keeps concurrent names distinct, including nested steps and derived loggers", async () => {
+  const { logger, records } = captureLogger();
+  const api = logger.group("API"),
+    web = logger.group("Web");
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const a = api.step("Build", async () => {
+    await gate;
+    api.with({}).getChild("db").info("A");
+    return 42;
+  });
+  await api.step("Build", async () => {
+    await Promise.resolve();
+    api.info("B");
+    web.info("other");
+    await api.step("inner", () => api.group("child").step("one-shot", { size: 1 }));
+  });
+  release();
+  expect(await a).toBe(42);
+  api.info("Ready");
+  const starts = records.filter((r) => r.branch?.type === "step-start").map((r) => r.branch!.id);
+  expect(new Set(starts).size).toBe(3);
+  const path = (name: string) => records.find((r) => r.message === name)!.scope!;
+  expect(path("A").at(-1)?.id).toBe(starts[0]);
+  expect(path("B").at(-1)?.id).toBe(starts[1]);
+  expect(path("other").map((s) => s.name)).toEqual(["Web"]);
+  expect(path("one-shot").map((s) => s.name)).toEqual(["API", "Build", "inner", "child"]);
+  expect(path("Ready").map((s) => s.name)).toEqual(["API"]);
+  expect(records.filter((r) => r.branch?.type === "step-end").map((r) => r.branch!.id)).toEqual(
+    starts.reverse(),
+  );
+});
+
+it("rethrows the original exception and closes each failed step once", async () => {
+  const { logger, records } = captureLogger();
+  const cause = new Error("stop");
+  await expect(
+    logger.step("outer", () =>
+      logger.step("inner", () => {
+        throw cause;
+      }),
+    ),
+  ).rejects.toBe(cause);
+  expect(records.filter((r) => r.branch?.type === "step-end")).toMatchObject([
+    { message: "inner", branch: { success: false }, scope: [{ name: "outer" }] },
+    { message: "outer", branch: { success: false } },
+  ]);
+});
+
+it.each(["sync", "async"])(
+  "isolates %s output errors and flushes the rest in order",
+  async (mode) => {
+    const sinkError = new Error("write failed");
+    const cause = new Error("application failed");
+    const seen: string[] = [];
+    const log = createLogger({
+      print({ record }) {
+        seen.push(record.message);
+        if (record.branch?.type === "step-end") {
+          if (mode === "sync") throw sinkError;
+          return Promise.reject(sinkError);
+        }
+      },
+    });
+    const api = log.group("API");
+    await expect(
+      api.step("build", () => {
+        throw cause;
+      }),
+    ).rejects.toBe(cause);
+    api.getChild("db").with({}).info("done");
+    await expect(log.flush()).rejects.toBe(sinkError);
+    expect(seen).toEqual(["API", "build", "build", "done"]);
+  },
+);
+
+it("shares one ordered queue across derived loggers and supports repeated flushes", async () => {
+  const seen: string[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const log = createLogger({
+    async print({ record }) {
+      if (record.message === "first") await gate;
+      seen.push(record.message);
+    },
+  });
+  log.info("first");
+  log.group("API").with({}).getChild("db").info("second");
+  const flushed = log.flush();
+  await Promise.resolve();
+  expect(seen).toEqual([]);
+  release();
+  await flushed;
+  expect(seen).toEqual(["first", "API", "second"]);
+  log.info("third");
+  await log.flush();
+  expect(seen.at(-1)).toBe("third");
+});
+
+it("serializes printer flushes between batches through a level filter", async () => {
+  const seen: string[] = [];
+  const logger = createLogger(
+    filterLogPrinter(
+      {
+        print({ record }) {
+          seen.push(record.message);
+        },
+        async flush() {
+          await Promise.resolve();
+          seen.push("flush");
+        },
+      },
+      "info",
+    ),
+  );
+  logger.info("first");
+  const first = logger.flush();
+  logger.info("next");
+  await Promise.all([first, logger.flush()]);
+  expect(seen).toEqual(["first", "flush", "next", "flush"]);
 });

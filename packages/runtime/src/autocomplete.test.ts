@@ -1,6 +1,6 @@
 import { getEventListeners } from "node:events";
 import { PassThrough } from "node:stream";
-import type { PrintEvent } from "@hacksh/printer";
+import type { PrintEvent } from "@hacksh/plain-printer";
 import { describe, expect, it } from "vite-plus/test";
 import { PromptController, TerminalLock } from "./index.ts";
 class TestInput extends PassThrough {

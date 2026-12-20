@@ -9,7 +9,7 @@ import {
   reduceRun,
   type RunStore,
 } from "@hacksh/ui";
-import type { UsageSummary, PromptState } from "./printer.ts";
+import type { UsageSummary, PromptState } from "@hacksh/plain-printer";
 import { terminalBackground } from "./terminal-background.ts";
 export function renderHelp(
   usage: UsageSummary,

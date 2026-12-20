@@ -698,6 +698,84 @@ writer given to `runMain` or `runCommand`.
 
 ### Structured logging
 
+Use `logger({ printer })` from `hacksh/logging` to choose a standalone renderer.
+
+```ts
+import { logger, pretty } from "hacksh/logging";
+
+const log = logger({ printer: pretty() });
+try {
+  await log.step("Build", () => log.info("Compiling"));
+} finally {
+  await log.flush();
+}
+```
+
+- `plain()` writes lines directly without loading React or Ink. Use
+  `plain({ color: false })` to disable ANSI colors.
+- `pretty()` uses Ink on interactive terminals. Press `p` to switch between the
+  tree and the same lines as `plain()`. Color is independent of this choice.
+  In CI or when stdin or stderr is redirected, it falls back to linear output.
+  Call `flush()` to restore the terminal and leave the log lines in scrollback.
+  The next write starts a new view.
+
+For CLI printers, `plain()` from `hacksh/printer` accepts all CLI events.
+The existing `createPrettyPrinter()` retains its linear behavior.
+
+A custom `LogPrinter`
+receives only log events and can write synchronously or return a promise.
+
+```ts
+import { createLogger, type LogPrinter } from "hacksh/logging";
+
+const printer: LogPrinter = {
+  print({ record }) {
+    console.error(record.level, record.message);
+  },
+};
+const log = createLogger(printer, ["build"]);
+const api = log.group("API");
+await api.step("Compile", () => api.info("Compiling"));
+api.info("Ready");
+await log.flush();
+```
+
+Each group persists and has no end event. Each callback step has its own ID, even when
+concurrent steps share a name. Derived loggers from `with()` and `getChild()` share the
+active step. The callback's return value or exception passes through `await log.step()`.
+
+Standalone loggers submit all levels by default. Use `filterLogPrinter(printer, "info")`
+to set a threshold. Call `flush()` on the root to wait for records from all its children.
+Output errors leave application code running. Each flush rejects with the first output
+error if one occurred. For files, flush before closing the printer and always close it,
+including on failure.
+
+```ts
+import { createFileLogPrinter, createLogger } from "hacksh/logging";
+
+const file = createFileLogPrinter({ dir: ".logs" });
+const log = createLogger(file);
+try {
+  log.info("Ready");
+  await log.flush();
+} finally {
+  await file.close();
+}
+```
+
+The built-in file printer from `hacksh/logging` writes synchronously by default.
+This blocks the event loop during file I/O, but a completed write survives an immediate
+`process.exit(1)` or an uncaught exception. For high-volume logging, use
+`createFileLogPrinter({ file: "app.jsonl" }, { mode: "async" })`. With asynchronous
+printers, await `log.flush()` before exiting. Prefer setting `process.exitCode` over
+calling `process.exit()` while writes are pending.
+
+Built-in level filters share the file printer's queue. Calling `close()` waits for
+accepted records. Use `flush()` to detect write errors.
+
+Inside a CLI, hacksh uses asynchronous file output and manages flushing and closing
+automatically on normal completion.
+
 Every `run` context has a `logger`. Its `trace`, `debug`, `info`, `warn`, `error`, and `fatal`
 methods emit structured records through the invocation's printer. `step` and `success` are
 info-level records with a distinct semantic kind for presentation. Placeholders in braces use the

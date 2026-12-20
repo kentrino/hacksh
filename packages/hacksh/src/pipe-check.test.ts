@@ -14,7 +14,7 @@ import {
   type NamedCommandDef,
   type RootCommandDef,
 } from "./index.ts";
-import type { TerminalOutput } from "@hacksh/printer";
+import type { TerminalOutput } from "@hacksh/plain-printer";
 import { runTestCommand } from "./testing.ts";
 
 const Package = z.object({ name: z.string(), version: z.string() });

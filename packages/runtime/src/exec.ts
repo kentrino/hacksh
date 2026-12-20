@@ -12,7 +12,7 @@ import {
   formatExecCommand,
   type ExecOutputPrintEvent,
   type ExecPrintEvent,
-} from "@hacksh/printer";
+} from "@hacksh/plain-printer";
 import { TerminalLock } from "./terminal.ts";
 
 export { formatExecCommand, type ExecCommand, type ExecFailure, type ExecFailureReason };

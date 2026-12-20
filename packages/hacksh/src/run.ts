@@ -1,5 +1,5 @@
 import type { LoadedConfig } from "@hacksh/parser";
-import type { Printer, TerminalMode } from "@hacksh/printer";
+import type { Printer, TerminalMode } from "@hacksh/plain-printer";
 import type { Exec, Prompter } from "@hacksh/runtime";
 import type { ArgsSchema, EmptyArgs } from "@hacksh/schema";
 import type { AnyCommandDef, ResolvedRootNamedArgs, RootCommandDef } from "./command.ts";

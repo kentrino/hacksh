@@ -1,3 +1,4 @@
+import type { Branch, LogHistory } from "./log-history.ts";
 import type { Theme } from "@hacksh/theme";
 import { stripVTControlCharacters } from "node:util";
 import wrap from "wrap-ansi";
@@ -6,8 +7,10 @@ import type { RunStore } from "./store.ts";
 export type Section = "logs" | "outputs";
 export type Disclosure = number | `field:${string}`;
 export interface Row {
+  render?: () => import("react").ReactNode;
   text: string;
   target?: Disclosure | Section;
+  branch?: Branch;
   rail?: string;
   tree?: string;
   countStyle?: { start: number; color: keyof Theme };
@@ -196,12 +199,18 @@ function entryRows(
 }
 
 // Walk backwards and wrap only rows needed for the viewport, including one lookahead.
-function page(count: number, read: (i: number) => Row[], height: number, offset: number) {
+function page(
+  count: number,
+  read: (i: number) => Row[] | undefined,
+  height: number,
+  offset: number,
+) {
   let end = count;
   let size = 0;
   const groups: Row[][] = [];
   while (height > 0 && end > 0 && size <= height + offset) {
     const group = read(--end);
+    if (!group) break;
     size += group.length;
     groups.push(group);
   }
@@ -301,6 +310,80 @@ function logPage(
   );
 }
 
+function branchRows(node: Branch, width: number): Row[] {
+  const now = Date.now();
+  const duration =
+    node.end?.durationMs ??
+    (node.started === undefined ? undefined : Math.max(0, now - node.started));
+  const icon = node.end
+    ? node.end.success
+      ? "✔ "
+      : "✘ "
+    : node.started === undefined
+      ? ""
+      : spinner[Math.floor(now / 100) % spinner.length] + " ";
+  const title =
+    (node.collapsed ? "▶ " : "▼ ") +
+    icon +
+    node.name +
+    (duration === undefined ? "" : " (" + (duration / 1000).toFixed(1) + "s)");
+  return wrap(title, width, options)
+    .split("\n")
+    .map((text) => ({
+      text,
+      branch: node,
+      tint: node.end ? (node.end.success ? "strongGreen" : "strongRed") : "strongCyan",
+    }));
+}
+
+function treePage(
+  history: LogHistory,
+  store: RunStore,
+  width: number,
+  expanded: ReadonlySet<Disclosure>,
+  verbose: boolean,
+  height: number,
+  offset: number,
+) {
+  // Traverse from the tail, skipping folded subtrees and wrapping only the viewport.
+  function* reverse(parent?: Branch, prefix = ""): Generator<Row[]> {
+    const indices = history.children.get(parent) ?? [];
+    let last = true;
+    for (let i = indices.length - 1; i >= 0; i--) {
+      const { index, verbose: detail } = indices[i]!;
+      if (detail && !verbose) continue;
+      const entry = detail ? undefined : store.entries[index];
+      const branch = entry?.type === "message" ? entry.branch : undefined;
+      const indent = parent ? prefix + (last ? "   " : "│  ") : "";
+      if (branch && !branch.collapsed) yield* reverse(branch, indent);
+      const cap = Math.max(0, width - 8);
+      const inner = width - Math.min(cap, indent.length);
+      const rows = branch
+        ? branchRows(branch, inner)
+        : detail
+          ? verboseRows(store, index, inner, expanded)
+          : entryRows(store, index, entry!, inner, expanded);
+      if (parent)
+        rows.forEach((row, j) => {
+          const rail = j === 0 ? prefix + (last ? "└─ " : "├─ ") : indent;
+          row.rail = rail.slice(Math.max(0, rail.length - cap)) + (row.rail ?? "");
+        });
+      yield rows;
+      last = false;
+    }
+  }
+  const iterator = reverse();
+  return page(
+    store.entries.length + store.verbose.length,
+    () => {
+      const item = iterator.next();
+      return item.done ? undefined : item.value;
+    },
+    height,
+    offset,
+  );
+}
+
 export function layout(
   store: RunStore,
   width: number,
@@ -310,6 +393,7 @@ export function layout(
   outputs: boolean,
   focus: Section,
   offset: number,
+  history?: LogHistory,
 ) {
   const available = Math.max(0, height - 1);
   const share = Math.floor(available / (1 + Number(outputs)));
@@ -328,7 +412,12 @@ export function layout(
     footer,
   };
   const logHeight = available - results.rows.length - results.footer.length;
-  const logs = logPage(store, width, expanded, verbose, logHeight, position("logs"));
+  const timeline = history?.timeline ? (verbose ? history.allLines : history.lines) : undefined;
+  const logs = timeline
+    ? page(timeline.length, (i) => [timeline[i]!], logHeight, position("logs"))
+    : history
+      ? treePage(history, store, width, expanded, verbose, logHeight, position("logs"))
+      : logPage(store, width, expanded, verbose, logHeight, position("logs"));
   const current = { logs, outputs: results }[focus];
   const lines = logs.rows.slice();
   lines.push({

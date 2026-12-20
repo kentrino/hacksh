@@ -11,7 +11,7 @@ import {
   type Printer,
   type TerminalInput,
   type TerminalOutput,
-} from "@hacksh/printer";
+} from "@hacksh/plain-printer";
 import { runCommandOutcome, type RunCommandOptions } from "./run.ts";
 import type { ArgsSchema, EmptyArgs } from "@hacksh/schema";
 
