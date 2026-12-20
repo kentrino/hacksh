@@ -73,4 +73,5 @@ jobs:
       - run: vp run ready
 
       - name: Publish to npm
+        working-directory: packages/hacksh
         run: vp pm publish --access public --no-git-checks --provenance

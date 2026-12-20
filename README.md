@@ -617,9 +617,6 @@ a prompt or another such call is active. A prompt started during such a call fai
 `HackshPromptError` reason `overlapping`. Captured calls can run alongside prompts. Signals such
 as Ctrl-C reach the whole foreground process group; hacksh does not forward them or manage jobs.
 
-On Deno, `exec` needs `--allow-run` and unscoped `--allow-env`, because Deno's `node:child_process`
-reads the whole environment to start a process.
-
 To test a command without starting processes, call its `run` with a context whose `exec` is your own
 function of type `Exec`.
 
@@ -1330,6 +1327,34 @@ blanket-wrap unknown exceptions in `HackshError`: doing so would hide that disti
 
 ### Printers and events
 
+Interactive non-pipe commands using the default printer with all three process streams
+connected to a terminal show an inline Ink run view below the command. Logs wrap to the
+terminal width. Click a log message to inspect its details. Objects and arrays with
+children can be expanded independently, including in Verbose. Click a command to
+expand its latest line into up to five recent lines. The invocation stays muted
+and printed child output has a gray background when color is enabled.
+
+Set `HACKSH_BACKGROUND='#ffffff'` for a white terminal, or supply your terminal's
+actual background as `#RRGGBB`. This adjusts the interactive colors without changing
+the terminal background. Without an override, the printer assumes white for
+`COLORFGBG` background indices 7 and 15 and a dark background otherwise.
+
+- Click **Verbose** or press **v** to reveal debug and trace lines. An explicit log level
+  puts the matching records in the main log instead.
+- Click **Outputs** or press **o** to hide or show the results. The count tracks stdout
+  events, including partial writes. The panel starts open.
+- Press **Tab** to cycle between the log and open panels. Scroll with the arrow keys or Page Up and Page Down. Press End to return to the
+  latest lines.
+
+When the command succeeds, the view clears its own lines and writes the stdout results. Warnings and error logs are transient too.
+Configure file logging to keep a record. On failure or interruption the run view also
+replays the main log. History stays in memory for the duration of the command.
+
+Prompts and waits temporarily take over the display. An `exec` with inherited streams
+uses the normal terminal. Direct writes such as `console.log` and children spawned outside
+`exec` bypass the run view and can disappear when it closes. Use `output` for results,
+or pass `printer: createPrettyPrinter({})` from `hacksh/printer` for ordinary terminal output.
+
 Import `Printer` and `PrintEvent` from `hacksh/printer`. Narrow `PrintEvent` on `event.type` to
 infer its payload. If you need to name types shared with command APIs, such as `UsageSummary`,
 `ValidationIssue`, or `LogLevel`, import them from `hacksh`.
@@ -1628,14 +1653,14 @@ result.records; // [{ name: "b", version: "2" }]
 
 ## Development
 
-| Command                | Description                                           |
-| ---------------------- | ----------------------------------------------------- |
-| `vp check`             | Format, lint, and type check                          |
-| `vp test`              | Run tests                                             |
-| `pnpm test:prompt-pty` | Probe prompts in a real terminal                      |
-| `vp pack`              | Build the package entry points into `dist`            |
-| `vp run ready`         | Run check, test, and build                            |
-| `pnpm test:packed`     | Test the tarball with Node 22.18, host Node, and Deno |
+| Command                | Description                                |
+| ---------------------- | ------------------------------------------ |
+| `vp check`             | Format, lint, and type check               |
+| `vp test`              | Run tests                                  |
+| `pnpm test:packed`     | Run the CI tarball checks locally          |
+| `pnpm test:prompt-pty` | Probe prompts in a real terminal           |
+| `vp pack`              | Build the package entry points into `dist` |
+| `vp run ready`         | Run check, test, and build                 |
 
 The autocomplete API has PTY tests in `src/autocomplete-pty.test.ts`.
 Run them with `pnpm test run src/autocomplete-pty.test.ts`. They launch
@@ -1648,12 +1673,9 @@ Expected screens use indented multiline strings; ANSI handling stays in
 The development-only `node-pty` dependency requires Python and a C/C++ build
 toolchain (Xcode Command Line Tools on macOS).
 
-The packed-consumer test must execute its Node consumer with exactly Node 22.18.0. Run pnpm itself
-under that version, or supply an absolute executable path explicitly:
-
-```sh
-HACKSH_MINIMUM_NODE=/absolute/path/to/node-v22.18.0 pnpm test:packed
-```
+The regular `vp test` suite includes the examples and resolves their imports to source.
+CI also installs the tarball in a temporary copy of the examples on Node 22.18.0,
+checks their types against the published declarations, and reruns the example tests.
 
 ## Name and acknowledgments
 

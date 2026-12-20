@@ -1,0 +1,291 @@
+import type { output } from "zod/v4/core";
+import {
+  aliasList,
+  isArrayInput,
+  kebabCase,
+  namedOptionForm,
+  POSITIONALS_KEY,
+  readArgInfo,
+  readPositionals,
+  schemaCarriesConstraint,
+  schemaShape,
+  unsupportedNamedOptionPhrase,
+  type ArgsSchema,
+  type EmptyArgs,
+} from "@hacksh/schema";
+
+/** Unparsed CLI argument tokens. Not standard input (`ctx.stdin`) or prompt input. */
+export interface RawArgs {
+  /** Argv tokens owned by this command. */
+  argv: string[];
+  /** Unknown options and excess positionals kept when `allowUnknownArgs` is true. */
+  unknown: string[];
+  /** Arguments after `--`. */
+  passthrough: string[];
+}
+
+/**
+ * Named options of a root schema.
+ * An empty schema is `{}`. `positionals` stays on `args`.
+ */
+export type ResolvedRootNamedArgs<S extends ArgsSchema> = [S] extends [EmptyArgs]
+  ? [EmptyArgs] extends [S]
+    ? {}
+    : Omit<output<S>, typeof POSITIONALS_KEY>
+  : Omit<output<S>, typeof POSITIONALS_KEY>;
+
+/** Pure command declaration needed for parsing, routing, validation, and provenance. */
+export interface CommandSpec<
+  S extends ArgsSchema = ArgsSchema,
+  Children extends Record<string, AnyCommandSpec> = Record<string, AnyCommandSpec>,
+> {
+  name?: string;
+  version?: string;
+  description?: string;
+  hidden?: boolean;
+  /** Keep unknown options and excess positionals in rawArgs.unknown. Inherits from the parent; defaults to false. */
+  allowUnknownArgs?: boolean;
+  args?: S;
+  /** Root schema this command reads. */
+  rootArgs?: ArgsSchema;
+  subCommands?: Children;
+}
+
+export type AnyCommandSpec = CommandSpec<ArgsSchema, Record<string, any>>;
+
+const COMMAND_NAME_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+
+export function assertValidCommandName(name: unknown, label = "Command name"): string {
+  if (typeof name !== "string" || !COMMAND_NAME_PATTERN.test(name)) {
+    const display = typeof name === "string" ? `\`${name}\`` : String(name);
+    throw new TypeError(
+      `${label} ${display} must be kebab-case (lowercase letters, digits, and single internal hyphens, starting with a letter)`,
+    );
+  }
+  return name;
+}
+
+export function findSubcommand<T extends AnyCommandSpec>(command: T, key: string): T | undefined {
+  const children = command.subCommands;
+  return key !== "" && children && Object.hasOwn(children, key)
+    ? (children[key] as T | undefined)
+    : undefined;
+}
+
+export function resolveCommandPath<T extends AnyCommandSpec>(
+  root: T,
+  commandPath: readonly string[],
+): { command: T; unknownToken?: string } {
+  let command = root;
+  for (const key of commandPath) {
+    const child = findSubcommand(command, key);
+    if (child === undefined) return { command, unknownToken: key };
+    command = child;
+  }
+  return { command };
+}
+
+function validateArgsSchema(
+  schema: ArgsSchema,
+  label = "Arguments",
+): ReturnType<typeof readPositionals> {
+  const shape = schemaShape(schema);
+  if (typeof shape !== "object" || shape === null) {
+    throw new TypeError(`${label} must be a Zod object schema`);
+  }
+  const positionals = readPositionals(shape);
+
+  if (positionals) {
+    let sawOptional = false;
+    for (const { schema: item, label } of positionals.items) {
+      const info = readArgInfo(item);
+      if (
+        info.alias !== undefined ||
+        info.env !== undefined ||
+        info.config !== undefined ||
+        info.valueName !== undefined
+      ) {
+        throw new TypeError(
+          `Positional argument \`${label}\` cannot have alias, env, config, or valueName metadata`,
+        );
+      }
+      if (isArrayInput(item)) {
+        throw new TypeError(
+          `Positional argument \`${label}\` cannot be an array; use a tuple rest`,
+        );
+      }
+      if (!info.takesValue) {
+        throw new TypeError(`Boolean argument \`${label}\` cannot be positional`);
+      }
+      if (sawOptional && info.required) {
+        throw new TypeError(
+          `Required positional \`${label}\` cannot follow an optional positional`,
+        );
+      }
+      sawOptional ||= !info.required;
+    }
+    if (positionals.rest) {
+      const info = readArgInfo(positionals.rest.schema);
+      if (
+        info.alias !== undefined ||
+        info.env !== undefined ||
+        info.config !== undefined ||
+        info.valueName !== undefined
+      ) {
+        throw new TypeError(
+          `Positional argument \`${positionals.rest.label}\` cannot have alias, env, config, or valueName metadata`,
+        );
+      }
+    }
+  }
+
+  const usedAliases = new Set<string>();
+  for (const [key, field] of Object.entries(shape)) {
+    const options = readArgInfo(field);
+    if (key === POSITIONALS_KEY) {
+      if (
+        options.alias !== undefined ||
+        options.env !== undefined ||
+        options.config !== undefined ||
+        options.valueName !== undefined
+      ) {
+        throw new TypeError(
+          "Positional arguments cannot have alias, env, config, or valueName metadata",
+        );
+      }
+      continue;
+    }
+    if (namedOptionForm(field) === undefined) {
+      throw new TypeError(`Option \`${key}\` cannot use ${unsupportedNamedOptionPhrase(field)}`);
+    }
+    if (options.env === "") {
+      throw new TypeError(`Environment variable name for \`${key}\` cannot be empty`);
+    }
+    if (options.alias === undefined) continue;
+    for (const alias of aliasList(options.alias)) {
+      if (alias.length !== 1)
+        throw new TypeError(`Alias \`${alias}\` must be exactly one character`);
+      if (usedAliases.has(alias)) throw new TypeError(`Duplicate alias \`${alias}\``);
+      usedAliases.add(alias);
+    }
+  }
+
+  for (const key of Object.keys(shape)) {
+    if (key === "help" || key === "version") {
+      throw new TypeError(`Option \`${key}\` conflicts with the builtin --${key}`);
+    }
+    if (key !== POSITIONALS_KEY && /^no[-A-Z]/.test(key)) {
+      throw new TypeError(`Option \`${key}\` conflicts with --no- negation`);
+    }
+  }
+
+  return positionals;
+}
+
+function assertHybridArgsConstraint(command: AnyCommandSpec, hasPositionals: boolean): void {
+  if (
+    command.args &&
+    hasPositionals &&
+    command.subCommands &&
+    Object.keys(command.subCommands).length > 0 &&
+    schemaCarriesConstraint(command.args)
+  ) {
+    throw new TypeError(
+      "A command with both positional arguments and subcommands cannot use object-level schema checks or transforms",
+    );
+  }
+}
+
+export function validateCommand<T extends AnyCommandSpec>(def: T): T {
+  if (def.name !== undefined) {
+    assertValidCommandName(def.name, "Command name");
+  }
+  if (def.subCommands !== undefined) {
+    for (const key of Object.keys(def.subCommands)) {
+      assertValidCommandName(key, "Subcommand name");
+    }
+  }
+  if (def.allowUnknownArgs !== undefined && typeof def.allowUnknownArgs !== "boolean") {
+    throw new TypeError("allowUnknownArgs must be a boolean");
+  }
+  if (def.args) {
+    const positionals = validateArgsSchema(def.args);
+    assertHybridArgsConstraint(def, Boolean(positionals));
+  }
+  if (def.rootArgs !== undefined) {
+    validateArgsSchema(def.rootArgs, "rootArgs");
+  }
+  return def;
+}
+
+function commandLabel(path: readonly string[], command: AnyCommandSpec): string {
+  if (path.length > 0) return path.join(" ");
+  return command.name ?? "command";
+}
+
+function optionFlags(command: AnyCommandSpec): readonly string[] {
+  if (!command.args) return [];
+  const flags: string[] = [];
+  for (const [key, schema] of Object.entries(schemaShape(command.args))) {
+    if (key === POSITIONALS_KEY) continue;
+    const name = kebabCase(key);
+    const info = readArgInfo(schema);
+    flags.push(`--${name}`);
+    if (!info.takesValue) flags.push(`--no-${name}`);
+    if (info.alias !== undefined) {
+      for (const short of aliasList(info.alias)) flags.push(`-${short}`);
+    }
+  }
+  return flags;
+}
+
+function namedOptionKeys(schema: ArgsSchema | undefined): readonly string[] {
+  if (schema === undefined) return [];
+  return Object.keys(schemaShape(schema)).filter((key) => key !== POSITIONALS_KEY);
+}
+
+/**
+ * Check a root command tree before it runs.
+ * `runCommand`, `runMain`, `runTestCommand`, `explainCommand`, and `describeCommandTree` call this.
+ * `summarizeUsage`, `renderUsage`, and `showUsage` do not, so they accept partial trees.
+ */
+export function assertRootCommandTree<T extends AnyCommandSpec>(root: T): void {
+  if (root.name === undefined) {
+    throw new TypeError("The root command must define a name");
+  }
+  if (root.rootArgs !== undefined) {
+    throw new TypeError("The root command cannot define rootArgs; define its options in args");
+  }
+  const rootLabel = commandLabel([], root);
+  const rootFlags = new Set(optionFlags(root));
+  const rootKeys = new Set(namedOptionKeys(root.args));
+  const visit = (command: AnyCommandSpec, path: readonly string[]): void => {
+    if (command.args) {
+      assertHybridArgsConstraint(command, Boolean(readPositionals(schemaShape(command.args))));
+    }
+    if (path.length > 0) {
+      const label = commandLabel(path, command);
+      for (const flag of optionFlags(command)) {
+        if (!rootFlags.has(flag)) continue;
+        throw new TypeError(
+          `Option \`${flag}\` on \`${label}\` collides with \`${flag}\` on \`${rootLabel}\``,
+        );
+      }
+      if (command.rootArgs !== undefined) {
+        const missing = namedOptionKeys(command.rootArgs).filter((key) => !rootKeys.has(key));
+        if (missing.length > 0) {
+          const quoted = missing.map((key) => `\`${key}\``).join(", ");
+          const noun = missing.length === 1 ? "key" : "keys";
+          const verb = missing.length === 1 ? "is" : "are";
+          throw new TypeError(
+            `Command \`${label}\` rootArgs ${noun} ${quoted} ${verb} not defined on the root command`,
+          );
+        }
+      }
+    }
+    for (const [key, child] of Object.entries(command.subCommands ?? {})) {
+      visit(child, [...path, key]);
+    }
+  };
+  visit(root, []);
+}

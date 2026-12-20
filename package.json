@@ -1,53 +1,19 @@
 {
-  "name": "hacksh",
-  "version": "0.34.0",
-  "description": "Type-safe command-line interfaces powered by Zod 4 schemas.",
-  "keywords": [
-    "cli",
-    "command-line",
-    "typescript",
-    "zod"
-  ],
-  "homepage": "https://github.com/kentrino/hacksh#readme",
-  "bugs": {
-    "url": "https://github.com/kentrino/hacksh/issues"
-  },
-  "license": "MIT",
-  "author": "Kento Haneda",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/kentrino/hacksh.git"
-  },
-  "files": [
-    "dist"
-  ],
+  "name": "hacksh-workspace",
+  "private": true,
   "type": "module",
-  "types": "./dist/index.d.ts",
-  "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
-    },
-    "./printer": {
-      "types": "./dist/printer-api.d.ts",
-      "default": "./dist/printer-api.js"
-    },
-    "./testing": {
-      "types": "./dist/testing.d.ts",
-      "default": "./dist/testing.js"
-    }
-  },
   "scripts": {
-    "build": "vp pack",
-    "check": "vp check",
+    "build": "vp run hacksh#build",
+    "check": "vp check && node scripts/check-boundaries.ts",
     "test": "vp test",
+    "test:packed": "bash scripts/test-packed.sh",
     "test:prompt-pty": "node scripts/probe-prompts-pty.mjs",
-    "test:packed": "node scripts/test-packed-consumers.mjs",
     "ready": "vp run check && vp run test && vp run build",
     "prepare": "vp config"
   },
   "devDependencies": {
     "@types/node": "catalog:",
+    "@types/react": "catalog:",
     "@vitest/coverage-v8": "catalog:",
     "@xterm/headless": "catalog:",
     "node-pty": "catalog:",
@@ -55,9 +21,6 @@
     "vite": "catalog:",
     "vite-plus": "catalog:",
     "zod": "catalog:"
-  },
-  "peerDependencies": {
-    "zod": "^4.0.0"
   },
   "devEngines": {
     "packageManager": {

@@ -1,18 +1,26 @@
 packages:
+  - packages/*
   - examples
 
 catalogMode: prefer
 
 catalog:
+  "@types/culori": ^4.0.1
   "@types/node": ^24
+  "@types/react": ^19.3.3
   "@vitest/coverage-v8": 4.1.10
   "@xterm/headless": ^6.0.0
+  culori: ^4.0.2
+  ink: ^8.0.0
   # 1.1.0 ships a non-executable macOS spawn-helper; build 1.0.0 from source.
   node-pty: 1.0.0
+  react: ^19.3.1
+  string-width: ^8.3.0
   typescript: ^7.0.2
   vite: npm:@voidzero-dev/vite-plus-core@0.2.8
   vite-plus: 0.2.8
   vitest: 4.1.10
+  wrap-ansi: ^10.0.2
   zod: ^4.6.7
 
 overrides:

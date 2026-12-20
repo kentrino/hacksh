@@ -1,0 +1,19 @@
+{
+  "name": "@hacksh/ui",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "preview": "node src/preview.ts"
+  },
+  "dependencies": {
+    "@hacksh/theme": "workspace:*",
+    "ink": "catalog:",
+    "react": "catalog:",
+    "string-width": "catalog:",
+    "wrap-ansi": "catalog:"
+  }
+}

@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import xterm from "@xterm/headless";
 
-const fixture = fileURLToPath(new URL("../src/fixtures/prompt-pty-cli.ts", import.meta.url));
+const fixture = fileURLToPath(
+  new URL("../packages/hacksh/src/fixtures/prompt-pty-cli.ts", import.meta.url),
+);
 const driver = fileURLToPath(new URL("prompt-prompts-pty.exp", import.meta.url));
 
 async function runProbe(mode, expectedCode, stdoutFile) {

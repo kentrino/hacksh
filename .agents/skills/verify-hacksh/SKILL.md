@@ -82,7 +82,7 @@ Each drive writes `verify-hacksh.local/evidence/<run>/<label>.json` (args, env o
 - Covers each entry point the feature map lists for the behavior, such as both `--flag` and its alias. If the change touches validation, cover the failure path too.
 - Includes a before/after pair when fixing a bug: drive on the base revision (`git stash` or a worktree) and on the change with the same label suffixed `-before` / `-after`.
 
-When the change affects the published package rather than source behavior (exports, `dist`, packaging, Node 22.18 or Deno compatibility), also run `pnpm test:packed`; this skill drives source only.
+For changes to exports, declarations, or packaging, run `pnpm test:packed` to repeat the CI tarball checks locally. This skill drives source only.
 
 ## Cleanup
 

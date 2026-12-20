@@ -1,0 +1,16 @@
+{
+  "name": "@hacksh/printer",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./interactive": "./src/interactive.ts"
+  },
+  "dependencies": {
+    "@hacksh/theme": "workspace:*",
+    "@hacksh/ui": "workspace:*",
+    "ink": "catalog:",
+    "react": "catalog:"
+  }
+}

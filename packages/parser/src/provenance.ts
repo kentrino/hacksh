@@ -1,0 +1,151 @@
+import {
+  formatValidationIssues,
+  type ConfigValueOrigin,
+  type ValidationIssue,
+} from "./validation.ts";
+
+export type { ConfigValueOrigin };
+
+export type ValueSource =
+  | { readonly kind: "option"; readonly flag: string; readonly count?: number }
+  | {
+      readonly kind: "positional";
+      /** 1-based position among positional CLI arguments. */
+      readonly position: number;
+    }
+  | { readonly kind: "env"; readonly name: string }
+  | ({ readonly kind: "config" } & ConfigValueOrigin)
+  | { readonly kind: "default" };
+
+export interface ShadowedValue {
+  readonly source: ValueSource;
+  readonly value?: unknown;
+  readonly redacted?: true;
+}
+
+interface ValueExplanationBase {
+  readonly name: string;
+  readonly kind: "option" | "argument";
+  readonly flag?: string;
+  readonly shadowed: readonly ShadowedValue[];
+}
+
+/**
+ * An unset field has no source or value. A set or default field has a source
+ * and either a value or `redacted: true`. A missing input value is `undefined`.
+ */
+export type ValueExplanation = ValueExplanationBase &
+  (
+    | {
+        readonly status: "unset";
+        readonly source?: never;
+        readonly value?: never;
+        readonly redacted?: never;
+      }
+    | {
+        readonly status: "set" | "default";
+        readonly source: ValueSource;
+        readonly value: unknown;
+        readonly redacted?: never;
+      }
+    | {
+        readonly status: "set" | "default";
+        readonly source: ValueSource;
+        readonly redacted: true;
+        readonly value?: never;
+      }
+  );
+
+export interface CommandSegmentExplanation {
+  readonly commandPath: readonly string[];
+  readonly values: readonly ValueExplanation[];
+}
+
+export type CommandExplanation = {
+  readonly commandPath: readonly string[];
+  readonly segments: readonly CommandSegmentExplanation[];
+} & (
+  | { readonly ok: true; readonly issues: readonly [] }
+  | { readonly ok: false; readonly issues: readonly [ValidationIssue, ...ValidationIssue[]] }
+);
+
+export interface ResolvedCandidate {
+  readonly source: ValueSource;
+  readonly value?: unknown;
+  readonly hasValue: boolean;
+}
+
+export interface ResolvedField {
+  readonly key: string;
+  readonly name: string;
+  readonly kind: "option" | "argument";
+  readonly flag?: string;
+  readonly secret: boolean;
+  readonly candidates: readonly ResolvedCandidate[];
+}
+
+function formatLiteral(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") {
+    return value.toString();
+  }
+  if (value === null) return "null";
+  try {
+    return JSON.stringify(value) ?? "undefined";
+  } catch {
+    return "[Unserializable]";
+  }
+}
+
+function formatSource(source: ValueSource): string {
+  switch (source.kind) {
+    case "option":
+      return source.count === undefined
+        ? `cli ${source.flag}`
+        : `cli ${source.flag} x${source.count}`;
+    case "positional":
+      return `cli position ${source.position}`;
+    case "env":
+      return `env ${source.name}`;
+    case "config":
+      return `${source.scope} ${source.file} ${source.keyPath.join(".")}`;
+    case "default":
+      return "default";
+  }
+}
+
+function shownValue(field: { readonly redacted?: true; readonly value?: unknown }): string {
+  if (field.redacted) return "[REDACTED]";
+  if (field.value === undefined) return "(missing)";
+  return formatLiteral(field.value);
+}
+
+function fieldLines(field: ValueExplanation): string[] {
+  const label = field.kind === "option" ? (field.flag ?? field.name) : field.name;
+  const text =
+    field.status === "unset" ? "(unset)" : `${shownValue(field)}  ${formatSource(field.source)}`;
+  const lines = [`  ${label}  ${text}`];
+  if (field.shadowed.length === 0) return lines;
+  lines.push("    shadowed:");
+  for (const shadow of field.shadowed) {
+    lines.push(`      ${formatSource(shadow.source)}  ${shownValue(shadow)}`);
+  }
+  return lines;
+}
+
+function segmentText(commandPath: readonly string[], values: readonly ValueExplanation[]): string {
+  const header = commandPath.length > 0 ? commandPath.join(" ") : "(root)";
+  return [header, ...values.flatMap(fieldLines)].join("\n");
+}
+
+/**
+ * Format the adopted values, sources, and shadowed candidates without writing output.
+ * When `ok` is false, the validation issues follow in an `Invalid arguments:` block.
+ */
+export function renderExplanation(explanation: CommandExplanation): string {
+  const blocks = explanation.segments.map((segment) =>
+    segmentText(segment.commandPath, segment.values),
+  );
+  if (!explanation.ok) blocks.push(formatValidationIssues(explanation.issues));
+  return blocks.join("\n\n");
+}
