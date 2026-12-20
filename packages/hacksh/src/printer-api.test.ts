@@ -22,8 +22,8 @@ it("exports each public name from at most one of hacksh and hacksh/printer, exce
     };
     const printerExports = new Set(exportsOf(printer));
     // `NonInteractiveReason` types both `TerminalMode` (hacksh/printer) and
-    // `HackshErrorDetail` (hacksh); `HackshErrorKind` names the error detail kinds on
-    // `hacksh` and the summary kinds on `hacksh/printer`.
+    // `HackshErrorDetail` (hacksh); `HackshErrorKind` remains on `hacksh/printer` only
+    // as a deprecated alias for `HackshErrorSummaryKind` until the next breaking release.
     const shared = new Set(["HackshErrorKind", "NonInteractiveReason"]);
     expect(
       exportsOf(root)

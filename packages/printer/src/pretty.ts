@@ -8,8 +8,10 @@ import {
   type HackshErrorSummary,
   type LogLevel,
   type LogRecord,
+  type MultiselectPromptState,
   type OutputPrintEvent,
   type OutputWriter,
+  type PasswordPromptState,
   type Printer,
   type PrintEvent,
   type PromptPrintEvent,
@@ -266,14 +268,21 @@ function eventLines(event: MarkedEvent): string[] {
     case "prompt": {
       const { prompt } = event;
       if (prompt.status === "submitted") {
+        if (prompt.kind === "password") return [`${prompt.message}: (hidden)`];
         const result =
           prompt.kind === "select" || prompt.kind === "autocomplete"
             ? (prompt.choices.find(({ value }) => value === prompt.value)?.label ?? prompt.value)
-            : prompt.kind === "confirm"
-              ? prompt.value
-                ? "Yes"
-                : "No"
-              : prompt.value;
+            : prompt.kind === "multiselect"
+              ? prompt.values.length === 0
+                ? "(none)"
+                : prompt.values
+                    .map((value) => prompt.choices.find((c) => c.value === value)?.label ?? value)
+                    .join(", ")
+              : prompt.kind === "confirm"
+                ? prompt.value
+                  ? "Yes"
+                  : "No"
+                : prompt.value;
         return [`${prompt.message}: ${result}`];
       }
       const lines = [prompt.message];
@@ -283,10 +292,18 @@ function eventLines(event: MarkedEvent): string[] {
             `${choice.selected ? ">" : " "} ${choice.label}${choice.hint ? ` — ${choice.hint}` : ""}`,
           );
         }
+      } else if (prompt.kind === "multiselect") {
+        for (const choice of prompt.choices) {
+          lines.push(
+            `${choice.focused ? ">" : " "} ${choice.selected ? "[x]" : "[ ]"} ${choice.label}${choice.hint ? ` — ${choice.hint}` : ""}`,
+          );
+        }
       } else if (prompt.kind === "confirm") {
         lines.push(
           `${prompt.value ? "Yes" : "No"}${prompt.defaultValue === undefined ? "" : ` (default: ${prompt.defaultValue ? "yes" : "no"})`}`,
         );
+      } else if (prompt.kind === "password") {
+        lines.push("(input hidden)");
       } else {
         lines.push(prompt.value || (prompt.placeholder ? `(${prompt.placeholder})` : ""));
       }
@@ -517,6 +534,31 @@ export function createPrettyPrinter(options: PrettyPrinterInternalOptions = {}):
     return lines.join("\n");
   }
 
+  function renderMultiselect(prompt: MultiselectPromptState, color: boolean): string {
+    const bar = colorize(color, "gray", symbols.bar);
+    const accent = (text: string): string => colorize(color, "cyan", text);
+    const muted = (text: string): string => colorize(color, "gray", text);
+    const header = promptHeaderLines(prompt.message, bar, accent);
+    header[0] = `${header[0]} ${muted(`(${prompt.values.length} selected)`)}`;
+    const lines = [...header];
+    for (const choice of prompt.choices) {
+      const cursor = choice.focused ? accent(">") : " ";
+      const check = choice.selected ? accent(symbols.selected) : muted(symbols.unselected);
+      const label = choice.focused ? accent(choice.label) : choice.label;
+      lines.push(
+        `${bar}  ${cursor} ${check} ${label}${choice.hint ? ` ${muted(`— ${choice.hint}`)}` : ""}`,
+      );
+    }
+    lines.push(bar);
+    lines.push(`${bar}  ${muted("↑/↓ move · Space toggle · Enter submit · Esc cancel")}`);
+    if (prompt.error) {
+      lines.push(
+        `${bar}  ${colorize(color, "yellow", `${symbols.marks.warning} ${prompt.error}`)}`,
+      );
+    }
+    return lines.join("\n");
+  }
+
   function renderText(prompt: TextPromptState, color: boolean): string {
     const bar = colorize(color, "gray", symbols.bar);
     const accent = (text: string): string => colorize(color, "cyan", text);
@@ -532,6 +574,24 @@ export function createPrettyPrinter(options: PrettyPrinterInternalOptions = {}):
     }
     lines.push(bar);
     lines.push(`${bar}  ${muted("type to edit · Enter submit · Esc cancel")}`);
+    return lines.join("\n");
+  }
+
+  function renderPassword(prompt: PasswordPromptState, color: boolean): string {
+    const bar = colorize(color, "gray", symbols.bar);
+    const accent = (text: string): string => colorize(color, "cyan", text);
+    const muted = (text: string): string => colorize(color, "gray", text);
+    const lines = [
+      ...promptHeaderLines(prompt.message, bar, accent),
+      `${bar}  ${accent(">")} ${muted("(input hidden)")} `,
+    ];
+    lines.push(bar);
+    lines.push(`${bar}  ${muted("input hidden · Enter submit · Esc cancel")}`);
+    if (prompt.error) {
+      lines.push(
+        `${bar}  ${colorize(color, "yellow", `${symbols.marks.warning} ${prompt.error}`)}`,
+      );
+    }
     return lines.join("\n");
   }
 
@@ -568,7 +628,9 @@ export function createPrettyPrinter(options: PrettyPrinterInternalOptions = {}):
       if (event.prompt.kind === "autocomplete") return renderAutocomplete(event.prompt, color);
       if (event.prompt.kind === "confirm") return renderConfirm(event.prompt, color);
       if (event.prompt.kind === "select") return renderSelect(event.prompt, color);
+      if (event.prompt.kind === "multiselect") return renderMultiselect(event.prompt, color);
       if (event.prompt.kind === "text") return renderText(event.prompt, color);
+      if (event.prompt.kind === "password") return renderPassword(event.prompt, color);
     }
     return formatDecorated(event, color, symbols, Boolean(options.renderActivePrompt)).lines.join(
       "\n",

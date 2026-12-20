@@ -21,6 +21,7 @@ import {
   renderExplanation,
   resolveArgLayers,
   resolveCommandPath,
+  resolveCommandRoute,
   runtimeEnvNames,
   settleCommandArgs,
   tokenizeCommandArgs,
@@ -469,5 +470,129 @@ describe("@hacksh/parser describeOptions", () => {
         description: undefined,
       },
     ]);
+  });
+});
+
+describe("@hacksh/parser subcommand aliases", () => {
+  it("resolves nested aliases to canonical names without mutating argv", () => {
+    const leaf: CommandSpec = { alias: ["i", "add"] };
+    const group: CommandSpec = { alias: "p", subCommands: { install: leaf } };
+    const root: CommandSpec = {
+      name: "tool",
+      alias: "t",
+      subCommands: { pkg: group },
+    };
+
+    const argv = ["p", "add", "--", "extra"];
+    const snapshot = [...argv];
+    const route = resolveCommandRoute(root, argv);
+    expect(argv).toEqual(snapshot);
+    expect(route.command).toBe(leaf);
+    expect(route.name).toBe("install");
+    expect(route.commandPath).toEqual(["pkg", "install"]);
+    expect(route.parents.map((parent) => parent.name)).toEqual(["tool", "pkg"]);
+    expect(route.tokenized.passthrough).toEqual(["extra"]);
+
+    // Root alias is ignored.
+    const rootAliasRoute = resolveCommandRoute(root, ["t"]);
+    expect(rootAliasRoute.unknownToken).toBe("t");
+    expect(rootAliasRoute.candidates).toEqual(["pkg"]);
+
+    // Partial match does not trigger.
+    const partialRoute = resolveCommandRoute(root, ["p", "ad"]);
+    expect(partialRoute.unknownToken).toBe("ad");
+    expect(partialRoute.commandPath).toEqual(["pkg"]);
+    expect(partialRoute.candidates).toEqual(["install"]);
+  });
+
+  it("rejects invalid alias names, self-duplicates, and sibling collisions including hidden commands", () => {
+    expect(() => validateCommand({ alias: "BadName" })).toThrow(TypeError);
+    expect(() => validateCommand({ alias: "" })).toThrow(TypeError);
+    expect(() => validateCommand({ alias: "a--b" })).toThrow(TypeError);
+    expect(() => validateCommand({ alias: 123 as never })).toThrow(TypeError);
+    expect(() => validateCommand({ alias: ["i", "i"] })).toThrow(TypeError);
+
+    expect(() =>
+      validateCommand({
+        name: "tool",
+        subCommands: { install: { alias: "install" } },
+      }),
+    ).toThrow(TypeError);
+
+    expect(() =>
+      validateCommand({
+        name: "tool",
+        subCommands: {
+          install: { alias: "i" },
+          i: {},
+        },
+      }),
+    ).toThrow(TypeError);
+
+    expect(() =>
+      validateCommand({
+        name: "tool",
+        subCommands: {
+          i: {},
+          install: { alias: "i" },
+        },
+      }),
+    ).toThrow(TypeError);
+
+    expect(() =>
+      validateCommand({
+        name: "tool",
+        subCommands: {
+          install: { alias: "a" },
+          add: { alias: "a" },
+        },
+      }),
+    ).toThrow(TypeError);
+
+    expect(() =>
+      validateCommand({
+        name: "tool",
+        subCommands: {
+          install: { alias: "secret" },
+          secret: { hidden: true },
+        },
+      }),
+    ).toThrow(TypeError);
+
+    expect(() =>
+      validateCommand({
+        name: "tool",
+        subCommands: {
+          install: { alias: "x" },
+          secret: { hidden: true, alias: "x" },
+        },
+      }),
+    ).toThrow(TypeError);
+
+    // assertRootCommandTree also rejects unvalidated plain objects with collisions.
+    expect(() =>
+      assertRootCommandTree({
+        name: "tool",
+        subCommands: {
+          pkg: {
+            subCommands: {
+              install: { alias: "i" },
+              init: { alias: "i" },
+            },
+          },
+        },
+      }),
+    ).toThrow(TypeError);
+
+    // Same alias under different parents is allowed.
+    expect(() =>
+      assertRootCommandTree({
+        name: "tool",
+        subCommands: {
+          pkg: { alias: "p", subCommands: { install: { alias: "i" } } },
+          plugin: { subCommands: { install: { alias: "i" } } },
+        },
+      }),
+    ).not.toThrow();
   });
 });

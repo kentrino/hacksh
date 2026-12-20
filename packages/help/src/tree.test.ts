@@ -165,3 +165,54 @@ it("uses the same argument and option summaries as help, and filters hidden chil
   expect(tree.commands.map((child) => child.name)).toEqual(["hidden", "show"]);
   expect(usage.commands).toEqual([{ name: "show", description: "Show" }]);
 });
+
+it("records child aliases once per node, omits empty and root aliases, and resolves alias paths", () => {
+  const root = {
+    name: "tool",
+    alias: "t",
+    subCommands: {
+      install: {
+        alias: ["i", "add"],
+        description: "Install packages",
+        args: z.object({ registry: z.string().optional() }),
+      },
+      plain: {
+        alias: [],
+        description: "No aliases",
+      },
+      secret: {
+        hidden: true,
+        alias: "s",
+        description: "Hidden",
+      },
+    },
+  };
+
+  const tree = describeCommandTree(root);
+  expect(tree).not.toHaveProperty("aliases");
+  expect(tree.commands).toHaveLength(3);
+  expect(tree.commands[0]).toMatchObject({
+    name: "install",
+    aliases: ["i", "add"],
+    commandPath: ["install"],
+  });
+  expect(tree.commands[1]).toMatchObject({ name: "plain", commandPath: ["plain"] });
+  expect(tree.commands[1]).not.toHaveProperty("aliases");
+  expect(tree.commands[2]).toMatchObject({
+    name: "secret",
+    aliases: ["s"],
+    hidden: true,
+    commandPath: ["secret"],
+  });
+
+  const parentUsage = summarizeUsage(root);
+  expect(parentUsage.commands).toEqual([
+    { name: "install", aliases: ["i", "add"], description: "Install packages" },
+    { name: "plain", description: "No aliases" },
+  ]);
+
+  const viaAlias = summarizeUsage(root, { commandPath: ["i"] });
+  expect(viaAlias.name).toBe("install");
+  expect(viaAlias.synopsis).toBe("tool install [OPTIONS]");
+  expect(viaAlias.options[0]?.env).toBe("TOOL_INSTALL_REGISTRY");
+});

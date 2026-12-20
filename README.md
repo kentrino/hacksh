@@ -425,9 +425,17 @@ Root options belong to the root command. Write them before a subcommand or after
 command stay on that command. A selected subcommand prevents the parent `run` handler from running.
 `worktree new --help` displays help for `new` and lists root options under `ROOT OPTIONS`. Set
 `hidden: true` on a subcommand to omit its name and description from its parent's help listing,
-including usage shown for an unknown command. Hidden commands remain available by name and their
-own `--help` output remains available. If every subcommand is hidden, help keeps the generic
-`<COMMAND>` syntax but omits the empty `COMMANDS` section.
+including usage shown for an unknown command. Hidden commands remain available by name (and any
+aliases) and their own `--help` output remains available. If every subcommand is hidden, help keeps
+the generic `<COMMAND>` syntax but omits the empty `COMMANDS` section.
+
+Set `alias` to a string or string array on a child command (for example, `alias: ["i", "add"]`) to
+accept alternative names under its parent. Aliases follow the same kebab-case rule and cannot
+collide with sibling canonical names or aliases (including hidden subcommands) under the same
+parent; an `alias` on the root command is ignored. Invoking a subcommand through an alias uses its
+canonical name in `commandPath`, environment variable names, config keys, help output, and errors
+without mutating `argv`. Parent help lists aliases inline as `install (i, add)`, and
+`describeCommandTree` records them on `aliases` (omitted when empty).
 
 A command may define both `positionals` and `subCommands`. When routing, an exact match against a
 subcommand key (including hidden subcommands) wins and descends into that subcommand: the parent's
@@ -716,7 +724,7 @@ finishes. A printer failure rejects the invocation without changing a successful
 
 ### Interactive input
 
-Every `run` context has a `prompt` with `select`, `autocomplete`, `confirm`, and `text` methods. Interactive input
+Every `run` context has a `prompt` with `select`, `multiselect`, `autocomplete`, `confirm`, `text`, and `password` methods. Interactive input
 is separate from `logger`: prompts share the invocation's selected printer, serialized output queue,
 terminal lock, terminal mode, and abort signal.
 
@@ -750,7 +758,37 @@ uses `initialValue` when supplied and otherwise means no. Text displays its plac
 using it as input, supports editing, and repeats the prompt only when `validate` returns a nonempty
 message; `""` means valid. Backspace removes one Unicode code point. Input pasted after a selection
 or confirmation is retained for the next sequential prompt instead of being discarded.
-The built-in prompt API does not provide a multiselect prompt.
+
+Use `password` for secret input and `multiselect` for choosing multiple options:
+
+```ts
+const token = await prompt.password({ message: "API token" }); // string
+
+const targets = await prompt.multiselect({
+  message: "Packages",
+  options: [{ value: "cli" }, { value: "core" }],
+  initialValues: ["core"],
+  min: 1,
+}); // ("cli" | "core")[]
+```
+
+`password` hides all typed characters (including length) during input and on the submitted line,
+emits no per-keystroke print events, and never includes the value or its length in `PromptState`,
+`PrintEvent`, errors, logs, or `StubPrompter.calls`. Backspace removes one trailing grapheme
+cluster (same as `text`), control characters are ignored, and Enter submits the input while
+preserving empty strings and leading/trailing whitespace. Unlike other prompts, `password` does
+not retain type-ahead: when it settles (on Enter, Ctrl-C/Escape, or Ctrl-D), it discards queued
+keys and performs a best-effort drain while raw mode is still active (waiting for 25 ms of idle
+input, capped at 250 ms total) to drop trailing bytes from a paste before restoring the terminal.
+Bytes arriving after that window are delivered to later prompts. If you pass the returned secret
+to `exec`, pass it in `redact` so child output and logs stay redacted.
+
+`multiselect` shares `options`, `label`, `hint`, and `sortBy` with `select`, returns selected values
+in display order, and accepts `initialValues` (default `[]`), `min` (default `0`), and `max`
+(default `options.length`). Arrow keys move the cursor, Space toggles the focused choice, and Enter
+submits. Unselecting is always allowed; attempting to submit below `min` or add past `max` warns and
+continues. Invalid bounds or unknown/duplicate/excess `initialValues` fail before input with
+`invalid-options`.
 
 Use `autocomplete` for a searchable single choice:
 
@@ -777,7 +815,7 @@ The placeholder is display-only, reappears when the query becomes empty, and rem
 until the terminal delivers committed input; OS IME composition is not observable.
 The pretty printer anchors the real cursor at the input end, including wrapped input.
 
-Both `select` and `autocomplete` accept `sortBy: (item) => string | number`. The
+`select`, `multiselect`, and `autocomplete` accept `sortBy: (item) => string | number`. The
 callback receives the complete inferred option item, including custom fields such
 as `priority`; the prompt still returns only its `value`, preserving literal types.
 Without `sortBy`, options retain their definition order. With it, keys are computed
@@ -1157,19 +1195,40 @@ checkPipe(onlyPublic, publish);
 checkPipe(publish, onlyPublic);
 ```
 
-A pair fits when the upstream schema's `z.output` type is assignable to the downstream schema's
-`z.input` type and the framing matches: `json` can feed `json` or `jsonLines`, and `jsonLines` can
-feed only `jsonLines`. These are type errors:
+A pair fits when the framing matches (`json` can feed `json` or `jsonLines`, and `jsonLines` can
+feed only `jsonLines`), the upstream schema's `z.output` type is provably serializable as strict
+JSON, and that `z.output` type is assignable to the downstream schema's `z.input` type. These are
+type errors:
 
 - a required downstream key that the upstream lacks or declares as optional
 - a key or value of a different type
+- an upstream output type that cannot be proven serializable as strict JSON (`Date`, `bigint`,
+  `symbol`, `function`, top-level or array-element `undefined`, `Map`, `Set`, `RegExp`, objects
+  with `toJSON` or non-brand symbol keys, `any`, `unknown`, `z.looseObject(...)`, or a union or
+  nested field containing any of them)
 - `jsonLines` output into `json` input
 - an upstream without `output`, or a downstream without `input`
 - a command made by `defineCommand`, or a pipe command widened to `CommandDef`
 
-Extra upstream keys and missing downstream keys that are `optional` or have a `default` are
-accepted. As everywhere in TypeScript, an object that shares no key with a type whose keys are all
-optional is not assignable to it.
+Convert non-JSON values explicitly on the upstream schema or narrow open payloads to `z.json()`
+before piping:
+
+```ts
+// Before: z.date() -> z.date() (rejected by checkPipe and strict JSON serialization)
+// After:  transform Date to an ISO string upstream and accept string downstream
+const emitAt = definePipeCommand({
+  output: pipe.json(z.date().transform((value) => value.toISOString())),
+  async run({ emit }) {
+    await emit(new Date());
+  },
+});
+const readAt = definePipeCommand({ input: pipe.json(z.string()), run() {} });
+checkPipe(emitAt, readAt);
+```
+
+Extra upstream keys, Zod `.brand()` schemas, and missing downstream keys that are `optional` or
+have a `default` are accepted. As everywhere in TypeScript, an object that shares no key with a
+type whose keys are all optional is not assignable to it.
 
 The check sees only types. These mismatches appear when the pipe runs, where `input` and `emit`
 still validate every value:
@@ -1178,7 +1237,9 @@ still validate every value:
 - extra keys sent to a `z.strictObject`
 - input of `z.coerce` schemas, which is typed as `unknown`
 - a `pipe.json(S, { empty: true })` output that sends nothing
-- values JSON cannot represent, such as `Date` and `bigint`
+- runtime-only strict-JSON failures such as `NaN`, `Infinity`, circular references, sparse arrays,
+  getters, class instances structurally identical to plain objects, and structures nested deeper
+  than 16 levels
 
 ## Output
 
@@ -1621,13 +1682,16 @@ new HackshError(message?, detail?, options?)
 - `"usage"` — routing, argument, and runtime environment failures. `reason` is
   `unknown-command`, `missing-command`, `invalid-arguments`, or `invalid-environment` (or a custom string). `route`
   carries `commandPath` when it was supplied or when a handler throws the error for the routed
-  command. An unknown command also includes `token` and visible `candidates`. `runMain` and
+  command. An unknown command also includes `token`, visible `candidates`, and (when close
+  visible subcommands match) `suggestions`. `runMain` and
   `runCommand` do not print usage for `invalid-environment` errors.
 - `"validation"` — argument and option validation failures (`reason: "invalid-arguments"`), whose `issues` identify CLI
   names such as `--repo` or `<PR>` and rejected unknown tokens in `issues[].arg`. Each
   `ValidationIssue` has one of eight reasons: `missing-value`, `unexpected-value`,
   `invalid-boolean`, `unexpected-argument`, `missing-argument`, `invalid-value`, `invalid-json`,
-  or `duplicate-option`. Zod failures use `invalid-value` unless a more specific reason applies.
+  or `duplicate-option`. When an `unexpected-argument` is a mistyped long option and valid long
+  options match closely, `suggestions` lists up to three help-form flags (omitted when empty). Zod
+  failures use `invalid-value` unless a more specific reason applies.
   `duplicate-option` means a non-repeatable option was given more than once in one command
   segment. Its `arg` is the canonical `--<name>` with the message
   `cannot be specified more than once`, whichever spelling was repeated, and it never includes the

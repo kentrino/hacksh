@@ -37,7 +37,7 @@ import type { OutputOptions } from "./output-policy.ts";
 import { resolvePackageVersion } from "./package-version.ts";
 import { parseCommandArgs } from "./parser.ts";
 import { resolveAppPaths } from "@hacksh/config";
-import { readPipeContract, readPipeRun } from "./pipe.ts";
+import { readPipeCommand } from "./pipe.ts";
 import { runPipeCommand } from "@hacksh/pipe";
 import { resolveCommand, visibleCommandKeys, type CommandSegment } from "./route.ts";
 import type {
@@ -239,6 +239,8 @@ async function executeCommand<Data>(
       commandPath: path,
       allowUnknownArgs: segment.allowUnknownArgs,
       includePositionals,
+      ancestors: path.length === 0 ? [] : [root],
+      builtins: { help: true, version: path.length === 0 && root.version !== undefined },
     });
   const rootSegment = resolved.parents[0];
   let rootArgs: Record<string, unknown>;
@@ -255,6 +257,7 @@ async function executeCommand<Data>(
     }
     parsed = await parseSegment(resolved, resolved.commandPath);
   }
+  const pipeCommand = readPipeCommand(resolved.command);
   if (!resolved.command.run) {
     throw setUsageCommand(
       new HackshError("No command specified", {
@@ -284,7 +287,7 @@ async function executeCommand<Data>(
     const selected = selectPrinter({ rootArgs, mode });
     if (selected !== undefined) output.setPrimaryPrinter?.(selected);
   }
-  const contract = readPipeContract(resolved.command);
+  const contract = pipeCommand?.contract;
   if (contract === undefined && output.startInteractive) {
     await output.startInteractive(signal);
     signal.throwIfAborted();
@@ -336,7 +339,7 @@ async function executeCommand<Data>(
     location,
   });
   let invoke: () => unknown;
-  if (contract === undefined) {
+  if (pipeCommand === undefined) {
     // Assign onto `base` rather than spreading it, so the lazy `paths` getter survives.
     const context: CommandContext<ArgsSchema, Data> = Object.assign(base, {
       showUsage: (options?: { printer?: Printer; stream?: "stdout" | "stderr" }) =>
@@ -362,11 +365,11 @@ async function executeCommand<Data>(
     });
     invoke = () => resolved.command.run?.(context);
   } else {
-    const records = contract.output === undefined ? undefined : recording?.start();
+    const records = pipeCommand.contract.output === undefined ? undefined : recording?.start();
     invoke = () =>
       runPipeCommand({
-        contract,
-        invoke: (fields) => readPipeRun(resolved.command)!(Object.assign(base, fields)),
+        contract: pipeCommand.contract,
+        invoke: (fields) => pipeCommand.run(Object.assign(base, fields)),
         stdin,
         stdout: output.stdout,
         ...(records === undefined ? {} : { records }),

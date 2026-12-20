@@ -1,12 +1,15 @@
 export {
   assertRootCommandTree,
   assertValidCommandName,
+  commandAliases,
   describeOptions,
   findSubcommand,
+  findSubcommandEntry,
   resolveCommandPath,
   validateCommand,
   type AnyCommandSpec,
   type CommandSpec,
+  type MatchedSubcommand,
   type OptionDescriptor,
   type RawArgs,
   type ResolvedRootNamedArgs,
@@ -56,6 +59,14 @@ export {
   type ValueSource,
 } from "./provenance.ts";
 export { assertValidEnvPrefix, runtimeEnvNames, type RuntimeEnvNames } from "./runtime-env.ts";
+export {
+  formatSuggestionList,
+  optimalStringAlignmentDistance,
+  rankSuggestions,
+  suggestCommands,
+  suggestLongOptions,
+  type SuggestionCandidate,
+} from "./suggest.ts";
 export {
   formatValidationIssues,
   type ValidationIssue,

@@ -1,6 +1,6 @@
 import { ownedArgv, tokenizeCommandArgs, type TokenizedCommandArgs } from "./parser.ts";
 import { readPositionals, schemaShape } from "@hacksh/schema";
-import { assertValidCommandName, findSubcommand, type AnyCommandSpec } from "./command.ts";
+import { assertValidCommandName, findSubcommandEntry, type AnyCommandSpec } from "./command.ts";
 
 interface RoutedCommand<T extends AnyCommandSpec> {
   command: T;
@@ -91,10 +91,10 @@ function walkCommand<T extends AnyCommandSpec>(
     return makeTerminal();
   }
 
-  const key = rawArgs[positional.index]!;
+  const token = rawArgs[positional.index]!;
   const prefix = tokensBefore(tokenized, positional.index);
-  const child = findSubcommand(command, key);
-  if (child === undefined) {
+  const match = findSubcommandEntry(command, token);
+  if (match === undefined) {
     if (command.args && readPositionals(schemaShape(command.args))) {
       return makeTerminal();
     }
@@ -104,7 +104,7 @@ function walkCommand<T extends AnyCommandSpec>(
         ...current,
         commandPath: [...state.commandPath],
         candidates,
-        unknownToken: key,
+        unknownToken: token,
         rest: rawArgs.slice(positional.index),
         rawArgs: [...rawPrefix],
         tokenized: tokenizeCommandArgs(command, rawPrefix),
@@ -113,6 +113,7 @@ function walkCommand<T extends AnyCommandSpec>(
     };
   }
 
+  const { key, command: child } = match;
   assertValidCommandName(key, "Subcommand name");
   if (child.name !== undefined) assertValidCommandName(child.name, "Command name");
   const prefixOwned = ownedArgv(rawArgs, prefix, undefined);

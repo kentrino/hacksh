@@ -14,15 +14,19 @@ import {
   validateLogDestinations,
   validateDestination,
   type LogDestination,
-  type LogLevel,
+  type LogLevelInput,
 } from "@hacksh/logging";
 import { createPrettyPrinter } from "./printer-api.ts";
 
 export interface OutputOptions {
   /** Printer for all output. When set, it replaces the built-in pretty output. */
   printer?: Printer;
-  /** Minimum log level emitted to the primary output printer. Defaults to "info". */
-  logLevel?: LogLevel;
+  /**
+   * Minimum log level emitted to the primary output printer. Defaults to `"info"`.
+   * Accepts `"warn"` as an alias for `"warning"`.
+   * `step` and `success` records emit at `"info"` level (shown at `"info"`, suppressed at `"warning"` and above).
+   */
+  logLevel?: LogLevelInput;
   /** Additional file or per-run directory log destination(s). */
   log?: LogDestination | readonly LogDestination[];
   env?: Readonly<Record<string, string | undefined>>;

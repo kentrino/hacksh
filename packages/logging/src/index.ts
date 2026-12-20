@@ -4,6 +4,7 @@ export {
   filterLogPrinter,
   type Logger,
   type LogLevel,
+  type LogLevelInput,
 } from "./logger.ts";
 export {
   validateDestination,

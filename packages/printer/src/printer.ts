@@ -26,7 +26,7 @@ export type {
   ExecCommand,
   ExecFailureReason,
   HackshErrorSummary,
-  HackshErrorSummaryKind as HackshErrorKind,
+  HackshErrorSummaryKind,
   NonInteractiveReason,
   PipeErrorReason,
   PromptErrorDetails,
@@ -39,6 +39,21 @@ export type {
   ValidationIssueReason,
   ValidationIssueSummary,
 };
+
+/**
+ * @deprecated Use {@link HackshErrorSummaryKind} instead. `HackshErrorKind` on the printer
+ * entry point will be removed in the next breaking release; import `HackshErrorKind` from
+ * `hacksh` for the 9 `HackshError` detail kinds.
+ *
+ * @example
+ * ```ts
+ * // Before:
+ * // import type { HackshErrorKind } from "hacksh/printer";
+ * // After:
+ * import type { HackshErrorSummaryKind } from "hacksh/printer";
+ * ```
+ */
+export type HackshErrorKind = HackshErrorSummaryKind;
 
 export type PrintStream = "stdout" | "stderr";
 
@@ -106,6 +121,7 @@ export interface UsageBuiltinFlagSummary {
 
 export interface UsageCommandSummary {
   name: string;
+  aliases?: readonly string[];
   description?: string;
 }
 
@@ -217,6 +233,14 @@ export interface PromptChoiceState {
   selected: boolean;
 }
 
+export interface MultiselectChoiceState {
+  value: string;
+  label: string;
+  hint?: string;
+  focused: boolean;
+  selected: boolean;
+}
+
 export type PromptStatus = "active" | "error" | "submitted" | "closed";
 
 interface PromptStateBase {
@@ -231,6 +255,14 @@ export interface SelectPromptState extends PromptStateBase {
   value: string;
 }
 
+export interface MultiselectPromptState extends PromptStateBase {
+  kind: "multiselect";
+  choices: readonly MultiselectChoiceState[];
+  values: readonly string[];
+  min: number;
+  max: number;
+}
+
 export interface ConfirmPromptState extends PromptStateBase {
   kind: "confirm";
   value: boolean;
@@ -241,6 +273,10 @@ export interface TextPromptState extends PromptStateBase {
   kind: "text";
   value: string;
   placeholder?: string;
+}
+
+export interface PasswordPromptState extends PromptStateBase {
+  kind: "password";
 }
 
 export interface AutocompletePromptState extends PromptStateBase {
@@ -254,8 +290,10 @@ export interface AutocompletePromptState extends PromptStateBase {
 
 export type PromptState =
   | SelectPromptState
+  | MultiselectPromptState
   | ConfirmPromptState
   | TextPromptState
+  | PasswordPromptState
   | AutocompletePromptState;
 
 export interface PromptPrintEvent {

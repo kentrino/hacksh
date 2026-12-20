@@ -114,11 +114,23 @@ function PromptView({
     );
   }
   for (const choice of prompt.choices ?? []) {
-    add(
-      (choice.selected ? "❯ " : "  ") + choice.label + (choice.hint ? " — " + choice.hint : ""),
-      choice.selected ? theme.strongGreen : undefined,
-      rail,
-    );
+    if (prompt.multiselect) {
+      const focused = choice.focused === true;
+      add(
+        (focused ? "❯ " : "  ") +
+          (choice.selected ? "● " : "○ ") +
+          choice.label +
+          (choice.hint ? " — " + choice.hint : ""),
+        focused ? theme.strongCyan : choice.selected ? theme.strongGreen : undefined,
+        rail,
+      );
+    } else {
+      add(
+        (choice.selected ? "❯ " : "  ") + choice.label + (choice.hint ? " — " + choice.hint : ""),
+        choice.selected ? theme.strongGreen : undefined,
+        rail,
+      );
+    }
   }
   if (prompt.choices?.length === 0)
     add("  No matches. Keep typing or backspace.", theme.gray, rail);

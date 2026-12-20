@@ -93,6 +93,8 @@ export async function explainCommand(
       },
       allowUnknownArgs: segment.allowUnknownArgs,
       includePositionals: isTerminal,
+      ancestors: index === 0 ? [] : [root],
+      builtins: { help: true, version: index === 0 && root.version !== undefined },
     });
     segments.push({
       commandPath,

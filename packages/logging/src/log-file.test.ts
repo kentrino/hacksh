@@ -44,7 +44,7 @@ it("preserves child properties and filters each destination independently", asyn
   child.debug("debug");
   child.warn("Hello {name}");
   expect(events).toHaveLength(2);
-  await writeEvents({ file, level: "warning" }, ...events);
+  await writeEvents({ file, level: "warn" }, ...events);
   expect(JSON.parse(await readFile(file, "utf8"))).toMatchObject({
     category: ["app", "child"],
     message: "Hello test",

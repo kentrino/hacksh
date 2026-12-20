@@ -11,3 +11,24 @@ export type PrinterValidationIssue = Printer.ValidationIssue;
 export type PrinterStdinIssueSummary = Printer.StdinIssueSummary;
 // @ts-expect-error HackshErrorSummary belongs to the printer entry point
 export type MainErrorSummary = Main.HackshErrorSummary;
+// @ts-expect-error HackshErrorSummaryKind belongs to the printer entry point
+export type MainErrorSummaryKind = Main.HackshErrorSummaryKind;
+
+export const summaryThrownKind: Printer.HackshErrorSummaryKind = "thrown";
+export const summaryUnexpectedKind: Printer.HackshErrorSummaryKind = "unexpected";
+
+// @ts-expect-error "thrown" is summary-only and not a HackshErrorKind on hacksh
+export const detailThrownKind: Main.HackshErrorKind = "thrown";
+// @ts-expect-error "unexpected" is summary-only and not a HackshErrorKind on hacksh
+export const detailUnexpectedKind: Main.HackshErrorKind = "unexpected";
+
+type Exact<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : never;
+export const deprecatedPrinterErrorKindEqualsSummaryKind: Exact<
+  Printer.HackshErrorKind,
+  Printer.HackshErrorSummaryKind
+> = true;
+export const summaryKindEqualsSummaryField: Exact<
+  Printer.HackshErrorSummaryKind,
+  Printer.HackshErrorSummary["kind"]
+> = true;

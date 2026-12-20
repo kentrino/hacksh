@@ -1,7 +1,9 @@
 import {
   assertUniqueEnvNames,
   commandEnvPath,
+  formatSuggestionList,
   resolveCommandRoute as routeCommand,
+  suggestCommands,
   type CommandRoute as ParsedRoute,
   type CommandSegment as ParsedSegment,
 } from "@hacksh/parser";
@@ -26,14 +28,21 @@ export function resolveCommand(root: AnyCommandDef, rawArgs: readonly string[]):
   assertRootCommandTree(root);
   const route = resolveCommandRoute(root, rawArgs);
   if (route.unknownToken !== undefined) {
+    const candidates = visibleCommandKeys(route.command);
+    const suggestions = suggestCommands(route.unknownToken, candidates);
+    const hint =
+      suggestions.length > 0
+        ? `. Did you mean ${formatSuggestionList(suggestions, (name) => `\`${name}\``)}?`
+        : "";
     throw setUsageCommand(
-      new HackshError(`Unknown command \`${route.unknownToken}\``, {
+      new HackshError(`Unknown command \`${route.unknownToken}\`${hint}`, {
         kind: "usage",
         reason: "unknown-command",
         route: {
           commandPath: route.commandPath,
           token: route.unknownToken,
-          candidates: visibleCommandKeys(route.command),
+          candidates,
+          ...(suggestions.length === 0 ? {} : { suggestions }),
         },
       }),
       route.command,

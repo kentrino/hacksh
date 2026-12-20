@@ -405,6 +405,71 @@ describe("summarizeError, summarizeErrors, and summarizeUnexpectedError", () => 
     });
   });
 
+  it("preserves non-empty suggestions and omits empty ones on route and validation issues", () => {
+    const routeSuggestions = ["deploy"];
+    const usageWithSuggestions = summarizeAs(
+      new HackshError("unknown", {
+        kind: "usage",
+        reason: "unknown-command",
+        route: {
+          commandPath: [],
+          token: "deply",
+          candidates: ["deploy"],
+          suggestions: routeSuggestions,
+        },
+      }),
+      "usage",
+    );
+    expect(usageWithSuggestions.route).toEqual({
+      commandPath: [],
+      token: "deply",
+      candidates: ["deploy"],
+      suggestions: ["deploy"],
+    });
+    expect(usageWithSuggestions.route?.suggestions).not.toBe(routeSuggestions);
+
+    const usageWithEmptySuggestions = summarizeAs(
+      new HackshError("unknown", {
+        kind: "usage",
+        reason: "unknown-command",
+        route: { commandPath: [], token: "zzz", candidates: ["deploy"], suggestions: [] },
+      }),
+      "usage",
+    );
+    expect(usageWithEmptySuggestions.route).not.toHaveProperty("suggestions");
+
+    const issueSuggestions = ["--output"];
+    const validation = summarizeAs(
+      new HackshError("invalid", {
+        kind: "validation",
+        reason: "invalid-arguments",
+        issues: [
+          {
+            arg: "--ouptut",
+            message: "unexpected argument",
+            reason: "unexpected-argument",
+            suggestions: issueSuggestions,
+          },
+          {
+            arg: "--zzz",
+            message: "unexpected argument",
+            reason: "unexpected-argument",
+            suggestions: [],
+          },
+        ],
+      }),
+      "validation",
+    );
+    expect(validation.issues[0]).toEqual({
+      arg: "--ouptut",
+      message: "unexpected argument",
+      reason: "unexpected-argument",
+      suggestions: ["--output"],
+    });
+    expect(validation.issues[0]?.suggestions).not.toBe(issueSuggestions);
+    expect(validation.issues[1]).not.toHaveProperty("suggestions");
+  });
+
   it("never copies detail into properties and protects nested causes, log properties, and cycles", () => {
     const execError = new HackshError("exec failed", { kind: "exec", result: sampleExecFailure });
     Object.defineProperty(execError, "detail", { value: { leaked: "nope" }, enumerable: true });

@@ -53,6 +53,13 @@ function promptBody(state: PromptState) {
         editing: true,
         help: "type to edit · Enter submit · Esc cancel",
       };
+    case "password":
+      return {
+        input: "",
+        placeholder: "(input hidden)",
+        editing: false,
+        help: "input hidden · Enter submit · Esc cancel",
+      };
     case "autocomplete":
       return {
         input: state.query,
@@ -66,6 +73,12 @@ function promptBody(state: PromptState) {
       };
     case "select":
       return { choices: state.choices, help: "↑/↓ move · Enter select · Esc cancel" };
+    case "multiselect":
+      return {
+        choices: state.choices,
+        multiselect: true,
+        help: `${state.values.length} selected · ↑/↓ move · Space toggle · Enter submit · Esc cancel`,
+      };
     case "confirm":
       return {
         confirm: state.value,

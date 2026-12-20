@@ -246,6 +246,99 @@ describe("stubbed prompt and exec", () => {
     ]);
   });
 
+  it("supports password and multiselect stub answers without exposing secrets in call history", async () => {
+    const secret = "shh-super-secret";
+    const prompt = createStubPrompter([
+      { kind: "password", value: secret },
+      { kind: "multiselect", value: ["cli", "core"] },
+    ]);
+    let observedToken = "";
+    let observedTargets: string[] = [];
+    const result = await runTestCommand(
+      defineCommand({
+        name: "command",
+        async run({ prompt: ask }) {
+          observedToken = await ask.password({ message: "API token" });
+          observedTargets = await ask.multiselect({
+            message: "Packages",
+            options: [
+              { value: "cli", priority: 2 },
+              { value: "core", priority: 1 },
+            ],
+            min: 1,
+            max: 2,
+            sortBy: (item) => item.priority,
+          });
+        },
+      }),
+      [],
+      { prompt },
+    );
+
+    expect(result.exitCode).toBe(0);
+    expect(observedToken).toBe(secret);
+    // Display order after sortBy: core before cli
+    expect(observedTargets).toEqual(["core", "cli"]);
+    expect(prompt.calls).toEqual([
+      { kind: "password", options: { message: "API token" } },
+      expect.objectContaining({ kind: "multiselect" }),
+    ]);
+    expect(JSON.stringify(prompt.calls)).not.toContain(secret);
+    expect(JSON.stringify(prompt.calls)).not.toContain(String(secret.length));
+    expect(JSON.stringify(result.events)).not.toContain(secret);
+  });
+
+  it("rejects invalid stub answers for password and multiselect", async () => {
+    const badPassword = createStubPrompter([{ kind: "password", value: 123 as unknown as string }]);
+    await expect(
+      runTestCommand(
+        defineCommand({
+          name: "command",
+          async run({ prompt }) {
+            await prompt.password({ message: "API token" });
+          },
+        }),
+        [],
+        { prompt: badPassword },
+      ),
+    ).rejects.toThrow("Password answer must be a string: API token");
+
+    const tooFew = createStubPrompter([{ kind: "multiselect", value: [] }]);
+    await expect(
+      runTestCommand(
+        defineCommand({
+          name: "command",
+          async run({ prompt }) {
+            await prompt.multiselect({
+              message: "Packages",
+              options: [{ value: "cli" }, { value: "core" }],
+              min: 1,
+            });
+          },
+        }),
+        [],
+        { prompt: tooFew },
+      ),
+    ).rejects.toThrow("Multiselect answer has fewer than 1 choices: Packages");
+
+    const unknownChoice = createStubPrompter([{ kind: "multiselect", value: ["unknown"] }]);
+    await expect(
+      runTestCommand(
+        defineCommand({
+          name: "command",
+          async run({ prompt }) {
+            await prompt.multiselect({
+              message: "Packages",
+              options: [{ value: "cli" }],
+            });
+          },
+        }),
+        [],
+        { prompt: unknownChoice },
+      ),
+    ).rejects.toThrow('Answer "unknown" is not a multiselect choice: Packages');
+  });
+
   it("throws a supplied prompt error without marking the answer as a setup failure", async () => {
     const prompt = createStubPrompter([{ kind: "confirm", error: new Error("closed") }]);
     const result = await runTestCommand(

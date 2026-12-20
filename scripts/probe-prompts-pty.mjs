@@ -139,6 +139,54 @@ if ((await effectiveTerminalLines(cancellation)).some((line) => line === "?  Can
   throw new Error(`PTY cancellation left the active prompt on screen\n${cancellation}`);
 }
 
+const passwordFlow = await runProbe("password-flow", 0);
+if (!passwordFlow.includes('PASSWORD_RESULT {"matched":true,"after":"ok","restored":true}')) {
+  throw new Error(`PTY password flow failed or did not restore terminal\n${passwordFlow}`);
+}
+for (const forbidden of ["s3cr3t", "paste", "😀"]) {
+  if (passwordFlow.includes(forbidden)) {
+    throw new Error(`PTY password flow leaked secret material (${forbidden})\n${passwordFlow}`);
+  }
+}
+const passwordRendered = await effectiveTerminalLines(passwordFlow);
+if (
+  !passwordRendered.join("").includes("✔  API token: (hidden)") ||
+  !passwordRendered.includes("✔  After secret: ok")
+) {
+  throw new Error(`PTY password flow omitted final lines\n${passwordFlow}`);
+}
+if (passwordRendered.some((line) => line.startsWith("?  ") || line.startsWith("│  "))) {
+  throw new Error(`PTY password flow retained an erased active block\n${passwordFlow}`);
+}
+
+const passwordCancel = await runProbe("password-cancel", 130);
+if (passwordCancel.includes("do-not-leak-cancel")) {
+  throw new Error(`PTY password cancel leaked secret\n${passwordCancel}`);
+}
+if (!passwordCancel.includes("Prompt cancelled")) {
+  throw new Error(`PTY password cancel was not identified\n${passwordCancel}`);
+}
+
+const passwordAbort = await runProbe("password-abort", 0);
+if (passwordAbort.includes("do-not-leak-abort")) {
+  throw new Error(`PTY password abort leaked secret\n${passwordAbort}`);
+}
+if (!passwordAbort.includes('PASSWORD_ABORT_RESULT {"reason":"aborted","restored":true}')) {
+  throw new Error(`PTY password abort did not abort cleanly or restore terminal\n${passwordAbort}`);
+}
+
+const multiselectFlow = await runProbe("multiselect-flow", 0);
+if (!multiselectFlow.includes('MULTISELECT_RESULT {"packages":["cli","utils"],"restored":true}')) {
+  throw new Error(`PTY multiselect flow failed\n${multiselectFlow}`);
+}
+const multiselectRendered = await effectiveTerminalLines(multiselectFlow);
+if (!multiselectRendered.join("").includes("✔  Packages: cli, utils")) {
+  throw new Error(`PTY multiselect flow omitted final result line\n${multiselectFlow}`);
+}
+if (multiselectRendered.some((line) => line.startsWith("?  ") || line.startsWith("│  "))) {
+  throw new Error(`PTY multiselect flow retained an erased active block\n${multiselectFlow}`);
+}
+
 process.stdout.write(
-  "PTY prompt probe passed: close, narrow redraw, multiline, long input, redirected stdout, cancellation, restoration\n",
+  "PTY prompt probe passed: close, narrow redraw, multiline, long input, redirected stdout, cancellation, password, multiselect, restoration\n",
 );

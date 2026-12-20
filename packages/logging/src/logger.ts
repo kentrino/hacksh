@@ -3,6 +3,9 @@ import { summarizeErrors } from "@hacksh/errors";
 
 export type { LogKind, LogLevel, LogProperties, LogRecord };
 
+/** Accepted log level input, including `"warn"` as an alias for `"warning"`. */
+export type LogLevelInput = LogLevel | "warn";
+
 export const LOG_LEVELS = [
   "trace",
   "debug",
@@ -20,6 +23,12 @@ const LOG_LEVEL_RANK: Readonly<Record<LogLevel, number>> = {
   error: 4,
   fatal: 5,
 };
+
+const LOG_KIND_LEVEL = {
+  message: undefined,
+  step: "info",
+  success: "info",
+} as const satisfies Readonly<Record<LogKind, LogLevel | undefined>>;
 
 export function isLogLevel(value: unknown): value is LogLevel {
   return typeof value === "string" && Object.hasOwn(LOG_LEVEL_RANK, value);
@@ -54,12 +63,16 @@ export function validateLogLevel(value: unknown, source: string): LogLevel | und
   return parsed;
 }
 
-/** Wrap a printer so only log events at or above `minLevel` are forwarded; non-log events always pass through. */
-export function filterLogPrinter(printer: Printer, minLevel: LogLevel): Printer {
-  if (minLevel === "trace") return printer;
+/**
+ * Wrap a printer so only log events at or above `minLevel` are forwarded; non-log events always pass through.
+ * Accepts `"warn"` as an alias for `"warning"`.
+ */
+export function filterLogPrinter(printer: Printer, minLevel: LogLevelInput): Printer {
+  const threshold: LogLevel = minLevel === "warn" ? "warning" : minLevel;
+  if (threshold === "trace") return printer;
   return {
     print(event) {
-      if (event.type === "log" && !meetsLogLevel(event.record.level, minLevel)) return;
+      if (event.type === "log" && !meetsLogLevel(event.record.level, threshold)) return;
       return printer.print(event);
     },
   };
@@ -70,10 +83,13 @@ export interface Logger {
   trace(message: string, properties?: LogProperties): void;
   debug(message: string, properties?: LogProperties): void;
   info(message: string, properties?: LogProperties): void;
+  /** Emit a log record at `"warning"` level. */
   warn(message: string, properties?: LogProperties): void;
   error(message: string | Error, properties?: LogProperties): void;
   fatal(message: string | Error, properties?: LogProperties): void;
+  /** Emit a `"step"` log record at `"info"` level (shown at `"info"`, suppressed at `"warning"` and above). */
   step(message: string, properties?: LogProperties): void;
+  /** Emit a `"success"` log record at `"info"` level (shown at `"info"`, suppressed at `"warning"` and above). */
   success(message: string, properties?: LogProperties): void;
   with(properties: LogProperties): Logger;
   getChild(category: string): Logger;
@@ -128,8 +144,8 @@ function createBoundLogger(
     warn: (message, properties) => emit("warning", "message", message, properties),
     error: (message, properties) => emit("error", "message", message, properties),
     fatal: (message, properties) => emit("fatal", "message", message, properties),
-    step: (message, properties) => emit("info", "step", message, properties),
-    success: (message, properties) => emit("info", "success", message, properties),
+    step: (message, properties) => emit(LOG_KIND_LEVEL.step, "step", message, properties),
+    success: (message, properties) => emit(LOG_KIND_LEVEL.success, "success", message, properties),
     with: (properties) =>
       createBoundLogger(printer, category, { ...boundProperties, ...properties }),
     getChild: (child) => createBoundLogger(printer, [...category, child], boundProperties),

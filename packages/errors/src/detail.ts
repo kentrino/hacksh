@@ -49,6 +49,8 @@ export interface UsageErrorRoute {
   token?: string;
   /** Visible subcommand keys. Hidden commands are omitted. */
   candidates?: readonly string[];
+  /** Close visible subcommand names for `unknown-command`. Omitted when empty. */
+  suggestions?: readonly string[];
 }
 
 export type ValidationIssueReason =
@@ -71,6 +73,7 @@ export interface ValidationIssue {
   readonly env?: string;
   readonly config?: ConfigValueOrigin;
   readonly index?: number;
+  readonly suggestions?: readonly string[];
   readonly zod?: $ZodIssue;
 }
 
@@ -84,11 +87,18 @@ export interface ValidationIssueSummary {
   readonly env?: string;
   readonly config?: ConfigValueOrigin;
   readonly index?: number;
+  readonly suggestions?: readonly string[];
 }
 
 export type ConfigErrorReason = "read" | "parse" | "invalid-shape";
 
-export type PromptKind = "select" | "autocomplete" | "confirm" | "text";
+export type PromptKind =
+  | "select"
+  | "multiselect"
+  | "autocomplete"
+  | "confirm"
+  | "text"
+  | "password";
 
 export type PromptErrorReason =
   | "non-interactive"
