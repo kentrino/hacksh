@@ -7,8 +7,6 @@ import {
   describeCommandTree,
   explainCommand,
   HackshError,
-  HackshExitError,
-  HackshUsageError,
   renderExplanation,
   runMain,
 } from "hacksh";
@@ -228,8 +226,7 @@ const logOutputCommand = defineAppCommand({
 });
 
 const errorsCommand = defineAppCommand({
-  description:
-    "Demonstrate HackshError subclasses, HackshUsageError, HackshExitError, and exit codes",
+  description: "Demonstrate HackshError subclasses, detail kinds (usage/exit), and exit codes",
   args: z.object({
     kind: z
       .enum(["app", "usage", "exit", "return-code"])
@@ -248,9 +245,12 @@ const errorsCommand = defineAppCommand({
       case "app":
         throw new ExampleAppError("E_DEMO", "Expected application failure via HackshError");
       case "usage":
-        throw new HackshUsageError("Invalid option combination reported with usage");
+        throw new HackshError("Invalid option combination reported with usage", { kind: "usage" });
       case "exit":
-        throw new HackshExitError(args.exitCode, `Exited with status ${args.exitCode}`);
+        throw new HackshError(`Exited with status ${args.exitCode}`, {
+          kind: "exit",
+          exitCode: args.exitCode,
+        });
       case "return-code":
         return args.exitCode;
     }

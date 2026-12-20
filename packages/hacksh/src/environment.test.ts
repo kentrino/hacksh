@@ -7,8 +7,7 @@ import {
   parseArgs,
   renderUsage,
   runCommand,
-  HackshValidationError,
-  type HackshError,
+  HackshError,
 } from "./index.ts";
 import type { LoadedConfig } from "./config.ts";
 import type { PrintEvent, Printer } from "./printer-api.ts";
@@ -52,8 +51,11 @@ async function validationIssues(invocation: Promise<unknown>) {
     () => undefined,
     (reason: unknown) => reason,
   );
-  expect(error).toBeInstanceOf(HackshValidationError);
-  return (error as HackshValidationError).issues.map(({ arg, message }) => ({ arg, message }));
+  expect(error).toBeInstanceOf(HackshError);
+  const detail = (error as HackshError).detail;
+  expect(detail.kind).toBe("validation");
+  if (detail.kind !== "validation") throw new Error("Expected validation detail");
+  return detail.issues.map(({ arg, message }) => ({ arg, message }));
 }
 
 describe("environment-backed options", () => {
@@ -381,8 +383,11 @@ describe("JSON-encoded environment values", () => {
       () => undefined,
       (reason: unknown) => reason,
     );
-    expect(error).toBeInstanceOf(HackshValidationError);
-    return (error as HackshValidationError).issues;
+    expect(error).toBeInstanceOf(HackshError);
+    const detail = (error as HackshError).detail;
+    expect(detail.kind).toBe("validation");
+    if (detail.kind !== "validation") throw new Error("Expected validation detail");
+    return detail.issues;
   }
 
   it("decodes repeatable and record options from JSON", async () => {
@@ -492,10 +497,12 @@ describe("JSON-encoded environment values", () => {
     const config = projectConfig({ tag: ["config"] });
     await expect(
       parseArgs(convert(), [], { env: { CONVERT_TAG: "v1" }, config }),
-    ).rejects.toBeInstanceOf(HackshValidationError);
-    await expect(
-      parseArgs(convert(), [], { env: { CONVERT_FILTER: "[]" } }),
-    ).rejects.toBeInstanceOf(HackshValidationError);
+    ).rejects.toSatisfy(
+      (err: unknown) => err instanceof HackshError && err.detail.kind === "validation",
+    );
+    await expect(parseArgs(convert(), [], { env: { CONVERT_FILTER: "[]" } })).rejects.toSatisfy(
+      (err: unknown) => err instanceof HackshError && err.detail.kind === "validation",
+    );
   });
 
   it("lets a CLI value shadow a malformed environment value", async () => {

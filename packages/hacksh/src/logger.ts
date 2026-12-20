@@ -1,7 +1,7 @@
 import type { LogKind, LogLevel, LogProperties, LogRecord, Printer } from "@hacksh/printer";
 import { runtimeEnvNames } from "@hacksh/parser";
 import type { AnyCommandDef } from "./command.ts";
-import { HackshUsageError, summarizeErrors } from "./errors.ts";
+import { HackshError, setUsageCommand, summarizeErrors } from "./errors.ts";
 
 export type { LogKind, LogLevel, LogProperties, LogRecord };
 
@@ -83,11 +83,14 @@ export function resolveLogLevel(
       if (parsed === undefined) {
         const display =
           typeof value === "string" ? JSON.stringify(value) : formatInvalidValue(value);
-        throw new HackshUsageError(invalidLogLevelMessage(name, display), {
+        throw setUsageCommand(
+          new HackshError(invalidLogLevelMessage(name, display), {
+            kind: "usage",
+            reason: "invalid-environment",
+            route: { commandPath: [] },
+          }),
           command,
-          reason: "invalid-environment",
-          commandPath: [],
-        });
+        );
       }
       return parsed;
     }

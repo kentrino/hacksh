@@ -2,7 +2,6 @@ import { mkdir, open, type FileHandle } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { inspect, stripVTControlCharacters } from "node:util";
 import { normalizeJson, type Printer, type PrintEvent } from "@hacksh/printer";
-import { summarizeError } from "./errors.ts";
 import { runtimeEnvNames } from "@hacksh/parser";
 import { meetsLogLevel, validateLogLevel, type LogLevel, type LogRecord } from "./logger.ts";
 
@@ -226,7 +225,7 @@ function safelyInspect(value: unknown): string {
 
 export function formatLogRecordJsonl(record: LogRecord): string {
   try {
-    return `${JSON.stringify(normalizeJson(record, { summarizeError }))}\n`;
+    return `${JSON.stringify(normalizeJson(record))}\n`;
   } catch {
     return `${JSON.stringify({
       level: record.level,

@@ -526,7 +526,11 @@ describe("resolveCommandRoute", () => {
       reported((onError) => runCommand(root, ["missing"], { onError })),
     ).rejects.toMatchObject({
       message: "Unknown command `missing`",
-      command: root,
+      detail: {
+        kind: "usage",
+        reason: "unknown-command",
+        route: { commandPath: [], token: "missing", candidates: ["db"] },
+      },
     });
   });
 

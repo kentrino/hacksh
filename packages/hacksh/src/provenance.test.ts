@@ -7,8 +7,7 @@ import {
   defineCommand,
   describeCommandTree,
   explainCommand,
-  HackshConfigError,
-  HackshUsageError,
+  HackshError,
   parseArgs,
   renderExplanation,
   renderUsage,
@@ -764,7 +763,9 @@ serve
           homeDir: home,
           platform: "linux",
         }),
-      ).rejects.toBeInstanceOf(HackshConfigError);
+      ).rejects.toSatisfy(
+        (err: unknown) => err instanceof HackshError && err.detail.kind === "config",
+      );
     });
     expect(ran).not.toHaveBeenCalled();
   });
@@ -820,13 +821,13 @@ serve
     ]);
   });
 
-  it("throws HackshUsageError for an unknown command", async () => {
+  it("throws HackshError with usage detail for an unknown command", async () => {
     const root = defineCommand({
       name: "app",
       subCommands: { serve: defineCommand({ run() {} }) },
     });
-    await expect(explainCommand(root, ["missing"], { env: {} })).rejects.toBeInstanceOf(
-      HackshUsageError,
+    await expect(explainCommand(root, ["missing"], { env: {} })).rejects.toSatisfy(
+      (err: unknown) => err instanceof HackshError && err.detail.kind === "usage",
     );
   });
 });

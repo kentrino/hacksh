@@ -329,7 +329,7 @@ Unknown keys are ignored. Positional arguments are not filled from config.
 
 The same option key, or a key that occupies a subcommand name, throws `TypeError` when config is
 enabled. A broken file, a non-object document, or a file that cannot be read throws
-`HackshConfigError`. The error names the file and a `reason` of `parse`, `invalid-shape`, or `read`.
+`HackshError` with `detail.kind === "config"`. The detail names the `file` and a `reason` of `parse`, `invalid-shape`, or `read`.
 It does not include the file contents or the parser's own message, and reporting it does not print
 usage.
 
@@ -340,8 +340,8 @@ those directories. Spreading the context with `{ ...ctx }` preserves `paths`.
 
 A command rejects unknown options and excess positional arguments before its `run` handler or
 schema transforms execute. For ordinary commands, declare the accepted arguments in `args`;
-there is no need to inspect `rawArgs.unknown` manually. Errors are `HackshValidationError` instances,
-with each rejected token in `issues[].arg`.
+there is no need to inspect `rawArgs.unknown` manually. Errors are `HackshError` instances with
+`detail.kind === "validation"`, with each rejected token in `detail.issues[].arg`.
 
 Everything after `--` is always collected unchanged in `rawArgs.passthrough`, independently of this policy.
 Use that explicit boundary when forwarding arguments to another executable:
@@ -489,13 +489,13 @@ await runCommand(main, [], { data: { tenant: "acme" } });
 
 Every `run` context has an `exec` function that starts an executable with an argument array. It
 never uses a shell, so spaces, quotes, `$`, `;`, `|`, and `*` in arguments reach the child
-unchanged. By default it resolves with the captured output and rejects with `HackshExecError`
-when the command fails. Pass `reject: false` to receive failures as results instead. Prefer this
+unchanged. By default it resolves with the captured output and rejects with `HackshError`
+(`detail.kind === "exec"`) when the command fails. Pass `reject: false` to receive failures as results instead. Prefer this
 context API to `node:child_process`, `spawnSync`, or a custom subprocess wrapper inside a command
 handler so execution uses the invocation’s environment, cancellation, and printer.
 
 ```ts
-import { HackshExecError } from "hacksh";
+import { HackshError } from "hacksh";
 
 const check = defineCommand({
   name: "check-head",
@@ -510,7 +510,7 @@ const check = defineCommand({
         return;
       }
       // Missing executables, cancellation, and other failures must still fail the command.
-      throw new HackshExecError("Could not inspect HEAD", { result: head });
+      throw new HackshError("Could not inspect HEAD", { kind: "exec", result: head });
     }
     logger.info("HEAD is {commit}", { commit: head.stdout });
   },
@@ -551,15 +551,15 @@ or options reject with `TypeError` without starting anything, even with `reject:
 The child's environment starts from the invocation's `env` option on `runCommand` or `runMain`, or
 from `process.env` when that is absent. The `env` option on `exec` sets variables and removes those
 set to `undefined`. Concurrent invocations with different `env` options do not share settings.
-`HackshExecError` messages include the command and the reason but never the child's output; read
-`error.result` for the full failure. The summary sent to the printer in an `error` event omits it.
+`exec` error messages (`detail.kind === "exec"`) include the command and the reason but never the child's output; read
+`error.detail.result` for the full failure. The summary sent to the printer in an `error` event omits it.
 
 Before starting a child, `exec` sends an `exec` event to the invocation's `Printer`. The event has
 `phase: "start"`, `command` (`file`, `args`, and `cwd` when set), `stdio`, and `interactive`. It does
 not include `env` or `input`. The built-in renderer writes the command line to stderr with a `$`
 prefix and shows `cwd` when set. Pass `display: false` to suppress the `exec` event. Pass
 `redact` with secret values to replace every occurrence in the file, arguments, and cwd with `***`
-in the event, the result's `command`, the `HackshExecError` message, and a `spawn` failure's
+in the event, the result's `command`, the `exec` error message, and a `spawn` failure's
 `error`. The child still receives the real values, and its captured output is returned unchanged.
 Every `redact` entry must be a non-empty string. An empty string rejects with `TypeError`, even
 with `reject: false`, so that a secret you meant to hide but never set fails early instead of
@@ -614,7 +614,7 @@ other failure. `non-interactive` applies when `interactive: true` is used outsid
 mode (the same rule as prompts). `overlapping` applies when a call that uses the terminal
 (interactive or inheriting a stream) starts while
 a prompt or another such call is active. A prompt started during such a call fails with
-`HackshPromptError` reason `overlapping`. Captured calls can run alongside prompts. Signals such
+`HackshError` (`detail.kind === "prompt"`, `reason: "overlapping"`). Captured calls can run alongside prompts. Signals such
 as Ctrl-C reach the whole foreground process group; hacksh does not forward them or manage jobs.
 
 To test a command without starting processes, call its `run` with a context whose `exec` is your own
@@ -662,8 +662,8 @@ overrides that option. For a root named `my-cli`, set `MY_CLI_LOG_LEVEL`. Log le
 and accept `warn` as an alias for `warning`. Thrown command errors are not log records and
 the log threshold does not filter them.
 
-An invalid non-empty `<CLI_NAME>_LOG_LEVEL` is a `HackshUsageError` whose `reason` is
-`invalid-environment`. `runMain` and `runCommand` report only the error through the printer
+An invalid non-empty `<CLI_NAME>_LOG_LEVEL` is a `HackshError` with `detail.kind === "usage"` and
+`detail.reason === "invalid-environment"`. `runMain` and `runCommand` report only the error through the printer
 (stderr by default) or pass the error to `onError` if provided. `runMain` exits with code 2, and
 `runCommand` resolves to 2.
 
@@ -788,20 +788,20 @@ chooses a value in the sorted list without changing that order.
 Numeric keys use numeric order; strings use locale-independent UTF-16 lexical
 order, not locale-aware collation or numeric-string ordering. All keys in one
 prompt must have the same type. Invalid keys (including `NaN`) or mixed types
-produce `HackshPromptError` with reason `invalid-options`; a thrown callback
+produce `HackshError` (`detail.kind === "prompt"`, `reason: "invalid-options"`); a thrown callback
 produces `input-error` with the original error as `cause`.
 Explicit option types take the whole item type, for example
 `SelectOptions<{ value: "staging" | "production"; priority: number }>`.
 
 Input prompts require TTY stdin and stderr and an unset or empty `CI`, regardless of the printer.
 Stdout does not matter: prompts render on stderr, so `my-cli | jq .` still prompts on the terminal.
-In a non-interactive invocation, an input prompt rejects with `HackshPromptError` and reason
-`non-interactive` without waiting for input, even if a default is available. `initialValue` only
+In a non-interactive invocation, an input prompt rejects with `HackshError` (`detail.kind === "prompt"`,
+`reason: "non-interactive"`) without waiting for input, even if a default is available. `initialValue` only
 sets the initial selection or the answer Enter accepts; it is not a fallback for non-interactive mode. Its
-`nonInteractiveReason` names the first cause that applies: `ci` (`CI` is set), `stdin-not-tty`, or
+`detail.nonInteractiveReason` names the first cause that applies: `ci` (`CI` is set), `stdin-not-tty`, or
 `stderr-not-tty`, and the message says the same, for example
 `Cannot request text input because standard input is not a terminal: Name`.
-The error's `reason` and `prompt` fields identify why input failed and the prompt's
+The detail's `reason` and `prompt` fields identify why input failed and the prompt's
 `kind`, `message`, and select/autocomplete `choices`. Reasons distinguish `non-interactive`, `cancelled`,
 `aborted`, `eof`, `overlapping`, `invalid-options`, `input-error`, and `printer-error`. Ctrl-C and
 Escape cancel (except Escape from autocomplete selection, which returns to editing);
@@ -921,7 +921,7 @@ const exitCode = await runCommand(health, []); // number
 
 `runMain` drains output before applying the exit code. For 0 it sets `process.exitCode = 0`
 and lets the process finish naturally, whether the handler returns 0 or throws
-`HackshExitError(0)`. For a nonzero code it calls `process.exit(code)`.
+`new HackshError("", { kind: "exit", exitCode: 0 })`. For a nonzero code it calls `process.exit(code)`.
 Returning a nonzero code does not report an error or call `onError`.
 Invalid returns cause a `TypeError`. `runCommand` rejects with it; `runMain` reports it as an
 unexpected error and exits with 1 (see below).
@@ -931,13 +931,18 @@ already follow it; pass it to `fetch` and other APIs that accept one. Cancellati
 hacksh does not stop code that ignores the signal.
 
 ```ts
-import { defineCommand, HackshExitError, runCommand } from "hacksh";
+import { defineCommand, HackshError, runCommand } from "hacksh";
 
 const check = defineCommand({
   name: "check",
   async run({ signal }) {
     const response = await fetch("https://example.com/health", { signal });
-    if (!response.ok) throw new HackshExitError(2, `Health check returned ${response.status}`);
+    if (!response.ok) {
+      throw new HackshError(`Health check returned ${response.status}`, {
+        kind: "exit",
+        exitCode: 2,
+      });
+    }
   },
 });
 
@@ -957,13 +962,13 @@ exception thrown after the signal is reported as an unexpected error and the pro
 with the signal's status. Output failures still reject instead of being converted to a signal exit.
 A second signal while the invocation is pending exits immediately with that signal's status.
 
-Alternatively, throw `HackshExitError(exitCode, message?)` to choose an exit status from 0 to 255.
+Alternatively, throw `new HackshError(message, { kind: "exit", exitCode })` to choose an exit status from 0 to 255.
 `runMain` prints a non-empty message as an ordinary CLI error and prints nothing when the message
-is omitted. If provided, `onError` receives the error instead of the default reporting.
+is empty (`""`). If provided, `onError` receives the error instead of the default reporting.
 `runCommand` reports it the same way and resolves to its exit code instead of exiting.
 
-`runMain` exits with, and `runCommand` resolves to, 2 for `HackshUsageError` and
-`HackshValidationError`, 2 for a `HackshStdinError` with reason `tty`, 130 for a cancelled prompt,
+`runMain` exits with, and `runCommand` resolves to, 2 for `usage` and `validation` errors,
+2 for a `stdin` error with reason `tty`, 130 for a cancelled prompt,
 and 1 for other `HackshError` instances, including the other stdin reasons. For
 example, running a root that has subcommands but no `run` without arguments reports a
 `missing-command` error with usage and gives 2.
@@ -1072,13 +1077,13 @@ const publish = definePipeCommand({
 
 A command that declares an output cannot run `exec(..., { stdout: "inherit" })`: the child would
 write into the same stdout, so the call fails with reason
-`overlapping` (a `HackshExecError` unless `reject` is `false`). Use `stdout: "print"` to show a child's output on stderr, or the default `"pipe"` to
+`overlapping` (a `HackshError` with `detail.kind === "exec"` unless `reject` is `false`). Use `stdout: "print"` to show a child's output on stderr, or the default `"pipe"` to
 capture it. `stderr: "inherit"` is allowed.
 
 When the downstream reader closes the pipe (`EPIPE`), later `emit` calls reject, and the run stops
 without an error report. A `pipe.jsonLines` command that was cut short exits with 0. A `pipe.json`
-command that had not yet written its value fails with a `HackshPipeError` whose reason is
-`disconnected`, even if `run` caught the rejection and returned 0. An explicit non-zero exit code
+command that had not yet written its value fails with a `HackshError` (`detail.kind === "pipe"`,
+`reason: "disconnected"`), even if `run` caught the rejection and returned 0. An explicit non-zero exit code
 is kept.
 
 ### Check a pipe before running it
@@ -1214,25 +1219,25 @@ with `TypeError` without calling `onError`, and other exceptions and output fail
 exits or prints a return value.
 
 Both `runMain` and `runCommand` accept `exitCodes` to replace the default exit code of an error
-category for that invocation: `usage` (default 2; `HackshUsageError` and `HackshValidationError`),
-`stdin` (1, or 2 for `tty`; `HackshStdinError`), `pipe` (1; `HackshPipeError`), `error` (1; any
+category for that invocation: `usage` (default 2; `detail.kind === "usage"` or `"validation"`),
+`stdin` (1, or 2 for `tty`; `detail.kind === "stdin"`), `pipe` (1; `detail.kind === "pipe"`), `error` (1; any
 other `HackshError`), and `unexpected` (1; errors that are not a `HackshError`, reported by
 `runMain` only, since `runCommand` rejects with them). The mapping also covers errors raised before
-the command is resolved. It does not change `HackshExitError`, a cancelled prompt (130), or a
+the command is resolved. It does not change `detail.kind === "exit"`, a cancelled prompt (130), or a
 signal exit. A value that is not an integer from 0 through 255, or an unknown category, throws
 `TypeError`. Use it when a caller such as a hook runner gives specific exit codes a meaning.
 
 ```ts
-import { HackshUsageError, runCommand } from "hacksh";
+import { HackshError, runCommand } from "hacksh";
 
-let failure: unknown;
+let failure: HackshError | undefined;
 const exitCode = await runCommand(main, ["nope"], {
   onError(error) {
     failure = error;
   },
 });
 exitCode; // 2
-failure instanceof HackshUsageError; // true, reason "unknown-command"
+failure instanceof HackshError && failure.detail.kind === "usage"; // true, reason "unknown-command"
 ```
 
 `runMain(command)` reads `process.argv`, applies the exit code, and handles thrown `HackshError`
@@ -1447,7 +1452,7 @@ For parsing and usage rendering without execution, use the composition APIs. `pa
 parses exactly the supplied command definition and argument segment and resolves to a
 `ParseArgsResult`: `args` is the schema output, and `rawArgs` has the same shape as `ctx.rawArgs`
 (`argv` is a copy of the supplied segment, `unknown` holds tokens kept by `allowUnknownArgs: true`,
-and `passthrough` holds tokens after `--`). It throws `HackshValidationError` on failure. It remains asynchronous to support async Zod
+and `passthrough` holds tokens after `--`). It throws `HackshError` (`detail.kind === "validation"`) on failure. It remains asynchronous to support async Zod
 refinements and transformations. It does not route subcommands, act on help or version tokens, or
 bypass validation; callers that resolve commands themselves must pass the selected command and
 its segment. `renderUsage` returns a string synchronously with no output side effects. `showUsage`
@@ -1467,7 +1472,7 @@ and explains each segment from the root to the leaf without calling `run`. It re
 at least one issue when validation fails. Pass `env` to override `process.env`.
 `renderExplanation(explanation)` returns a string with each adopted value, its source, and the
 shadowed candidates in priority order. When `ok` is `false`, it appends the validation issues after
-the segments in the same `Invalid arguments:` format as `HackshValidationError`, one line per issue.
+the segments in the same `Invalid arguments:` format as a validation `HackshError`, one line per issue.
 
 Each `ValueExplanation` has a `status` of `"unset"`, `"set"`, or `"default"`. If `status !== "unset"`,
 `source` is available, and `value` is available as `unknown` unless `redacted` is true. Narrow on
@@ -1482,8 +1487,8 @@ not a value the command would run with.
 exposing a supplied value in provenance. Help omits secret defaults. The environment variable name
 stays visible.
 
-`explainCommand().issues`, `HackshValidationError.issues`, and `issues` on error summaries with
-`kind: "validation"` share the `ValidationIssue` type. Use its structured fields instead of parsing
+`explainCommand().issues`, `detail.issues` on a `validation` `HackshError`, and `issues` on error summaries with
+`kind: "validation"` share the `ValidationIssue` shape (summaries use `ValidationIssueSummary` without `zod`). Use its structured fields instead of parsing
 the human-readable `arg` label. `option` is the kebab-case option name, `positional` is the 1-based
 argument slot, and `index` is the 1-based element of a repeated option. `env` names the environment
 variable, and `config: { scope, file, keyPath }` identifies the config file and key that supplied
@@ -1499,9 +1504,9 @@ which help prints under `ROOT OPTIONS` after `OPTIONS`. An unknown key or empty 
 `TypeError`. If you omit `commandPath` or pass `[]`, the supplied command is the root. This also
 applies when you pass `ctx.command` from a subcommand handler. `ctx.commandPath` is the path of the
 running command. `ctx.renderUsage()` returns the same text as `renderUsage` for that path, and
-`await ctx.showUsage()` prints it. Throw `new HackshUsageError("Use --all or --name, not both")`
-from a handler to report usage for the full invocation. If you omit `command` and `commandPath`,
-hacksh fills them in with the running command and its routed path.
+`await ctx.showUsage()` prints it. Throw `new HackshError("Use --all or --name, not both", { kind: "usage" })`
+from a handler to report usage for the full invocation. If you omit `route`,
+hacksh fills it in with the running command's routed path.
 
 `describeCommandTree` validates the root tree like `runCommand`: a root without `name`, a root with `rootArgs`, colliding parent and child option names, or a child `rootArgs` key missing from the root throw `TypeError`. `summarizeUsage`, `renderUsage`, and `showUsage` do not validate, so they accept a partial tree. Its nodes omit `rootOptions`.
 
@@ -1533,18 +1538,21 @@ await showUsage(main, {
 
 ### Errors
 
-The error classes take a message followed by an options object. The options can include a `cause`.
-`HackshError` and `HackshUsageError` allow you to omit the options. `HackshExitError` takes the exit
-code first, followed by an optional message and options.
+All expected CLI failures are instances of a single `HackshError` class:
 
-- `HackshError` — base class for expected CLI failures. Extend it for application-specific errors;
-  all error classes below inherit from it.
-- `HackshUsageError` — routing, argument, and runtime environment failures. `reason` is
-  `unknown-command`, `missing-command`, `invalid-arguments`, or `invalid-environment`. `route`
+```ts
+new HackshError(message?, detail?, options?)
+```
+
+`detail` is a discriminated union (`HackshErrorDetail`) stored on `error.detail` (default `{ kind: "error" }`), and `options` is standard `ErrorOptions` (for example `{ cause }`). Narrow on `error.detail.kind` to access kind-specific fields:
+
+- `"error"` — general expected CLI failure. Extend `HackshError` for application-specific errors.
+- `"usage"` — routing, argument, and runtime environment failures. `reason` is
+  `unknown-command`, `missing-command`, `invalid-arguments`, or `invalid-environment` (or a custom string). `route`
   carries `commandPath` when it was supplied or when a handler throws the error for the routed
   command. An unknown command also includes `token` and visible `candidates`. `runMain` and
   `runCommand` do not print usage for `invalid-environment` errors.
-- `HackshValidationError` — argument and option validation failures, whose `issues` identify CLI
+- `"validation"` — argument and option validation failures (`reason: "invalid-arguments"`), whose `issues` identify CLI
   names such as `--repo` or `<PR>` and rejected unknown tokens in `issues[].arg`. Each
   `ValidationIssue` has one of eight reasons: `missing-value`, `unexpected-value`,
   `invalid-boolean`, `unexpected-argument`, `missing-argument`, `invalid-value`, `invalid-json`,
@@ -1554,29 +1562,66 @@ code first, followed by an optional message and options.
   `cannot be specified more than once`, whichever spelling was repeated, and it never includes the
   values. It is reported before schema validation, so `--port abc --port 80` reports only the
   duplicate.
-- `HackshPromptError` — interactive prompt failures. Summaries place `reason` and `prompt` on the
+- `"prompt"` — interactive prompt failures. Summaries place `reason` and `prompt` (and `nonInteractiveReason` when `reason === "non-interactive"`) on the
   summary itself.
-- `HackshStdinError` — standard input failures (`tty`, `empty`, `invalid-json`, `invalid-value`,
+- `"stdin"` — standard input failures (`tty`, `empty`, `invalid-json`, `invalid-value`,
   `consumed`, `overlapping`, `aborted`, `input-error`). A `tty` error exits with 2; the other
-  reasons exit with 1. The error carries `reason`, a 1-based `line`
+  reasons exit with 1. The detail carries `reason`, a 1-based `line`
   for JSON Lines failures, and `issues` for schema failures. Each `StdinIssue` has a `message`
   and optional `path` and `code`. In an error summary with `kind: "stdin"`, each `StdinIssueSummary`
   preserves those fields. String keys and numeric indices stay unchanged. Symbol path segments
   become strings (for example, `"Symbol(key)"`) for JSON output. This error does not print usage.
-- `HackshConfigError` — config file failures (`read`, `parse`, `invalid-shape`). Summaries place
+- `"config"` — config file failures (`read`, `parse`, `invalid-shape`). Summaries place
   `reason`, `file`, and, when known, `line` and `column` on the summary. The message does not
   include file contents. Summaries omit the cause. This error does not print usage.
-- `HackshPipeError` — a pipe command broke its output contract. `reason` is `invalid-value`
+- `"pipe"` — a pipe command broke its output contract. `reason` is `invalid-value`
   (the value failed the schema), `not-serializable` (it is not strict JSON), `duplicate` (a second
   `pipe.json` value), `missing` (no `pipe.json` value on a successful exit without `empty: true`),
   `closed` (`emit` after the command finished), `disconnected` (the downstream reader closed the
   pipe), or `write-error` (stdout failed). `issues` lists schema failures. Summaries have
-  `kind: "error"`. The invalid value is never written, and this error does not print usage.
-- `HackshExecError` — external command failures when `reject` is not `false`, with the full failure
-  in `error.result`. Summaries have `kind: "exec"` and place only `result.reason` on the summary as
+  `kind: "pipe"`, `reason`, and (when present) sanitized `issues`. The invalid value is never written, and this error does not print usage.
+- `"exec"` — external command failures when `reject` is not `false`, with the full failure
+  in `error.detail.result`. Summaries have `kind: "exec"` and place only `result.reason` on the summary as
   `reason`.
-- `HackshExitError` — thrown by a command handler to exit with a specific status code (`0`–`255`)
+- `"exit"` — thrown by a command handler to exit with a specific status code (`0`–`255`)
   and optional message. Summaries have `kind: "exit"` and place `exitCode` on the summary.
+
+#### Migrating from subclass error APIs
+
+Replace removed subclasses (`HackshUsageError`, `HackshValidationError`, `HackshExitError`, `HackshPromptError`, `HackshStdinError`, `HackshConfigError`, `HackshPipeError`, `HackshExecError`) with `HackshError` and `detail.kind`:
+
+```ts
+import { HackshError } from "hacksh";
+
+// Throwing:
+// Before: throw new HackshExitError(2, "Health check failed");
+throw new HackshError("Health check failed", { kind: "exit", exitCode: 2 });
+
+// Before: throw new HackshUsageError("Use --all or --name, not both");
+throw new HackshError("Use --all or --name, not both", { kind: "usage" });
+
+// Catching / inspecting:
+// Before: if (error instanceof HackshUsageError && error.reason === "unknown-command") { ... }
+if (error instanceof HackshError && error.detail.kind === "usage") {
+  if (error.detail.reason === "unknown-command") {
+    console.error(error.detail.route?.token);
+  }
+}
+```
+
+Custom `Printer` implementations that exhaustively switch on `event.error.kind` (`HackshErrorSummary`) should add a `case "pipe":` branch:
+
+```ts
+import type { HackshErrorSummary } from "hacksh/printer";
+
+function formatError(summary: HackshErrorSummary): string {
+  switch (summary.kind) {
+    case "pipe":
+      return `${summary.message} (pipe: ${summary.reason})`;
+    // ...handle "error" | "usage" | "validation" | "config" | "exec" | "exit" | "prompt" | "stdin" | "thrown" | "unexpected"
+  }
+}
+```
 
 ### Test a command
 

@@ -113,7 +113,6 @@ export function createInteractivePrinter(
   signal: AbortSignal,
   color: boolean,
   defaultLevel: boolean,
-  summarizeError?: (error: Error) => unknown,
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): InteractivePrinter {
   const theme = createTheme({ background: terminalBackground(env) });
@@ -127,7 +126,6 @@ export function createInteractivePrinter(
     frameContext: () => logs.slice(-3),
     renderActivePrompt: (prompt) => promptFrame(prompt, color, theme),
     stderr: process.stderr,
-    summarizeError,
   });
   let formatted = "";
   const capture = {
@@ -139,7 +137,6 @@ export function createInteractivePrinter(
     color,
     stdout: capture,
     stderr: capture,
-    summarizeError,
   });
   let instance: Instance | undefined;
   let input: ReturnType<typeof interactiveInput> | undefined;
@@ -242,7 +239,7 @@ export function createInteractivePrinter(
           const [headline = "", ...details] = record.message.split("\n");
           const title = record.level === "info" && record.kind === "message" ? headline : first;
           const fields = Object.keys(record.properties).length
-            ? (normalizeJson(record.properties, { summarizeError }) as Record<string, unknown>)
+            ? (normalizeJson(record.properties) as Record<string, unknown>)
             : undefined;
           if (!fields && !details.length && record.level === "info")
             details.push(

@@ -3,14 +3,7 @@ import { PassThrough } from "node:stream";
 import { describe, expect, expectTypeOf, it } from "vite-plus/test";
 import { z } from "zod";
 import { summarizeError } from "./errors.ts";
-import {
-  defineCommand,
-  HackshStdinError,
-  HackshValidationError,
-  runCommand,
-  type CommandContext,
-  type Exec,
-} from "./index.ts";
+import { defineCommand, HackshError, runCommand, type CommandContext, type Exec } from "./index.ts";
 import type { EmptyArgs } from "@hacksh/schema";
 import { createPrettyPrinter, type TerminalInput } from "@hacksh/printer";
 import { createStubExec, createStubStdin, runTestCommand } from "./testing.ts";
@@ -76,8 +69,8 @@ describe("context stdin", () => {
     await invoke(ended(""), async ({ stdin }) => {
       await expect(stdin.readText()).resolves.toBe("");
       await expect(stdin.readText()).rejects.toMatchObject({
-        name: "HackshStdinError",
-        reason: "consumed",
+        name: "HackshError",
+        detail: { kind: "stdin", reason: "consumed" },
       });
     });
 
@@ -90,7 +83,9 @@ describe("context stdin", () => {
     });
 
     await invoke(ended(" \n\t"), async ({ stdin, exec }) => {
-      await expect(stdin.readJson()).rejects.toMatchObject({ reason: "empty" });
+      await expect(stdin.readJson()).rejects.toMatchObject({
+        detail: { kind: "stdin", reason: "empty" },
+      });
       await expect(inherited(exec)).resolves.toMatchObject({ status: "succeeded" });
     });
   });
@@ -109,13 +104,16 @@ describe("context stdin", () => {
           throw new Error("expected schema failure");
         })
         .catch((caught: unknown) => caught);
-      expect(error).toBeInstanceOf(HackshStdinError);
-      expect(error).not.toBeInstanceOf(HackshValidationError);
+      expect(error).toBeInstanceOf(HackshError);
       expect(error).toMatchObject({
-        reason: "invalid-value",
-        issues: [{ path: ["count"], code: "invalid_type" }],
+        detail: {
+          kind: "stdin",
+          reason: "invalid-value",
+          issues: [{ path: ["count"], code: "invalid_type" }],
+        },
       });
-      expect((error as HackshStdinError).line).toBeUndefined();
+      const detail = (error as HackshError).detail;
+      expect(detail.kind === "stdin" ? detail.line : undefined).toBeUndefined();
       const summary = summarizeError(error);
       expect(summary).toMatchObject({
         kind: "stdin",
@@ -131,8 +129,9 @@ describe("context stdin", () => {
         () => undefined,
         (caught: unknown) => caught,
       );
-      expect(error).toMatchObject({ reason: "invalid-json" });
-      expect((error as HackshStdinError).line).toBeUndefined();
+      expect(error).toMatchObject({ detail: { kind: "stdin", reason: "invalid-json" } });
+      const detail = (error as HackshError).detail;
+      expect(detail.kind === "stdin" ? detail.line : undefined).toBeUndefined();
       await expect(inherited(exec)).resolves.toMatchObject({ status: "succeeded" });
     });
   });
@@ -212,7 +211,7 @@ describe("context stdin", () => {
         error = caught;
       }
       expect(seen).toEqual([{ n: 1 }]);
-      expect(error).toMatchObject({ reason: "invalid-json", line: 3 });
+      expect(error).toMatchObject({ detail: { kind: "stdin", reason: "invalid-json", line: 3 } });
     });
 
     await invoke(ended('{"n":"x"}\n'), async ({ stdin, exec }) => {
@@ -220,9 +219,12 @@ describe("context stdin", () => {
         (caught: unknown) => caught,
       );
       expect(error).toMatchObject({
-        reason: "invalid-value",
-        line: 1,
-        issues: [{ path: ["n"] }],
+        detail: {
+          kind: "stdin",
+          reason: "invalid-value",
+          line: 1,
+          issues: [{ path: ["n"] }],
+        },
       });
       await expect(inherited(exec)).resolves.toMatchObject({
         status: "failed",
@@ -238,8 +240,12 @@ describe("context stdin", () => {
   it("rejects a TTY unless allowTTY is set, without consuming the stream", async () => {
     await invoke(ended("hello", true), async ({ stdin }) => {
       expect(stdin.isTTY).toBe(true);
-      await expect(stdin.readText()).rejects.toMatchObject({ reason: "tty" });
-      await expect(stdin.readJson()).rejects.toMatchObject({ reason: "tty" });
+      await expect(stdin.readText()).rejects.toMatchObject({
+        detail: { kind: "stdin", reason: "tty" },
+      });
+      await expect(stdin.readJson()).rejects.toMatchObject({
+        detail: { kind: "stdin", reason: "tty" },
+      });
       await expect(stdin.readText({ allowTTY: true })).resolves.toBe("hello");
     });
   });
@@ -250,11 +256,13 @@ describe("context stdin", () => {
       const first = stdin.readText();
       await turn();
       await expect(stdin.readLines()[Symbol.asyncIterator]().next()).rejects.toMatchObject({
-        reason: "overlapping",
+        detail: { kind: "stdin", reason: "overlapping" },
       });
       stream.end("once");
       await expect(first).resolves.toBe("once");
-      await expect(stdin.readJson()).rejects.toMatchObject({ reason: "consumed" });
+      await expect(stdin.readJson()).rejects.toMatchObject({
+        detail: { kind: "stdin", reason: "consumed" },
+      });
     });
   });
 
@@ -266,7 +274,10 @@ describe("context stdin", () => {
       earlyStream,
       async ({ stdin }) => {
         early.abort(reason);
-        await expect(stdin.readText()).rejects.toMatchObject({ reason: "aborted", cause: reason });
+        await expect(stdin.readText()).rejects.toMatchObject({
+          detail: { kind: "stdin", reason: "aborted" },
+          cause: reason,
+        });
         expect(earlyStream.listenerCount("data")).toBe(0);
         expect(getEventListeners(early.signal, "abort")).toEqual([]);
       },
@@ -287,14 +298,19 @@ describe("context stdin", () => {
         const reading = stdin.readText();
         await turn();
         mid.abort(reason);
-        await expect(reading).rejects.toMatchObject({ reason: "aborted", cause: reason });
+        await expect(reading).rejects.toMatchObject({
+          detail: { kind: "stdin", reason: "aborted" },
+          cause: reason,
+        });
         expect(stream.listenerCount("data")).toBe(0);
         expect(stream.listenerCount("end")).toBe(0);
         expect(stream.listenerCount("error")).toBe(0);
         expect(stream.listenerCount("close")).toBe(0);
         expect(getEventListeners(mid.signal, "abort")).toEqual([]);
         expect(pauses).toBeGreaterThan(0);
-        await expect(stdin.readText()).rejects.toMatchObject({ reason: "consumed" });
+        await expect(stdin.readText()).rejects.toMatchObject({
+          detail: { kind: "stdin", reason: "consumed" },
+        });
         await expect(inherited(exec)).resolves.toMatchObject({
           status: "failed",
           reason: "aborted",
@@ -311,7 +327,10 @@ describe("context stdin", () => {
       const reading = stdin.readText();
       await turn();
       stream.emit("error", failure);
-      await expect(reading).rejects.toMatchObject({ reason: "input-error", cause: failure });
+      await expect(reading).rejects.toMatchObject({
+        detail: { kind: "stdin", reason: "input-error" },
+        cause: failure,
+      });
       expect(stream.listenerCount("data")).toBe(0);
       expect(stream.listenerCount("error")).toBe(0);
       expect(stream.listenerCount("close")).toBe(0);
@@ -331,14 +350,16 @@ describe("context stdin", () => {
       await expect(collect(stdin.readLines())).resolves.toEqual([]);
     });
     await invoke(consumed, async ({ stdin }) => {
-      await expect(stdin.readJson()).rejects.toMatchObject({ reason: "empty" });
+      await expect(stdin.readJson()).rejects.toMatchObject({
+        detail: { kind: "stdin", reason: "empty" },
+      });
     });
 
     const destroyed = new PassThrough();
     destroyed.destroy();
     await invoke(destroyed, async ({ stdin }) => {
       await expect(stdin.readText()).rejects.toMatchObject({
-        reason: "input-error",
+        detail: { kind: "stdin", reason: "input-error" },
         message: "Standard input closed before it ended",
       });
       expect(destroyed.listenerCount("data")).toBe(0);
@@ -352,7 +373,7 @@ describe("context stdin", () => {
       mid.write("partial");
       mid.destroy();
       await expect(reading).rejects.toMatchObject({
-        reason: "input-error",
+        detail: { kind: "stdin", reason: "input-error" },
         message: "Standard input closed before it ended",
       });
       expect(mid.listenerCount("close")).toBe(0);
@@ -364,7 +385,10 @@ describe("context stdin", () => {
       const reading = stdin.readText();
       await turn();
       broken.destroy(failure);
-      await expect(reading).rejects.toMatchObject({ reason: "input-error", cause: failure });
+      await expect(reading).rejects.toMatchObject({
+        detail: { kind: "stdin", reason: "input-error" },
+        cause: failure,
+      });
       expect(broken.listenerCount("close")).toBe(0);
     });
   });
@@ -380,8 +404,8 @@ describe("context stdin", () => {
           const pending = iterator.next();
           await turn();
           await expect(prompt.text({ message: "Name" })).rejects.toMatchObject({
-            name: "HackshPromptError",
-            reason: "overlapping",
+            name: "HackshError",
+            detail: { kind: "prompt", reason: "overlapping" },
             message: "Standard input is being read",
           });
           await expect(
@@ -412,14 +436,16 @@ describe("context stdin", () => {
         status: "failed",
         reason: "overlapping",
       });
-      await expect(stdin.readText()).rejects.toMatchObject({ reason: "consumed" });
+      await expect(stdin.readText()).rejects.toMatchObject({
+        detail: { kind: "stdin", reason: "consumed" },
+      });
       await expect(
         runExec("tool", [], { stdout: "inherit", reject: false }),
       ).resolves.toMatchObject({
         status: "succeeded",
       });
       await expect(prompt.text({ message: "Later" })).rejects.toMatchObject({
-        reason: "non-interactive",
+        detail: { kind: "prompt", reason: "non-interactive" },
       });
     });
 
@@ -429,7 +455,9 @@ describe("context stdin", () => {
     });
 
     await invoke(ended(""), async ({ stdin, exec: runExec }) => {
-      await expect(stdin.readJson()).rejects.toMatchObject({ reason: "empty" });
+      await expect(stdin.readJson()).rejects.toMatchObject({
+        detail: { kind: "stdin", reason: "empty" },
+      });
       await expect(inherited(runExec)).resolves.toMatchObject({ status: "succeeded" });
     });
   });
@@ -443,7 +471,7 @@ describe("context stdin", () => {
           const answer = prompt.text({ message: "Name" });
           await turn();
           await expect(stdin.readText({ allowTTY: true })).rejects.toMatchObject({
-            reason: "overlapping",
+            detail: { kind: "stdin", reason: "overlapping" },
             message: "Standard input cannot be read while a prompt is active",
           });
           input.write("ok\r");
@@ -470,15 +498,15 @@ describe("context stdin", () => {
       { stdin: '{"items":[1]}\n{"items":["bad"]}\n' },
     );
     expect(result.exitCode).toBe(1);
-    expect(result.error).toBeInstanceOf(HackshStdinError);
-    expect(result.error).not.toBeInstanceOf(HackshValidationError);
+    expect(result.error).toBeInstanceOf(HackshError);
+    expect(result.error?.detail.kind).toBe("stdin");
     expect(result.events.map((event) => event.type)).toEqual(["error"]);
     expect(result.events[0]).toMatchObject({
       type: "error",
       error: {
         kind: "stdin",
         reason: "invalid-value",
-        name: "HackshStdinError",
+        name: "HackshError",
         line: 2,
         issues: [{ message: "Expected a number", path: ["items", 0], code: "invalid_type" }],
       },
@@ -563,7 +591,9 @@ describe("context stdin", () => {
         name: "command",
         async run({ stdin }) {
           expect(stdin.isTTY).toBe(true);
-          await expect(stdin.readText()).rejects.toMatchObject({ reason: "tty" });
+          await expect(stdin.readText()).rejects.toMatchObject({
+            detail: { kind: "stdin", reason: "tty" },
+          });
           await expect(stdin.readText({ allowTTY: true })).resolves.toBe("tty");
         },
       }),
@@ -595,7 +625,7 @@ describe("context stdin", () => {
       { stdin: createStubStdin("", { isTTY: true }) },
     );
     expect(tty.exitCode).toBe(2);
-    expect(tty.error).toMatchObject({ reason: "tty" });
+    expect(tty.error).toMatchObject({ detail: { kind: "stdin", reason: "tty" } });
     expect(tty.error?.message).toContain("pipe or redirect input");
     expect(tty.events.some((event) => event.type === "usage")).toBe(false);
 
@@ -611,6 +641,6 @@ describe("context stdin", () => {
       { stdin: createStubStdin("x") },
     );
     expect(consumed.exitCode).toBe(1);
-    expect(consumed.error).toMatchObject({ reason: "consumed" });
+    expect(consumed.error).toMatchObject({ detail: { kind: "stdin", reason: "consumed" } });
   });
 });

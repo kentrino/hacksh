@@ -1,12 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
-import {
-  defineCommand,
-  HackshExitError,
-  HackshValidationError,
-  runCommand,
-  runMain,
-} from "./index.ts";
+import { setUsageCommand } from "./errors.ts";
+import { defineCommand, HackshError, runCommand, runMain } from "./index.ts";
 import { createPrettyPrinter, type PrintEvent } from "./printer-api.ts";
 import { selectOutputPrinter } from "./output.ts";
 
@@ -421,19 +416,23 @@ describe("output.json error serialization", () => {
       }),
       run: () => 0,
     });
-    const exitError = new HackshExitError(3, "bye");
-    const validationError = new HackshValidationError("Invalid args", {
-      command: secretCommand,
-      issues: [
-        {
-          arg: "--token",
-          message: "Required",
-          reason: "missing-value",
-          option: "token",
-          zod: { code: "custom", message: "Required", path: ["token"] },
-        },
-      ],
-    });
+    const exitError = new HackshError("bye", { kind: "exit", exitCode: 3 });
+    const validationError = setUsageCommand(
+      new HackshError("Invalid args", {
+        kind: "validation",
+        reason: "invalid-arguments",
+        issues: [
+          {
+            arg: "--token",
+            message: "Required",
+            reason: "missing-value",
+            option: "token",
+            zod: { code: "custom", message: "Required", path: ["token"] },
+          },
+        ],
+      }),
+      secretCommand,
+    );
 
     const stdout: string[] = [];
     const command = defineCommand({
@@ -463,18 +462,18 @@ describe("output.json error serialization", () => {
     expect(raw).not.toContain("s3cret-default");
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     expect(parsed).toMatchObject({
-      boxedExit: { error: { kind: "exit", name: "HackshExitError", message: "bye", exitCode: 3 } },
+      boxedExit: { error: { kind: "exit", name: "HackshError", message: "bye", exitCode: 3 } },
       boxedValidation: {
         error: {
           kind: "validation",
-          name: "HackshValidationError",
+          name: "HackshError",
           reason: "invalid-arguments",
           issues: [
             { arg: "--token", message: "Required", reason: "missing-value", option: "token" },
           ],
         },
       },
-      fromToJson: { err: { kind: "exit", name: "HackshExitError", message: "bye", exitCode: 3 } },
+      fromToJson: { err: { kind: "exit", name: "HackshError", message: "bye", exitCode: 3 } },
     });
     const validationSummary = (parsed.boxedValidation as { error: Record<string, unknown> }).error;
     expect(validationSummary.properties).toBeUndefined();
@@ -516,7 +515,7 @@ describe("output.json error serialization", () => {
   });
 
   it("summarizes HackshError in createPrettyPrinter from hacksh/printer and preserves raw Error for custom printers", async () => {
-    const exitError = new HackshExitError(7, "stop");
+    const exitError = new HackshError("stop", { kind: "exit", exitCode: 7 });
     const stdout: string[] = [];
     const pretty = createPrettyPrinter({
       color: false,
@@ -526,7 +525,7 @@ describe("output.json error serialization", () => {
     await pretty.print({ type: "output", kind: "json", data: exitError });
     expect(JSON.parse(stdout.join(""))).toMatchObject({
       kind: "exit",
-      name: "HackshExitError",
+      name: "HackshError",
       message: "stop",
       exitCode: 7,
     });

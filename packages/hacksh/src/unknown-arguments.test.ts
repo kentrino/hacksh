@@ -1,12 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
-import {
-  defineCommand,
-  HackshValidationError,
-  parseArgs,
-  runCommand,
-  type HackshError,
-} from "./index.ts";
+import { defineCommand, HackshError, parseArgs, runCommand } from "./index.ts";
 
 const printer = { print: () => undefined };
 
@@ -40,7 +34,10 @@ describe("unknown argument policy", () => {
     await expect(
       reported((onError) => runCommand(command, ["one", token], { printer, onError })),
     ).rejects.toMatchObject({
-      issues: [{ arg, message: "unexpected argument", reason: "unexpected-argument" }],
+      detail: {
+        kind: "validation",
+        issues: [{ arg, message: "unexpected argument", reason: "unexpected-argument" }],
+      },
     });
     expect(transform).not.toHaveBeenCalled();
     expect(run).not.toHaveBeenCalled();
@@ -52,13 +49,16 @@ describe("unknown argument policy", () => {
     const error = await reported((onError) =>
       runCommand(command, ["--typo", "value", "-x"], { printer, onError }),
     ).catch((error: unknown) => error);
-    expect(error).toBeInstanceOf(HackshValidationError);
+    expect(error).toBeInstanceOf(HackshError);
     expect(error).toMatchObject({
-      issues: [
-        { arg: "--typo", message: "unexpected argument" },
-        { arg: "value", message: "unexpected argument" },
-        { arg: "-x", message: "unexpected argument" },
-      ],
+      detail: {
+        kind: "validation",
+        issues: [
+          { arg: "--typo", message: "unexpected argument" },
+          { arg: "value", message: "unexpected argument" },
+          { arg: "-x", message: "unexpected argument" },
+        ],
+      },
     });
     expect(run).not.toHaveBeenCalled();
   });
@@ -121,10 +121,14 @@ describe("unknown argument policy", () => {
     await expect(runCommand(root, ["middle", "leaf", "--extra"], { printer })).resolves.toBe(0);
     await expect(
       reported((onError) => runCommand(root, ["strict", "leaf", "--extra"], { printer, onError })),
-    ).rejects.toThrow(HackshValidationError);
+    ).rejects.toSatisfy(
+      (err: unknown) => err instanceof HackshError && err.detail.kind === "validation",
+    );
     await expect(
       reported((onError) => runCommand(leaf, ["--extra"], { printer, onError })),
-    ).rejects.toThrow(HackshValidationError);
+    ).rejects.toSatisfy(
+      (err: unknown) => err instanceof HackshError && err.detail.kind === "validation",
+    );
     expect(leaf.allowUnknownArgs).toBeUndefined();
   });
 
@@ -139,7 +143,10 @@ describe("unknown argument policy", () => {
     await expect(
       reported((onError) => runCommand(root, ["--typo", "child"], { printer, onError })),
     ).rejects.toMatchObject({
-      issues: [{ arg: "--typo", message: "unexpected argument" }],
+      detail: {
+        kind: "validation",
+        issues: [{ arg: "--typo", message: "unexpected argument" }],
+      },
     });
     expect(run).not.toHaveBeenCalled();
     await expect(runCommand(root, ["child", "--typo"], { printer })).resolves.toBe(0);
@@ -165,7 +172,9 @@ describe("unknown argument policy", () => {
 
   it("applies the same policy to standalone parseArgs", async () => {
     const command = defineCommand({ args: z.object({ value: z.string().default("ok") }) });
-    await expect(parseArgs(command, ["--typo"])).rejects.toThrow(HackshValidationError);
+    await expect(parseArgs(command, ["--typo"])).rejects.toSatisfy(
+      (err: unknown) => err instanceof HackshError && err.detail.kind === "validation",
+    );
     await expect(parseArgs({ ...command, allowUnknownArgs: true }, ["--typo"])).resolves.toEqual({
       args: { value: "ok" },
       rawArgs: { argv: ["--typo"], unknown: ["--typo"], passthrough: [] },

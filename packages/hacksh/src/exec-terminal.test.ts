@@ -6,7 +6,7 @@ import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { createExec, TerminalLock } from "@hacksh/runtime";
 import { summarizeError } from "./errors.ts";
-import { defineCommand, HackshExecError, runCommand, type HackshError } from "./index.ts";
+import { defineCommand, HackshError, runCommand, type ErrorDetailOf } from "./index.ts";
 import type { PrintEvent } from "./printer-api.ts";
 
 const node = process.execPath;
@@ -47,13 +47,16 @@ async function expectUnspawned(marker: string): Promise<void> {
   expect(existsSync(marker)).toBe(false);
 }
 
-async function rejection(promise: Promise<unknown>): Promise<HackshExecError> {
+type ExecHackshError = HackshError & { detail: ErrorDetailOf<"exec"> };
+
+async function rejection(promise: Promise<unknown>): Promise<ExecHackshError> {
   const error = await promise.then(
     () => undefined,
     (caught: unknown) => caught,
   );
-  expect(error).toBeInstanceOf(HackshExecError);
-  return error as HackshExecError;
+  expect(error).toBeInstanceOf(HackshError);
+  expect((error as HackshError).detail.kind).toBe("exec");
+  return error as ExecHackshError;
 }
 
 async function waitForFile(path: string): Promise<string> {
@@ -107,7 +110,6 @@ describe("exec display", () => {
       mode: { interactive: false },
       terminal: new TerminalLock(),
       signal: new AbortController().signal,
-      createError: (message, options) => new HackshExecError(message, options),
       print: async (event) => {
         events.push(event);
         expect(existsSync(marker)).toBe(false);
@@ -204,14 +206,14 @@ describe("exec redaction", () => {
     const error = await rejection(run(command, { printer: recordPrinter(events) }));
     expect(error.message.startsWith("Command failed with exit code 2: ")).toBe(true);
     expect(error.message).not.toContain(secret);
-    expect(error.result.stdout).toContain(secret);
-    expect(error.result.stdout).toContain(longer);
-    expect(JSON.stringify(error.result.command)).not.toContain(secret);
-    expect(error.result.command.cwd).toBe(join(directory, "***"));
-    expect(error.result.command.args).toContain("***");
-    expect(error.result.command.args.join(" ")).not.toContain("***-tail");
+    expect(error.detail.result.stdout).toContain(secret);
+    expect(error.detail.result.stdout).toContain(longer);
+    expect(JSON.stringify(error.detail.result.command)).not.toContain(secret);
+    expect(error.detail.result.command.cwd).toBe(join(directory, "***"));
+    expect(error.detail.result.command.args).toContain("***");
+    expect(error.detail.result.command.args.join(" ")).not.toContain("***-tail");
     expect(JSON.stringify(events)).not.toContain(secret);
-    expect(events[0]).toMatchObject({ type: "exec", command: error.result.command });
+    expect(events[0]).toMatchObject({ type: "exec", command: error.detail.result.command });
   });
 
   it("replaces a spawn error when redact is non-empty and keeps the original when it is empty", async () => {
@@ -229,12 +231,14 @@ describe("exec redaction", () => {
     const error = await rejection(run(command, { printer: recordPrinter(events) }));
     expect(error.message).toContain("ENOENT");
     expect(error.message).not.toContain(secret);
-    expect(error.result).toMatchObject({ reason: "spawn", stdout: "", stderr: "" });
-    expect(JSON.stringify(error.result.command)).not.toContain(secret);
+    expect(error.detail.result).toMatchObject({ reason: "spawn", stdout: "", stderr: "" });
+    expect(JSON.stringify(error.detail.result.command)).not.toContain(secret);
     expect(JSON.stringify(events)).not.toContain(secret);
-    if (error.result.reason !== "spawn") throw new Error("expected a spawn failure");
-    expect(error.cause).toBe(error.result.error);
-    const spawnError = error.result.error as NodeJS.ErrnoException & { spawnargs?: string[] };
+    if (error.detail.result.reason !== "spawn") throw new Error("expected a spawn failure");
+    expect(error.cause).toBe(error.detail.result.error);
+    const spawnError = error.detail.result.error as NodeJS.ErrnoException & {
+      spawnargs?: string[];
+    };
     expect(spawnError.code).toBe("ENOENT");
     expect(spawnError.syscall).not.toContain(secret);
     expect(spawnError.message).not.toContain(secret);
@@ -254,9 +258,9 @@ describe("exec redaction", () => {
         }),
       ),
     );
-    if (kept.result.reason !== "spawn") throw new Error("expected a spawn failure");
-    expect(kept.cause).toBe(kept.result.error);
-    expect(kept.result.error).toMatchObject({ code: "ENOENT" });
+    if (kept.detail.result.reason !== "spawn") throw new Error("expected a spawn failure");
+    expect(kept.cause).toBe(kept.detail.result.error);
+    expect(kept.detail.result.error).toMatchObject({ code: "ENOENT" });
   });
 });
 
@@ -408,7 +412,11 @@ describe("exec terminal use", () => {
       ),
     );
     expect(thrown.message.startsWith("Command requires an interactive terminal: ")).toBe(true);
-    expect(thrown.result).toMatchObject({ reason: "non-interactive", stdout: "", stderr: "" });
+    expect(thrown.detail.result).toMatchObject({
+      reason: "non-interactive",
+      stdout: "",
+      stderr: "",
+    });
   });
 
   it("prefers a non-interactive refusal over an overlapping terminal command", async () => {
@@ -484,8 +492,8 @@ describe("exec terminal use", () => {
         const pid = Number(await waitForFile(pidFile));
         try {
           await expect(prompt.text({ message: "Later" })).rejects.toMatchObject({
-            name: "HackshPromptError",
-            reason: "overlapping",
+            name: "HackshError",
+            detail: { kind: "prompt", reason: "overlapping" },
             message: "A command is using the terminal",
           });
           const second = await exec(node, markerScript(join(directory, "other")), {
@@ -504,7 +512,11 @@ describe("exec terminal use", () => {
           expect(
             thrown.message.startsWith("Command cannot use the terminal while it is in use: "),
           ).toBe(true);
-          expect(thrown.result).toMatchObject({ reason: "overlapping", stdout: "", stderr: "" });
+          expect(thrown.detail.result).toMatchObject({
+            reason: "overlapping",
+            stdout: "",
+            stderr: "",
+          });
           expect(events.filter((event) => event.type === "exec")).toHaveLength(2);
           const beside = await exec(node, script("process.stdout.write('beside-exec')"));
           expect(beside.stdout).toBe("beside-exec");
@@ -606,7 +618,6 @@ describe("exec dry-run display", () => {
       print: () => undefined,
       terminal,
       signal: new AbortController().signal,
-      createError: (message, options) => new HackshExecError(message, options),
     });
     await expect(
       bound(node, markerScript(marker), {

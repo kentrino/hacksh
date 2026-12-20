@@ -1,4 +1,4 @@
-import { HackshPipeError } from "./errors.ts";
+import { HackshError } from "./errors.ts";
 import type { OutputWriter } from "@hacksh/printer";
 
 export interface PipeSinkOptions {
@@ -7,17 +7,17 @@ export interface PipeSinkOptions {
   /** Ends a wait for `'drain'` or for accepted lines with its reason. */
   signal?: AbortSignal;
   /** Called once when the downstream reader goes away. */
-  onDisconnect?: (error: HackshPipeError) => void;
+  onDisconnect?: (error: HackshError) => void;
 }
 
 /** Writes pipe records straight to stdout, bypassing the printer and the terminal lock. */
 export interface PipeSink {
-  /** Write one line. Rejects with `HackshPipeError` when the write fails. */
+  /** Write one line. Rejects with `HackshError` (`detail.kind === "pipe"`) when the write fails. */
   write(line: string): Promise<void>;
   /** Wait until accepted lines are written, then stop listening to stdout if none failed. */
   close(): Promise<void>;
   /** The `disconnected` error once the downstream reader has gone away. */
-  readonly disconnect: HackshPipeError | undefined;
+  readonly disconnect: HackshError | undefined;
 }
 
 type StreamListener = (...args: unknown[]) => void;
@@ -45,18 +45,20 @@ function isBrokenPipe(error: unknown): boolean {
   );
 }
 
-function writeError(cause: unknown): HackshPipeError {
-  return new HackshPipeError("Failed to write a pipe record to standard output", {
-    reason: "write-error",
-    cause,
-  });
+function writeError(cause: unknown): HackshError {
+  return new HackshError(
+    "Failed to write a pipe record to standard output",
+    { kind: "pipe", reason: "write-error" },
+    { cause },
+  );
 }
 
-function disconnected(cause?: unknown): HackshPipeError {
-  return new HackshPipeError("Standard output was closed by the downstream reader", {
-    reason: "disconnected",
-    ...(cause === undefined ? {} : { cause }),
-  });
+function disconnected(cause?: unknown): HackshError {
+  return new HackshError(
+    "Standard output was closed by the downstream reader",
+    { kind: "pipe", reason: "disconnected" },
+    cause === undefined ? undefined : { cause },
+  );
 }
 
 /** A writer without stream events: a write completes when `write` returns. */
@@ -82,8 +84,8 @@ function createWriterSink(stdout: OutputWriter, options: PipeSinkOptions): PipeS
  */
 function createStreamSink(stream: EventOutput, options: PipeSinkOptions): PipeSink {
   const { signal } = options;
-  let failure: HackshPipeError | undefined;
-  let disconnect: HackshPipeError | undefined;
+  let failure: HackshError | undefined;
+  let disconnect: HackshError | undefined;
   let pending = 0;
   let needDrain = false;
   let waiting: (() => void) | undefined;
@@ -92,10 +94,10 @@ function createStreamSink(stream: EventOutput, options: PipeSinkOptions): PipeSi
     waiting = undefined;
     resolve?.();
   };
-  const fail = (error: HackshPipeError): void => {
+  const fail = (error: HackshError): void => {
     if (failure === undefined) {
       failure = error;
-      if (error.reason === "disconnected") {
+      if (error.detail.kind === "pipe" && error.detail.reason === "disconnected") {
         disconnect = error;
         options.onDisconnect?.(error);
       }

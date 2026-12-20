@@ -190,4 +190,110 @@ describe("checkWorkspaceBoundaries", () => {
       ),
     ).toBe(true);
   });
+
+  it("allows parser, runtime, printer, and hacksh to depend on @hacksh/errors", () => {
+    const root = createFixtureWorkspace({
+      "packages/errors/package.json": JSON.stringify({
+        name: "@hacksh/errors",
+        private: true,
+        type: "module",
+        exports: { ".": "./src/index.ts" },
+      }),
+      "packages/errors/src/index.ts": "export class HackshError extends Error {}\n",
+      "packages/parser/package.json": JSON.stringify({
+        name: "@hacksh/parser",
+        private: true,
+        type: "module",
+        exports: { ".": "./src/index.ts" },
+        dependencies: { "@hacksh/errors": "workspace:*" },
+      }),
+      "packages/parser/src/index.ts": 'export { HackshError } from "@hacksh/errors";\n',
+      "packages/printer/package.json": JSON.stringify({
+        name: "@hacksh/printer",
+        private: true,
+        type: "module",
+        exports: { ".": "./src/index.ts" },
+        dependencies: { "@hacksh/errors": "workspace:*" },
+      }),
+      "packages/printer/src/index.ts": 'export { HackshError } from "@hacksh/errors";\n',
+      "packages/runtime/package.json": JSON.stringify({
+        name: "@hacksh/runtime",
+        private: true,
+        type: "module",
+        exports: { ".": "./src/index.ts" },
+        dependencies: { "@hacksh/errors": "workspace:*" },
+      }),
+      "packages/runtime/src/index.ts": 'export { HackshError } from "@hacksh/errors";\n',
+      "packages/hacksh/package.json": JSON.stringify({
+        name: "hacksh",
+        type: "module",
+        exports: { ".": "./dist/index.js" },
+        devDependencies: { "@hacksh/errors": "workspace:*" },
+      }),
+      "packages/hacksh/src/index.ts": 'export { HackshError } from "@hacksh/errors";\n',
+    });
+
+    const violations = checkWorkspaceBoundaries(root);
+    expect(violations, formatViolations(violations, root)).toEqual([]);
+  });
+
+  it("rejects @hacksh/errors reverse dependencies on @hacksh/printer or hacksh", () => {
+    const root = createFixtureWorkspace({
+      "packages/errors/package.json": JSON.stringify({
+        name: "@hacksh/errors",
+        private: true,
+        type: "module",
+        exports: { ".": "./src/index.ts" },
+        dependencies: {
+          "@hacksh/printer": "workspace:*",
+          hacksh: "workspace:*",
+        },
+      }),
+      "packages/errors/src/index.ts": [
+        'import type { Printer } from "@hacksh/printer";',
+        'import { runCommand } from "hacksh";',
+        "export type P = Printer;",
+        "export { runCommand };",
+      ].join("\n"),
+      "packages/printer/package.json": JSON.stringify({
+        name: "@hacksh/printer",
+        private: true,
+        type: "module",
+        exports: { ".": "./src/index.ts" },
+      }),
+      "packages/printer/src/index.ts": "export interface Printer {}\n",
+      "packages/hacksh/package.json": JSON.stringify({
+        name: "hacksh",
+        type: "module",
+        exports: { ".": "./dist/index.js" },
+      }),
+      "packages/hacksh/src/index.ts": "export function runCommand() {}\n",
+    });
+
+    const violations = checkWorkspaceBoundaries(root);
+    expect(
+      violations.some((v) =>
+        v.message.includes(
+          'Package "@hacksh/errors" is not allowed to depend on "@hacksh/printer"',
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      violations.some((v) =>
+        v.message.includes(
+          'Internal package "@hacksh/errors" must not depend on public package "hacksh"',
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      violations.some((v) =>
+        v.message.includes('Package "@hacksh/errors" is not allowed to import "@hacksh/printer"'),
+      ),
+    ).toBe(true);
+    expect(
+      violations.some((v) =>
+        v.message.includes('Package "@hacksh/errors" is not allowed to import "hacksh"'),
+      ),
+    ).toBe(true);
+  });
 });

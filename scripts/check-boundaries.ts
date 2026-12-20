@@ -4,13 +4,20 @@ import { pathToFileURL } from "node:url";
 import { parseSync } from "vite-plus";
 
 export const ALLOWED_INTERNAL_DEPS: Readonly<Record<string, readonly string[]>> = {
+  "@hacksh/errors": [],
   "@hacksh/schema": [],
-  "@hacksh/parser": ["@hacksh/schema"],
+  "@hacksh/parser": ["@hacksh/errors", "@hacksh/schema"],
   "@hacksh/theme": [],
   "@hacksh/ui": ["@hacksh/theme"],
-  "@hacksh/printer": ["@hacksh/theme", "@hacksh/ui"],
-  "@hacksh/runtime": ["@hacksh/printer"],
-  hacksh: ["@hacksh/schema", "@hacksh/parser", "@hacksh/printer", "@hacksh/runtime"],
+  "@hacksh/printer": ["@hacksh/errors", "@hacksh/theme", "@hacksh/ui"],
+  "@hacksh/runtime": ["@hacksh/errors", "@hacksh/printer"],
+  hacksh: [
+    "@hacksh/errors",
+    "@hacksh/schema",
+    "@hacksh/parser",
+    "@hacksh/printer",
+    "@hacksh/runtime",
+  ],
 };
 
 export interface BoundaryViolation {

@@ -2,7 +2,7 @@ import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { defineCommand, HackshError, HackshStdinError, runCommand, runMain } from "./index.ts";
+import { defineCommand, HackshError, runCommand, runMain } from "./index.ts";
 import {
   combinePrinters,
   createFileLogPrinter,
@@ -83,7 +83,8 @@ describe("file and directory log destinations", () => {
     const command = defineCommand({
       name: "command",
       run({ logger, output }) {
-        const error = new HackshStdinError("Invalid input", {
+        const error = new HackshError("Invalid input", {
+          kind: "stdin",
           reason: "invalid-value",
           issues: [{ message: "Invalid item", path: ["items", 0, Symbol("key")], code: "custom" }],
         });

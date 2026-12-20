@@ -1,13 +1,16 @@
+import {
+  HackshError,
+  type NonInteractiveReason,
+  type PromptErrorDetails,
+  type PromptErrorReason,
+  type PromptKind,
+} from "@hacksh/errors";
 import { emitKeypressEvents } from "node:readline";
 import { PassThrough } from "node:stream";
 import type {
   AutocompletePromptState,
   ConfirmPromptState,
-  NonInteractiveReason,
   Printer,
-  PromptErrorDetails,
-  PromptErrorReason,
-  PromptKind,
   PromptState,
   PromptStatus,
   SelectPromptState,
@@ -31,7 +34,7 @@ interface ChoiceOptions<TItem extends SelectOption<string>> {
 export interface SelectOptions<TItem extends SelectOption<string>> extends ChoiceOptions<TItem> {
   /**
    * The choice selected when the prompt opens. It is not a fallback: in a non-interactive
-   * invocation the prompt still rejects with `HackshPromptError` reason `"non-interactive"`.
+   * invocation the prompt still rejects with `HackshError` (`detail.kind === "prompt"`, `reason: "non-interactive"`).
    */
   initialValue?: NoInfer<TItem["value"]>;
 }
@@ -46,7 +49,7 @@ export interface ConfirmOptions {
   message: string;
   /**
    * The answer Enter accepts, `false` when omitted. It is not a fallback: in a non-interactive
-   * invocation the prompt still rejects with `HackshPromptError` reason `"non-interactive"`.
+   * invocation the prompt still rejects with `HackshError` (`detail.kind === "prompt"`, `reason: "non-interactive"`).
    */
   initialValue?: boolean;
 }
@@ -75,15 +78,6 @@ interface Key {
   sequence?: string;
 }
 
-export interface PromptErrorOptions extends ErrorOptions {
-  reason: PromptErrorReason;
-  prompt: PromptErrorDetails;
-  /** Why the terminal is not interactive. Set only when `reason` is "non-interactive". */
-  nonInteractiveReason?: NonInteractiveReason;
-}
-
-export type PromptErrorFactory = (message: string, options: PromptErrorOptions) => Error;
-
 export interface PromptControllerOptions {
   interactive: boolean;
   /** Why the terminal is not interactive, from `TerminalMode`. */
@@ -92,8 +86,6 @@ export interface PromptControllerOptions {
   print(event: Parameters<Printer["print"]>[0]): Promise<void>;
   terminal: TerminalLock;
   signal: AbortSignal;
-  createError?: PromptErrorFactory;
-  isPromptError?: (error: unknown) => boolean;
 }
 
 interface BufferedKeypress {
@@ -130,11 +122,7 @@ type MakePromptError = (
   prompt: PromptErrorDetails,
   message: string,
   cause?: unknown,
-) => Error;
-
-function defaultPromptError(message: string, options: PromptErrorOptions): Error {
-  return new Error(message, options.cause === undefined ? undefined : { cause: options.cause });
-}
+) => HackshError;
 
 function validateMessage(
   kind: PromptKind,
@@ -253,9 +241,6 @@ export class PromptController implements Prompter {
   readonly #bufferedKeys: BufferedKeypress[] = [];
   readonly #terminal: TerminalLock;
   readonly #signal: AbortSignal;
-  readonly #createError: PromptErrorFactory;
-  readonly #isPromptError: ((error: unknown) => boolean) | undefined;
-  readonly #createdErrors = new WeakSet<Error>();
 
   constructor(options: PromptControllerOptions) {
     this.#interactive = options.interactive;
@@ -264,26 +249,24 @@ export class PromptController implements Prompter {
     this.#printEvent = (event) => options.print(event);
     this.#terminal = options.terminal;
     this.#signal = options.signal;
-    this.#createError = options.createError ?? defaultPromptError;
-    this.#isPromptError = options.isPromptError;
-  }
-
-  #createPromptError(message: string, options: PromptErrorOptions): Error {
-    const error = this.#createError(message, options);
-    this.#createdErrors.add(error);
-    return error;
   }
 
   readonly #promptError: MakePromptError = (reason, prompt, message, cause) =>
-    this.#createPromptError(message, {
-      reason,
-      prompt,
-      ...(cause === undefined ? {} : { cause }),
-    });
+    new HackshError(
+      message,
+      {
+        kind: "prompt",
+        reason,
+        prompt,
+        ...(reason === "non-interactive" && this.#nonInteractiveReason !== undefined
+          ? { nonInteractiveReason: this.#nonInteractiveReason }
+          : {}),
+      },
+      cause === undefined ? undefined : { cause },
+    );
 
   #isKnownPromptError(error: unknown): boolean {
-    if (error instanceof Error && this.#createdErrors.has(error)) return true;
-    return this.#isPromptError?.(error) ?? false;
+    return error instanceof HackshError && error.detail.kind === "prompt";
   }
 
   async #print(state: PromptState, prompt: PromptErrorDetails): Promise<void> {
@@ -309,13 +292,10 @@ export class PromptController implements Prompter {
         reason === undefined
           ? "in non-interactive mode"
           : `because ${nonInteractiveMessages[reason]}`;
-      throw this.#createPromptError(
+      throw this.#promptError(
+        "non-interactive",
+        prompt,
         `Cannot request ${prompt.kind} input ${cause}: ${prompt.message}`,
-        {
-          reason: "non-interactive",
-          prompt,
-          ...(reason === undefined ? {} : { nonInteractiveReason: reason }),
-        },
       );
     }
     if (this.#signal.aborted) {

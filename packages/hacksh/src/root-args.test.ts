@@ -1,18 +1,17 @@
 import { describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
 import { z } from "zod";
 import type { CommandDef, RootCommandDef } from "./command.ts";
+import { getUsageCommand, setUsageCommand } from "./errors.ts";
 import {
   defineCommand,
   defineCommandWith,
   describeCommandTree,
   explainCommand,
-  HackshUsageError,
-  HackshValidationError,
+  HackshError,
   renderUsage,
   runCommand,
   runMain,
   summarizeUsage,
-  type HackshError,
   type UsageOptionSummary,
 } from "./index.ts";
 import type { PrintEvent } from "./printer-api.ts";
@@ -128,7 +127,10 @@ describe("root args", () => {
     const both = await runTestCommand(root, ["--repo", "first", "create", "--repo", "second"]);
     expect(both.exitCode).toBe(2);
     expect(both.error).toMatchObject({
-      issues: [{ arg: "--repo", reason: "duplicate-option", option: "repo" }],
+      detail: {
+        kind: "validation",
+        issues: [{ arg: "--repo", reason: "duplicate-option", option: "repo" }],
+      },
     });
     expect(seen).toEqual([{ repo: "before" }, { repo: "after" }]);
     expect(seen[0]).not.toBe(seen[1]);
@@ -174,8 +176,9 @@ describe("root args", () => {
       () => undefined,
       (caught: unknown) => caught,
     );
-    expect(rejected).toBeInstanceOf(HackshValidationError);
-    expect(rejected).toMatchObject({
+    expect(rejected).toBeInstanceOf(HackshError);
+    expect((rejected as HackshError).detail).toMatchObject({
+      kind: "validation",
       route: { commandPath: ["mid", "leaf"] },
       issues: [
         { arg: "--branch", reason: "unexpected-argument" },
@@ -223,8 +226,9 @@ describe("root args", () => {
       () => undefined,
       (caught: unknown) => caught,
     );
-    expect(error).toBeInstanceOf(HackshValidationError);
-    expect(error).toMatchObject({
+    expect(error).toBeInstanceOf(HackshError);
+    expect((error as HackshError).detail).toMatchObject({
+      kind: "validation",
       route: { commandPath: [] },
       issues: [{ arg: "--name", reason: "unexpected-argument" }],
     });
@@ -258,8 +262,9 @@ describe("root args", () => {
       () => undefined,
       (caught: unknown) => caught,
     );
-    expect(duplicate).toBeInstanceOf(HackshValidationError);
-    expect(duplicate).toMatchObject({
+    expect(duplicate).toBeInstanceOf(HackshError);
+    expect((duplicate as HackshError).detail).toMatchObject({
+      kind: "validation",
       route: { commandPath: [] },
       issues: [{ option: "meta", reason: "duplicate-option" }],
     });
@@ -297,9 +302,10 @@ describe("root args", () => {
       () => undefined,
       (caught: unknown) => caught,
     );
-    expect(invalid).toBeInstanceOf(HackshValidationError);
-    expect(invalid).toMatchObject({
-      command: root,
+    expect(invalid).toBeInstanceOf(HackshError);
+    expect(getUsageCommand(invalid as HackshError)).toBe(root);
+    expect((invalid as HackshError).detail).toMatchObject({
+      kind: "validation",
       route: { commandPath: [] },
       issues: [{ arg: "MYCLI_VERBOSE", env: "MYCLI_VERBOSE", reason: "invalid-boolean" }],
     });
@@ -324,12 +330,15 @@ describe("root args", () => {
       () => undefined,
       (caught: unknown) => caught,
     );
-    expect(error).toBeInstanceOf(HackshValidationError);
-    expect(error).toMatchObject({
+    expect(error).toBeInstanceOf(HackshError);
+    expect((error as HackshError).detail).toMatchObject({
+      kind: "validation",
       route: { commandPath: ["mid"] },
       issues: [{ option: "branch" }],
     });
-    expect(error).not.toMatchObject({ route: { commandPath: ["mid", "leaf"] } });
+    expect((error as HackshError).detail).not.toMatchObject({
+      route: { commandPath: ["mid", "leaf"] },
+    });
   });
 
   it("stops root option scanning at --", async () => {
@@ -538,8 +547,8 @@ describe("root args", () => {
     const deploy = defineCommand({
       description: "Deploy",
       args: z.object({ env: z.string().default("staging") }),
-      run(ctx) {
-        throw new HackshUsageError("pick a target", { command: ctx.command });
+      run() {
+        throw new HackshError("pick a target", { kind: "usage" });
       },
     });
     const demo = defineCommand({
@@ -550,9 +559,11 @@ describe("root args", () => {
     const routed = { commandPath: ["deploy"] } as const;
     const result = await runTestCommand(demo, ["deploy"]);
     expect(result.exitCode).toBe(2);
-    expect(result.error).toMatchObject({
-      message: "pick a target",
-      command: deploy,
+    expect(result.error).toBeInstanceOf(HackshError);
+    expect(result.error?.message).toBe("pick a target");
+    expect(getUsageCommand(result.error!)).toBe(deploy);
+    expect(result.error?.detail).toMatchObject({
+      kind: "usage",
       route: { commandPath: ["deploy"] },
     });
     expect(result.events).toContainEqual({
@@ -565,7 +576,7 @@ describe("root args", () => {
 
   it("does not replace a usage error for another command or an explicit path", async () => {
     const other = defineCommand({ name: "other", description: "Other" });
-    const foreignError = new HackshUsageError("use other", { command: other });
+    const foreignError = setUsageCommand(new HackshError("use other", { kind: "usage" }), other);
     const foreign = defineCommand({
       run() {
         throw foreignError;
@@ -573,7 +584,10 @@ describe("root args", () => {
     });
     const explicit = defineCommand({
       run(ctx) {
-        throw new HackshUsageError("stay here", { command: ctx.command, commandPath: [] });
+        throw setUsageCommand(
+          new HackshError("stay here", { kind: "usage", route: { commandPath: [] } }),
+          ctx.command,
+        );
       },
     });
     const demo = defineCommand({
@@ -585,8 +599,10 @@ describe("root args", () => {
     const foreignResult = await runTestCommand(demo, ["foreign"]);
     expect(foreignResult.exitCode).toBe(2);
     expect(foreignResult.error).toBe(foreignError);
-    expect(foreignError.command).toBe(other);
-    expect(foreignError.route).toBeUndefined();
+    expect(getUsageCommand(foreignError)).toBe(other);
+    expect(
+      foreignError.detail.kind === "usage" ? foreignError.detail.route : undefined,
+    ).toBeUndefined();
     expect(foreignResult.events).toContainEqual({
       type: "usage",
       stream: "stderr",
@@ -595,7 +611,10 @@ describe("root args", () => {
     });
 
     const explicitResult = await runTestCommand(demo, ["explicit"]);
-    expect(explicitResult.error).toMatchObject({ route: { commandPath: [] } });
+    expect(explicitResult.error?.detail).toMatchObject({
+      kind: "usage",
+      route: { commandPath: [] },
+    });
     expect(explicitResult.events).toContainEqual({
       type: "usage",
       stream: "stderr",
@@ -612,13 +631,16 @@ describe("root args", () => {
     const child = defineCommand({
       description: "Child",
       run() {
-        throw new HackshUsageError("see deploy", { commandPath: ["deploy"] });
+        throw new HackshError("see deploy", { kind: "usage", route: { commandPath: ["deploy"] } });
       },
     });
     const rootCommand = defineCommand({
       description: "Child",
       run() {
-        throw new HackshUsageError("see root", { commandPath: [], token: "original" });
+        throw new HackshError("see root", {
+          kind: "usage",
+          route: { commandPath: [], token: "original" },
+        });
       },
     });
     const demo = defineCommand({
@@ -629,10 +651,10 @@ describe("root args", () => {
 
     const sibling = await runTestCommand(demo, ["child"]);
     expect(sibling.exitCode).toBe(2);
-    expect(sibling.error).toBeInstanceOf(HackshUsageError);
-    if (!(sibling.error instanceof HackshUsageError)) return;
-    expect(sibling.error.command).toBeUndefined();
-    expect(sibling.error.route).toEqual({ commandPath: ["deploy"] });
+    expect(sibling.error).toBeInstanceOf(HackshError);
+    if (!(sibling.error instanceof HackshError) || sibling.error.detail.kind !== "usage") return;
+    expect(getUsageCommand(sibling.error)).toBeUndefined();
+    expect(sibling.error.detail.route).toEqual({ commandPath: ["deploy"] });
     expect(sibling.events).toContainEqual(
       expect.objectContaining({
         type: "error",
@@ -654,10 +676,11 @@ describe("root args", () => {
     );
 
     const rootUsage = await runTestCommand(demo, ["root"]);
-    expect(rootUsage.error).toBeInstanceOf(HackshUsageError);
-    if (!(rootUsage.error instanceof HackshUsageError)) return;
-    expect(rootUsage.error.command).toBeUndefined();
-    expect(rootUsage.error.route).toEqual({ commandPath: [], token: "original" });
+    expect(rootUsage.error).toBeInstanceOf(HackshError);
+    if (!(rootUsage.error instanceof HackshError) || rootUsage.error.detail.kind !== "usage")
+      return;
+    expect(getUsageCommand(rootUsage.error)).toBeUndefined();
+    expect(rootUsage.error.detail.route).toEqual({ commandPath: [], token: "original" });
     const atRoot = { commandPath: [] } as const;
     expect(rootUsage.events).toContainEqual({
       type: "usage",
@@ -970,8 +993,9 @@ describe("root args", () => {
       () => undefined,
       (caught: unknown) => caught,
     );
-    expect(rejected).toBeInstanceOf(HackshValidationError);
-    expect(rejected).toMatchObject({
+    expect(rejected).toBeInstanceOf(HackshError);
+    expect((rejected as HackshError).detail).toMatchObject({
+      kind: "validation",
       route: { commandPath: ["create"] },
       issues: [{ arg: "-q", reason: "unexpected-argument" }],
     });

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { defineCommand, HackshError, HackshExitError, runMain } from "../index.ts";
+import { defineCommand, HackshError, runMain } from "../index.ts";
 
 const command = defineCommand({
   name: "exit-fixture",
@@ -15,7 +15,9 @@ const command = defineCommand({
     if (args.deferredOutput) {
       setTimeout(() => console.log("completed"), 10);
     }
-    if (args.throwExitCode !== undefined) throw new HackshExitError(args.throwExitCode);
+    if (args.throwExitCode !== undefined) {
+      throw new HackshError("", { kind: "exit", exitCode: args.throwExitCode });
+    }
     console.log(String(args.count));
     return args.exitCode;
   },

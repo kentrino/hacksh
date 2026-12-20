@@ -1,20 +1,46 @@
+import type {
+  ConfigErrorReason,
+  ConfigScope,
+  ConfigValueOrigin,
+  ExecCommand,
+  ExecFailureReason,
+  HackshErrorSummary,
+  HackshErrorSummaryKind,
+  NonInteractiveReason,
+  PipeErrorReason,
+  PromptErrorDetails,
+  PromptErrorReason,
+  PromptKind,
+  StdinErrorReason,
+  StdinIssueSummary,
+  UsageErrorReason,
+  UsageErrorRoute,
+  ValidationIssueReason,
+  ValidationIssueSummary,
+} from "@hacksh/errors";
+
+export type {
+  ConfigErrorReason,
+  ConfigScope,
+  ConfigValueOrigin,
+  ExecCommand,
+  ExecFailureReason,
+  HackshErrorSummary,
+  HackshErrorSummaryKind as HackshErrorKind,
+  NonInteractiveReason,
+  PipeErrorReason,
+  PromptErrorDetails,
+  PromptErrorReason,
+  PromptKind,
+  StdinErrorReason,
+  StdinIssueSummary,
+  UsageErrorReason,
+  UsageErrorRoute,
+  ValidationIssueReason,
+  ValidationIssueSummary,
+};
+
 export type PrintStream = "stdout" | "stderr";
-
-export interface ExecCommand {
-  file: string;
-  args: readonly string[];
-  cwd: string | undefined;
-}
-
-export type ExecFailureReason =
-  | "exit-code"
-  | "signal"
-  | "spawn"
-  | "timeout"
-  | "aborted"
-  | "output-limit"
-  | "non-interactive"
-  | "overlapping";
 
 export type LogLevel = "trace" | "debug" | "info" | "warning" | "error" | "fatal";
 
@@ -103,170 +129,10 @@ export interface UsageSummary {
   builtins: readonly UsageBuiltinFlagSummary[];
 }
 
-export type ConfigScope = "project" | "user";
-
-/** Config file and key that supplied an option value. */
-export interface ConfigValueOrigin {
-  readonly scope: ConfigScope;
-  readonly file: string;
-  readonly keyPath: readonly string[];
-}
-
-export type UsageErrorReason =
-  | "unknown-command"
-  | "missing-command"
-  | "invalid-arguments"
-  | "invalid-environment";
-
-/**
- * Where a usage failure happened.
- * hacksh sets these fields. They do not include the command object.
- */
-export interface UsageErrorRoute {
-  commandPath: readonly string[];
-  /** Unknown command token. Set for `unknown-command` only. */
-  token?: string;
-  /** Visible subcommand keys. Hidden commands are omitted. */
-  candidates?: readonly string[];
-}
-
-export type ValidationIssueReason =
-  | "missing-value"
-  | "unexpected-value"
-  | "invalid-boolean"
-  | "unexpected-argument"
-  | "missing-argument"
-  | "invalid-value"
-  | "invalid-json"
-  | "duplicate-option";
-
-/** One validation failure, without schema-library-specific details. */
-export interface ValidationIssueSummary {
-  /** Human-readable label. Use the structured fields to identify the target and origin. */
-  readonly arg: string;
-  readonly message: string;
-  readonly reason: ValidationIssueReason;
-  /** Kebab-case option name. Matches `options[].name` from `summarizeUsage`. */
-  readonly option?: string;
-  /** 1-based position of the argument slot in `summarizeUsage().arguments`. */
-  readonly positional?: number;
-  /** Environment variable that supplied the value. */
-  readonly env?: string;
-  /** Config file and key that supplied the value. */
-  readonly config?: ConfigValueOrigin;
-  /** 1-based index of the invalid element in a repeated option. */
-  readonly index?: number;
-}
-
-export type ConfigErrorReason = "read" | "parse" | "invalid-shape";
-
-export type PromptKind = "select" | "autocomplete" | "confirm" | "text";
-
-export type PromptErrorReason =
-  | "non-interactive"
-  | "cancelled"
-  | "aborted"
-  | "eof"
-  | "overlapping"
-  | "invalid-options"
-  | "input-error"
-  | "printer-error";
-
-export interface PromptErrorDetails {
-  kind: PromptKind;
-  message: string;
-  choices?: readonly string[];
-}
-
-export type StdinErrorReason =
-  | "tty"
-  | "empty"
-  | "invalid-json"
-  | "invalid-value"
-  | "consumed"
-  | "overlapping"
-  | "aborted"
-  | "input-error";
-
-export interface StdinIssueSummary {
-  readonly message: string;
-  readonly path?: readonly (string | number)[];
-  readonly code?: string;
-}
-
-export type HackshErrorKind =
-  | "error"
-  | "config"
-  | "exec"
-  | "exit"
-  | "prompt"
-  | "stdin"
-  | "usage"
-  | "validation"
-  | "thrown"
-  | "unexpected";
-
-interface ErrorSummaryBase {
-  name: string;
-  message: string;
-  stack?: string;
-  cause?: unknown;
-  properties?: Readonly<Record<string, unknown>>;
-}
-
-/**
- * Schema-free description of a thrown value. Narrow on `kind` to read the fields of each error class.
- * The same property names on any other error, including a `cause`, stay in `properties`.
- */
-export type HackshErrorSummary<TValidationIssue = ValidationIssueSummary> =
-  | (ErrorSummaryBase & { readonly kind: "error" })
-  | (ErrorSummaryBase & {
-      readonly kind: "usage";
-      reason?: UsageErrorReason | (string & {});
-      readonly route?: UsageErrorRoute;
-    })
-  | (ErrorSummaryBase & {
-      readonly kind: "validation";
-      reason: "invalid-arguments";
-      readonly route?: UsageErrorRoute;
-      readonly issues: readonly TValidationIssue[];
-    })
-  | (ErrorSummaryBase & {
-      readonly kind: "config";
-      reason: ConfigErrorReason;
-      /** Config file path. */
-      file: string;
-      /** 1-based line, when the failure names a line. */
-      line?: number;
-      /** 1-based column, when the failure names a column. */
-      column?: number;
-    })
-  | (ErrorSummaryBase & {
-      readonly kind: "prompt";
-      reason: PromptErrorReason;
-      prompt: PromptErrorDetails;
-      /** Present only when `reason` is "non-interactive" and the cause is known. */
-      nonInteractiveReason?: NonInteractiveReason;
-    })
-  | (ErrorSummaryBase & {
-      readonly kind: "stdin";
-      reason: StdinErrorReason;
-      /** 1-based line, when the failure names a line. */
-      line?: number;
-      readonly issues?: readonly StdinIssueSummary[];
-    })
-  | (ErrorSummaryBase & { readonly kind: "exec"; reason: ExecFailureReason })
-  | (ErrorSummaryBase & { readonly kind: "exit"; exitCode: number })
-  | (ErrorSummaryBase & { readonly kind: "thrown"; value: unknown })
-  | (ErrorSummaryBase & { readonly kind: "unexpected" });
-
 export interface StreamColors {
   stdout: boolean;
   stderr: boolean;
 }
-
-/** Why prompts cannot run: the first of `CI` set, stdin not a TTY, stderr not a TTY. */
-export type NonInteractiveReason = "ci" | "stdin-not-tty" | "stderr-not-tty";
 
 export interface TerminalMode {
   readonly interactive: boolean;

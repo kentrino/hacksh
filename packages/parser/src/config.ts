@@ -1,7 +1,8 @@
+import type { ConfigScope } from "@hacksh/errors";
 import { kebabCase, optionConfigKey, POSITIONALS_KEY, schemaShape } from "@hacksh/schema";
 import type { AnyCommandSpec } from "./command.ts";
 
-export type ConfigScope = "project" | "user";
+export type { ConfigScope };
 
 export interface ConfigLayer {
   readonly scope: ConfigScope;

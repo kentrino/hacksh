@@ -1,6 +1,6 @@
 import { safeParseAsync } from "zod/v4/core";
 import type { BaseCommandContext } from "./command.ts";
-import { HackshExecError, HackshPipeError, issuesFromZod } from "./errors.ts";
+import { HackshError, issuesFromZod } from "./errors.ts";
 import type { PipeContract, PipeEnd, readPipeRun } from "./pipe.ts";
 import { createPipeSink, type PipeSink } from "./pipe-sink.ts";
 import type { OutputWriter } from "@hacksh/printer";
@@ -45,22 +45,24 @@ function createEmitter(end: PipeEnd, sink: PipeSink): Emitter {
   const deliver = async (value: unknown): Promise<void> => {
     if (sink.disconnect !== undefined) throw sink.disconnect;
     if (end.framing === "json" && claimed) {
-      throw new HackshPipeError("A json pipe output can be emitted only once", {
+      throw new HackshError("A json pipe output can be emitted only once", {
+        kind: "pipe",
         reason: "duplicate",
       });
     }
     const parsed = await safeParseAsync(end.schema, value);
     if (!parsed.success) {
-      throw new HackshPipeError("Emitted value does not match the output schema", {
+      throw new HackshError("Emitted value does not match the output schema", {
+        kind: "pipe",
         reason: "invalid-value",
         issues: issuesFromZod(parsed.error.issues),
       });
     }
     const serialized = stringifyStrictJson(parsed.data);
     if (!serialized.ok) {
-      throw new HackshPipeError(
+      throw new HackshError(
         `Emitted value is not JSON-serializable at ${formatPath(serialized.path)}: ${serialized.message}`,
-        { reason: "not-serializable" },
+        { kind: "pipe", reason: "not-serializable" },
       );
     }
     claimed = true;
@@ -72,7 +74,10 @@ function createEmitter(end: PipeEnd, sink: PipeSink): Emitter {
     emit(value) {
       if (closed) {
         return Promise.reject(
-          new HackshPipeError("Cannot emit after the command finished", { reason: "closed" }),
+          new HackshError("Cannot emit after the command finished", {
+            kind: "pipe",
+            reason: "closed",
+          }),
         );
       }
       const task = tail
@@ -108,11 +113,19 @@ function createEmitter(end: PipeEnd, sink: PipeSink): Emitter {
 }
 
 /** Whether `error` came from the disconnection: a rejected emit or an interruption by it. */
-function causedBy(error: unknown, disconnect: HackshPipeError): boolean {
-  if (error instanceof HackshExecError) return error.result.reason === "aborted";
+function causedBy(error: unknown, disconnect: HackshError): boolean {
+  if (error instanceof HackshError && error.detail.kind === "exec") {
+    return error.detail.result.reason === "aborted";
+  }
   for (let current = error, depth = 0; depth < 8; depth += 1) {
     if (current === disconnect) return true;
-    if (current instanceof HackshPipeError && current.reason === "disconnected") return true;
+    if (
+      current instanceof HackshError &&
+      current.detail.kind === "pipe" &&
+      current.detail.reason === "disconnected"
+    ) {
+      return true;
+    }
     if (typeof current !== "object" || current === null) return false;
     current = (current as { cause?: unknown }).cause;
   }
@@ -181,7 +194,8 @@ export async function runPipeCommand(invocation: PipeInvocation): Promise<unknow
   if (settled.failed) throw interrupted(settled.failure);
   const output = contract.output!;
   if (output.framing === "json" && !output.empty && settled.delivered === 0) {
-    throw new HackshPipeError("The command finished without emitting its json output", {
+    throw new HackshError("The command finished without emitting its json output", {
+      kind: "pipe",
       reason: "missing",
     });
   }

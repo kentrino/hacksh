@@ -8,11 +8,10 @@ import {
   definePipeCommandWith,
   describeCommandTree,
   HackshError,
-  HackshPipeError,
-  HackshStdinError,
   pipe,
   runCommand,
   type CommandDef,
+  type ErrorDetailOf,
   type ExecResult,
   type NamedCommandDef,
   type PipeCommandContext,
@@ -63,9 +62,10 @@ function untouchableStdin(): TerminalInput & { touched: boolean } {
   return stream;
 }
 
-function pipeError(error: unknown): HackshPipeError {
-  expect(error).toBeInstanceOf(HackshPipeError);
-  return error as HackshPipeError;
+function pipeError(error: unknown): HackshError & { detail: ErrorDetailOf<"pipe"> } {
+  expect(error).toBeInstanceOf(HackshError);
+  expect((error as HackshError).detail.kind).toBe("pipe");
+  return error as HackshError & { detail: ErrorDetailOf<"pipe"> };
 }
 
 describe("pipe descriptors", () => {
@@ -346,8 +346,8 @@ describe("pipe command execution", () => {
     });
     const result = await runTestCommand(command, [], { stdin: '{"tool":1}' });
     expect(result.exitCode).toBe(1);
-    expect(result.error).toBeInstanceOf(HackshStdinError);
-    expect(result.error).toMatchObject({ reason: "invalid-value" });
+    expect(result.error).toBeInstanceOf(HackshError);
+    expect(result.error?.detail).toMatchObject({ kind: "stdin", reason: "invalid-value" });
     expect(called).toBe(false);
   });
 
@@ -362,8 +362,8 @@ describe("pipe command execution", () => {
     const result = await runTestCommand(command, [], {
       stdin: '{"name":"a","version":"1"}\n{"name":2}\n',
     });
-    expect(result.error).toBeInstanceOf(HackshStdinError);
-    expect(result.error).toMatchObject({ reason: "invalid-value", line: 2 });
+    expect(result.error).toBeInstanceOf(HackshError);
+    expect(result.error?.detail).toMatchObject({ kind: "stdin", reason: "invalid-value", line: 2 });
   });
 
   it("rejects an emitted value that fails the schema and keeps it off stdout", async () => {
@@ -384,8 +384,8 @@ describe("pipe command execution", () => {
     const stdout = capturedStdout();
     const result = await runTestCommand(command, [], { stdout });
     const error = pipeError(caught);
-    expect(error.reason).toBe("invalid-value");
-    expect(error.issues?.map(({ path }) => path)).toEqual([["name"], ["version"]]);
+    expect(error.detail.reason).toBe("invalid-value");
+    expect(error.detail.issues?.map(({ path }) => path)).toEqual([["name"], ["version"]]);
     expect(result).toMatchObject({ exitCode: 1, error: caught });
     expect(result.records).toEqual([{ name: "ok", version: "1" }]);
     expect(stdout.written).toEqual(['{"name":"ok","version":"1"}\n']);
@@ -401,7 +401,7 @@ describe("pipe command execution", () => {
     });
     const stdout = capturedStdout();
     const result = await runTestCommand(command, [], { stdout });
-    expect(pipeError(result.error).reason).toBe("not-serializable");
+    expect(pipeError(result.error).detail.reason).toBe("not-serializable");
     expect(result.error?.message).toContain("`at`");
     expect(result.records).toEqual([]);
     expect(stdout.written).toEqual([]);
@@ -432,7 +432,7 @@ describe("pipe command execution", () => {
     });
     const stdout = capturedStdout();
     const result = await runTestCommand(command, [], { stdout });
-    expect(pipeError(result.error).reason).toBe("duplicate");
+    expect(pipeError(result.error).detail.reason).toBe("duplicate");
     expect(result.records).toEqual([{ decision: "allow" }]);
     expect(stdout.written).toEqual(['{"decision":"allow"}\n']);
   });
@@ -445,8 +445,8 @@ describe("pipe command execution", () => {
       async run({ emit }) {
         await Promise.all([
           emit({ decision: "allow" }).then(() => outcomes.push("first")),
-          emit({ decision: "block" }).catch((error: HackshPipeError) =>
-            outcomes.push(error.reason),
+          emit({ decision: "block" }).catch((error: unknown) =>
+            outcomes.push(pipeError(error).detail.reason),
           ),
         ]);
       },
@@ -454,13 +454,13 @@ describe("pipe command execution", () => {
     const result = await runTestCommand(command, []);
     expect(outcomes).toEqual(["first", "duplicate"]);
     expect(result.records).toEqual([{ decision: "allow" }]);
-    expect(pipeError(result.error).reason).toBe("duplicate");
+    expect(pipeError(result.error).detail.reason).toBe("duplicate");
   });
 
   it("fails a successful exit without the json value unless empty is allowed", async () => {
     const missing = definePipeCommand({ name: "emit", output: pipe.json(HookResponse), run() {} });
     const result = await runTestCommand(missing, []);
-    expect(pipeError(result.error).reason).toBe("missing");
+    expect(pipeError(result.error).detail.reason).toBe("missing");
     expect(result).toMatchObject({ exitCode: 1, records: [] });
 
     const empty = definePipeCommand({
@@ -496,7 +496,7 @@ describe("pipe command execution", () => {
       },
     });
     const result = await runTestCommand(command, []);
-    expect(pipeError(result.error).reason).toBe("invalid-value");
+    expect(pipeError(result.error).detail.reason).toBe("invalid-value");
     expect(result.exitCode).toBe(1);
   });
 
@@ -516,7 +516,7 @@ describe("pipe command execution", () => {
       () => undefined,
       (caught: unknown) => caught,
     );
-    expect(pipeError(error).reason).toBe("closed");
+    expect(pipeError(error).detail.reason).toBe("closed");
   });
 
   it("reports a stdout write that throws as write-error and leaves it out of records", async () => {
@@ -539,7 +539,7 @@ describe("pipe command execution", () => {
     });
     const result = await runTestCommand(command, [], { stdout });
     const error = pipeError(result.error);
-    expect(error.reason).toBe("write-error");
+    expect(error.detail.reason).toBe("write-error");
     expect(error.cause).toBe(cause);
     expect(result.records).toEqual([{ name: "a", version: "1" }]);
   });
@@ -723,16 +723,18 @@ describe("pipe output streams", () => {
         throw outcome.rejections[0];
       },
     });
-    const result = await runTestCommand(command, [], { stdout });
+    const onError = vi.fn();
+    const result = await runTestCommand(command, [], { stdout, onError });
     expect(result.exitCode).toBe(0);
     expect(result.error).toBeUndefined();
     expect(result.events.filter((event) => event.type === "error")).toEqual([]);
+    expect(onError).not.toHaveBeenCalled();
     expect(outcome!.rejections).toHaveLength(3);
     for (const rejection of outcome!.rejections) {
-      expect(pipeError(rejection).reason).toBe("disconnected");
+      expect(pipeError(rejection).detail.reason).toBe("disconnected");
     }
     expect(observed!.aborted).toBe(true);
-    expect(pipeError(observed!.reason).reason).toBe("disconnected");
+    expect(pipeError(observed!.reason).detail.reason).toBe("disconnected");
     expect(result.records).toHaveLength(outcome!.delivered);
   });
 
@@ -755,7 +757,7 @@ describe("pipe output streams", () => {
         ...(exitCodes === undefined ? {} : { exitCodes }),
       });
       expect(result.exitCode).toBe(exitCodes?.pipe ?? 1);
-      expect(pipeError(result.error).reason).toBe("disconnected");
+      expect(pipeError(result.error).detail.reason).toBe("disconnected");
       expect(result.events.filter((event) => event.type === "error")).toEqual([]);
     }
     expect(onError).not.toHaveBeenCalled();
@@ -790,6 +792,15 @@ describe("pipe output streams", () => {
     expect(result.exitCode).toBe(1);
     expect(result.error?.message).toBe("downstream gone");
     expect(result.events.some((event) => event.type === "error")).toBe(true);
+
+    const onError = vi.fn();
+    const withOnError = await runTestCommand(command, [], {
+      stdout: failingStdout(brokenPipeError),
+      onError,
+    });
+    expect(withOnError.exitCode).toBe(1);
+    expect(withOnError.error?.message).toBe("downstream gone");
+    expect(onError).toHaveBeenCalledExactlyOnceWith(withOnError.error);
   });
 
   it("reports other stream errors as write-error", async () => {
@@ -804,7 +815,7 @@ describe("pipe output streams", () => {
     const result = await runTestCommand(command, [], { stdout: failingStdout(() => cause) });
     expect(result.exitCode).toBe(1);
     const error = pipeError(result.error);
-    expect(error.reason).toBe("write-error");
+    expect(error.detail.reason).toBe("write-error");
     expect(error.cause).toBe(cause);
     expect(result.events.some((event) => event.type === "error")).toBe(true);
   });

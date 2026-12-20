@@ -1,3 +1,4 @@
+import { HackshError } from "@hacksh/errors";
 import { PassThrough } from "node:stream";
 import type { PrintEvent, TerminalInput } from "@hacksh/printer";
 import { describe, expect, it } from "vite-plus/test";
@@ -9,25 +10,7 @@ import {
   PromptController,
   TerminalLock,
   terminalInUseMessage,
-  type PromptErrorOptions,
-  type StdinErrorOptions,
 } from "./index.ts";
-
-class CustomStdinError extends Error {
-  readonly options: StdinErrorOptions;
-  constructor(message: string, options: StdinErrorOptions) {
-    super(message, options);
-    this.options = options;
-  }
-}
-
-class CustomPromptError extends Error {
-  readonly options: PromptErrorOptions;
-  constructor(message: string, options: PromptErrorOptions) {
-    super(message, options);
-    this.options = options;
-  }
-}
 
 function makeInput(text: string, isTTY = false): TerminalInput {
   const stream = new PassThrough();
@@ -93,26 +76,25 @@ describe("@hacksh/runtime", () => {
     ]);
   });
 
-  it("reads stdin and throws custom errors from createStdin", async () => {
+  it("reads stdin and throws HackshError with stdin detail from createStdin", async () => {
     const terminal = new TerminalLock();
     const signal = new AbortController().signal;
-    const stdin = createStdin(makeInput('{"count": "bad"}'), terminal, signal, {
-      createError: (message, options) => new CustomStdinError(message, options),
-    });
+    const stdin = createStdin(makeInput('{"count": "bad"}'), terminal, signal);
 
     const error = await stdin
       .readJson(z.object({ count: z.number() }))
       .catch((caught: unknown) => caught);
 
-    expect(error).toBeInstanceOf(CustomStdinError);
-    expect((error as CustomStdinError).options).toMatchObject({
+    expect(error).toBeInstanceOf(HackshError);
+    expect((error as HackshError).detail).toMatchObject({
+      kind: "stdin",
       reason: "invalid-value",
       issues: [expect.objectContaining({ path: ["count"] })],
     });
     expect(terminal.owner).toBeUndefined();
   });
 
-  it("creates custom prompt errors and avoids double-wrapping controller errors", async () => {
+  it("throws HackshError with prompt detail and avoids double-wrapping controller errors", async () => {
     const terminal = new TerminalLock();
     const input = Object.assign(new PassThrough(), { isTTY: true });
     const prompt = new PromptController({
@@ -122,13 +104,13 @@ describe("@hacksh/runtime", () => {
       terminal,
       signal: new AbortController().signal,
       print: async () => undefined,
-      createError: (message, options) => new CustomPromptError(message, options),
     });
 
     const error = await prompt.confirm({ message: "Continue?" }).catch((caught: unknown) => caught);
 
-    expect(error).toBeInstanceOf(CustomPromptError);
-    expect((error as CustomPromptError).options).toMatchObject({
+    expect(error).toBeInstanceOf(HackshError);
+    expect((error as HackshError).detail).toMatchObject({
+      kind: "prompt",
       reason: "non-interactive",
       nonInteractiveReason: "ci",
       prompt: { kind: "confirm", message: "Continue?" },

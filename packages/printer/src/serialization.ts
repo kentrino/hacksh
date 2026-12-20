@@ -1,10 +1,6 @@
+import { summarizeError } from "@hacksh/errors";
 import { stripVTControlCharacters } from "node:util";
 import type { ExecCommand } from "./printer.ts";
-
-export interface NormalizeJsonOptions {
-  /** Custom Error summarizer (e.g. for class-specific fields). Defaults to a plain Error summary. */
-  readonly summarizeError?: (error: Error) => unknown;
-}
 
 function formatArgument(value: string): string {
   return value === "" || /[\s"'\\$`;|&<>*?()[\]{}~#!]/.test(value) ? JSON.stringify(value) : value;
@@ -30,59 +26,9 @@ function normalizedKeys(value: object): string[] | undefined {
   }
 }
 
-function defaultSummarizeError(error: Error): Record<string, unknown> {
-  let name = "Error";
+function normalizeProperty(value: object, key: PropertyKey, ancestors: Set<object>): unknown {
   try {
-    name = safeString(Reflect.get(error, "name"), "Error");
-  } catch {
-    name = "Error";
-  }
-  let message = "[Unserializable error message]";
-  try {
-    message = safeString(Reflect.get(error, "message"), "[Unserializable error message]");
-  } catch {
-    message = "[Unserializable error message]";
-  }
-  const summary: Record<string, unknown> = { kind: "error", name, message };
-  try {
-    const stack = Reflect.get(error, "stack");
-    if (typeof stack === "string") summary.stack = stack;
-  } catch {
-    // Ignore unreadable stack getters.
-  }
-  try {
-    const cause = Reflect.get(error, "cause");
-    if (cause !== undefined) summary.cause = cause;
-  } catch {
-    // Ignore unreadable cause getters.
-  }
-  const reserved = new Set(["name", "message", "stack", "cause"]);
-  const keys = normalizedKeys(error);
-  if (keys) {
-    const properties: Record<string, unknown> = {};
-    for (const key of keys) {
-      if (reserved.has(key)) continue;
-      try {
-        properties[key] = Reflect.get(error, key);
-      } catch {
-        properties[key] = "[Unserializable]";
-      }
-    }
-    if (Object.keys(properties).length > 0) summary.properties = properties;
-  }
-  return summary;
-}
-
-type ErrorSummarizer = (error: Error) => unknown;
-
-function normalizeProperty(
-  value: object,
-  key: PropertyKey,
-  ancestors: Set<object>,
-  summarize: ErrorSummarizer,
-): unknown {
-  try {
-    return normalizeJsonValue(Reflect.get(value, key), ancestors, summarize);
+    return normalizeJsonValue(Reflect.get(value, key), ancestors);
   } catch {
     return "[Unserializable]";
   }
@@ -90,11 +36,7 @@ function normalizeProperty(
 
 const noToJson = Symbol("noToJson");
 
-function normalizedToJson(
-  value: object,
-  ancestors: Set<object>,
-  summarize: ErrorSummarizer,
-): unknown {
+function normalizedToJson(value: object, ancestors: Set<object>): unknown {
   let toJSON: unknown;
   try {
     toJSON = Reflect.get(value, "toJSON");
@@ -104,7 +46,7 @@ function normalizedToJson(
   if (typeof toJSON !== "function") return noToJson;
   try {
     const result = Reflect.apply(toJSON, value, []);
-    return result === value ? noToJson : normalizeJsonValue(result, ancestors, summarize);
+    return result === value ? noToJson : normalizeJsonValue(result, ancestors);
   } catch {
     return noToJson;
   }
@@ -118,11 +60,7 @@ function isArrayBufferView(value: object): value is ArrayBufferView {
   }
 }
 
-function normalizeJsonValue(
-  value: unknown,
-  ancestors: Set<object>,
-  summarize: ErrorSummarizer,
-): unknown {
+function normalizeJsonValue(value: unknown, ancestors: Set<object>): unknown {
   switch (typeof value) {
     case "string":
       return stripVTControlCharacters(value);
@@ -145,9 +83,9 @@ function normalizeJsonValue(
   if (ancestors.has(value)) return "[Circular]";
 
   const nextAncestors = new Set(ancestors).add(value);
-  if (value instanceof Error) return normalizeJsonValue(summarize(value), nextAncestors, summarize);
+  if (value instanceof Error) return normalizeJsonValue(summarizeError(value), nextAncestors);
 
-  const jsonValue = normalizedToJson(value, nextAncestors, summarize);
+  const jsonValue = normalizedToJson(value, nextAncestors);
   if (jsonValue !== noToJson) return jsonValue;
 
   if (isArrayBufferView(value)) {
@@ -156,7 +94,7 @@ function normalizeJsonValue(
     }
     try {
       return Array.from(value as unknown as Iterable<unknown>, (item) =>
-        normalizeJsonValue(item, nextAncestors, summarize),
+        normalizeJsonValue(item, nextAncestors),
       );
     } catch {
       return "[Unserializable]";
@@ -165,14 +103,14 @@ function normalizeJsonValue(
   if (value instanceof ArrayBuffer) return Array.from(new Uint8Array(value));
   if (Array.isArray(value)) {
     return Array.from({ length: value.length }, (_, index) =>
-      normalizeProperty(value, index, nextAncestors, summarize),
+      normalizeProperty(value, index, nextAncestors),
     );
   }
   if (value instanceof Map) {
     try {
       return [...value].map(([key, item]) => [
-        normalizeJsonValue(key, nextAncestors, summarize),
-        normalizeJsonValue(item, nextAncestors, summarize),
+        normalizeJsonValue(key, nextAncestors),
+        normalizeJsonValue(item, nextAncestors),
       ]);
     } catch {
       return "[Unserializable]";
@@ -180,7 +118,7 @@ function normalizeJsonValue(
   }
   if (value instanceof Set) {
     try {
-      return [...value].map((item) => normalizeJsonValue(item, nextAncestors, summarize));
+      return [...value].map((item) => normalizeJsonValue(item, nextAncestors));
     } catch {
       return "[Unserializable]";
     }
@@ -190,16 +128,12 @@ function normalizeJsonValue(
   if (!keys) return safeString(value);
   const result: Record<string, unknown> = {};
   for (const key of keys) {
-    result[stripVTControlCharacters(key)] = normalizeProperty(value, key, nextAncestors, summarize);
+    result[stripVTControlCharacters(key)] = normalizeProperty(value, key, nextAncestors);
   }
   return result;
 }
 
 /** Normalize arbitrary event data into values accepted by JSON.stringify. */
-export function normalizeJson(value: unknown, options?: NormalizeJsonOptions): unknown {
-  return normalizeJsonValue(
-    value,
-    new Set<object>(),
-    options?.summarizeError ?? defaultSummarizeError,
-  );
+export function normalizeJson(value: unknown): unknown {
+  return normalizeJsonValue(value, new Set<object>());
 }

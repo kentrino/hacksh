@@ -3,7 +3,6 @@ import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
 import { createWait, PromptController, TerminalLock, type WaitOptions } from "@hacksh/runtime";
 import { defineCommand } from "./command.ts";
-import { HackshPromptError } from "./errors.ts";
 import type { PrintEvent, Printer } from "./printer-api.ts";
 import { runCommand } from "./run.ts";
 
@@ -25,8 +24,6 @@ function createHarness(
     terminal,
     signal,
     print,
-    createError: (message, errorOptions) => new HackshPromptError(message, errorOptions),
-    isPromptError: (error) => error instanceof HackshPromptError,
   });
   const wait = createWait({ interactive, terminal, signal, print });
   return { prompt, wait, events, input, terminal, signal };
