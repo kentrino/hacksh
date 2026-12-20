@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.39.0](https://github.com/kentrino/hacksh/compare/v0.38.0...v0.39.0) (2026-12-20)
+
+
+### Features
+
+* add password/multiselect prompts, aliases, typo suggestions, and stricter pipes ([#110](https://github.com/kentrino/hacksh/issues/110)) ([e36fc3f](https://github.com/kentrino/hacksh/commit/e36fc3f535f08a8bf43f32aad12be40abec25eb0))
+
 ## [0.38.0](https://github.com/kentrino/hacksh/compare/v0.37.0...v0.38.0) (2026-12-20)
 
 
