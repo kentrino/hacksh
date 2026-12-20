@@ -50,6 +50,7 @@ it("keeps failure diagnostics available until explicit exit and restores shell h
     expect(screen()).toContain("$ node src/preview-render.ts --fail");
     child.write("v");
     await waitFor("▸ Verbose");
+    await delay(50);
     child.write("\r");
     expect(await exit).toBe(1);
     await expect

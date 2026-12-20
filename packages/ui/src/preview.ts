@@ -259,3 +259,5 @@ const app = render(createElement(ThemeProvider, { theme }, createElement(Preview
 await app.waitUntilExit();
 if (result) process.stdout.write(result);
 if (failure) process.stderr.write(failure);
+process.stdin.pause();
+process.exit(process.exitCode ?? 0);
