@@ -3,7 +3,7 @@ import { PassThrough } from "node:stream";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { describe, expect, expectTypeOf, it } from "vite-plus/test";
-import { createPrintQueue } from "@hacksh/printer";
+import { createPrintQueue } from "@hacksh/plain-printer";
 import { PromptController, TerminalLock } from "@hacksh/runtime";
 import { HackshError, summarizeError } from "./errors.ts";
 import type { PrintEvent } from "./printer-api.ts";

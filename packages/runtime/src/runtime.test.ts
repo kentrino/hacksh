@@ -1,6 +1,6 @@
 import { HackshError } from "@hacksh/errors";
 import { PassThrough } from "node:stream";
-import type { PrintEvent, TerminalInput } from "@hacksh/printer";
+import type { PrintEvent, TerminalInput } from "@hacksh/plain-printer";
 import { describe, expect, it } from "vite-plus/test";
 import { z } from "zod";
 import {

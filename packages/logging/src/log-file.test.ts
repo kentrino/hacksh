@@ -1,8 +1,9 @@
+import { spawnSync } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vite-plus/test";
-import type { PrintEvent, LogRecord } from "@hacksh/printer";
+import type { LogPrintEvent as PrintEvent, LogRecord } from "./index.ts";
 import {
   createFileLogPrinter,
   createLogger,
@@ -129,10 +130,7 @@ it("creates log files lazily only when at least one log record matches", async (
   const filePath = join(root, "unused.jsonl");
   const dirPath = join(root, "unused-dir");
 
-  const events: PrintEvent[] = [
-    { type: "output", kind: "text", text: "just output" },
-    logEvent("below threshold", ["quiet"], { level: "debug" }),
-  ];
+  const events: PrintEvent[] = [logEvent("below threshold", ["quiet"], { level: "debug" })];
   await writeEvents({ file: filePath, level: "info" }, ...events);
   await writeEvents({ dir: dirPath, level: "warning" }, ...events);
   await expect(stat(filePath)).rejects.toMatchObject({ code: "ENOENT" });
@@ -185,3 +183,94 @@ it("rejects dynamic filename returning traversal segments", async () => {
     writeEvents({ dir: join(root, "logs"), filename: () => "../bad.jsonl" }, logEvent("hello")),
   ).rejects.toBeInstanceOf(TypeError);
 });
+
+it("serializes concurrent writes and closes only after all accepted writes settle", async () => {
+  const dir = await makeTempDir();
+  const printer = createFileLogPrinter({ dir }, { mode: "async" });
+  const messages = Array.from({ length: 50 }, (_, i) => String(i));
+  const writes = messages.map((message) => printer.print(logEvent(message)));
+  await Promise.all([printer.close(), printer.close()]);
+  const files = await readdir(dir);
+  expect(files).toHaveLength(1);
+  const lines = (await readFile(join(dir, files[0]!), "utf8")).trim().split("\n");
+  expect(lines.map((line) => JSON.parse(line).message)).toEqual(messages);
+  await Promise.all(writes);
+});
+
+it.each(["sync", "async"] as const)(
+  "reports filtered file failures through flush (%s)",
+  async (mode) => {
+    const dir = await makeTempDir();
+    const printer = createFileLogPrinter({ file: dir }, { mode });
+    const logger = createLogger(filterLogPrinter(printer, "info"));
+    logger.info("one");
+    await expect(logger.flush()).rejects.toMatchObject({ code: "EISDIR" });
+    await printer.close();
+  },
+);
+
+it("includes a logger burst when immediately closing the file printer", async () => {
+  const dir = await makeTempDir();
+  const printer = createFileLogPrinter({ dir }, { mode: "async" });
+  const log = createLogger(printer);
+  for (let i = 0; i < 10; i++) log.info(String(i));
+  await printer.close();
+  await log.flush();
+  const files = await readdir(dir);
+  expect(files).toHaveLength(1);
+  const text = await readFile(join(dir, files[0]!), "utf8");
+  expect(text.trim().split("\n")).toHaveLength(10);
+});
+
+it.each(["sync", "async"] as const)(
+  "keeps accepted records when closing immediately through nested filters (%s)",
+  async (mode) => {
+    const file = join(await makeTempDir(), "filtered.jsonl");
+    const printer = createFileLogPrinter({ file }, { mode });
+    const log = createLogger(filterLogPrinter(filterLogPrinter(printer, "info"), "warn"));
+    const messages = Array.from({ length: 10 }, (_, i) => String(i));
+    for (const message of messages) {
+      log.info("hidden");
+      log.warn(message);
+    }
+    await printer.close();
+    await log.flush();
+    expect(
+      (await readFile(file, "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line).message),
+    ).toEqual(messages);
+  },
+);
+
+it.each(["exit", "throw"])(
+  "preserves the entire file log on abrupt termination (%s)",
+  async (mode) => {
+    const dir = await makeTempDir();
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `
+ import {createFileLogPrinter,createLogger,filterLogPrinter} from ${JSON.stringify(new URL("./index.ts", import.meta.url).href)};
+ const file=createFileLogPrinter({dir:process.argv[1]});
+ const log=createLogger(filterLogPrinter(file,"info"));
+ for(let i=0;i<4;i++)log.info(String(i));
+ log.fatal(new Error("failed"));
+ if(process.argv[2]==="exit")process.exit(1);
+ throw new Error("uncaught");
+ `,
+        dir,
+        mode,
+      ],
+      { encoding: "utf8" },
+    );
+    expect(result.status, result.stderr).toBe(1);
+    const files = await readdir(dir);
+    expect(files, result.stderr).toHaveLength(1);
+    const lines = (await readFile(join(dir, files[0]!), "utf8")).trim().split("\n");
+    expect(lines.map((line) => JSON.parse(line).message)).toEqual(["0", "1", "2", "3", "failed"]);
+  },
+);

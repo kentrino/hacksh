@@ -1,7 +1,7 @@
 import { PassThrough, Writable } from "node:stream";
 import { it, expect } from "vite-plus/test";
 import { z } from "zod";
-import type { OutputWriter } from "@hacksh/printer";
+import type { OutputWriter } from "@hacksh/plain-printer";
 import { pipe, runPipeCommand, type PipeEnd } from "./index.ts";
 
 const HookResponse = z.object({

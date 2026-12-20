@@ -1,5 +1,5 @@
 import { HackshError } from "@hacksh/errors";
-import type { OutputWriter } from "@hacksh/printer";
+import type { OutputWriter } from "@hacksh/plain-printer";
 
 export interface PipeSinkOptions {
   /** Called with each line after it was written successfully. */

@@ -47,13 +47,13 @@ describe("checkWorkspaceBoundaries", () => {
 
   it("rejects printer -> runtime type-only imports and TS import() types", () => {
     const root = createFixtureWorkspace({
-      "packages/printer/package.json": JSON.stringify({
-        name: "@hacksh/printer",
+      "packages/plain-printer/package.json": JSON.stringify({
+        name: "@hacksh/plain-printer",
         private: true,
         type: "module",
         exports: { ".": "./src/index.ts" },
       }),
-      "packages/printer/src/index.ts": [
+      "packages/plain-printer/src/index.ts": [
         'import type { Lock } from "@hacksh/runtime";',
         'export type Guard = import("@hacksh/runtime").Guard;',
         "export type Combined = Lock & Guard;",
@@ -63,7 +63,7 @@ describe("checkWorkspaceBoundaries", () => {
         private: true,
         type: "module",
         exports: { ".": "./src/index.ts" },
-        dependencies: { "@hacksh/printer": "workspace:*" },
+        dependencies: { "@hacksh/plain-printer": "workspace:*" },
       }),
       "packages/runtime/src/index.ts": "export interface Lock {}\nexport interface Guard {}\n",
     });
@@ -134,8 +134,8 @@ describe("checkWorkspaceBoundaries", () => {
 
   it("allows hacksh dynamic import of an exported internal subpath when declared", () => {
     const root = createFixtureWorkspace({
-      "packages/printer/package.json": JSON.stringify({
-        name: "@hacksh/printer",
+      "packages/plain-printer/package.json": JSON.stringify({
+        name: "@hacksh/plain-printer",
         private: true,
         type: "module",
         exports: {
@@ -143,8 +143,9 @@ describe("checkWorkspaceBoundaries", () => {
           "./interactive": "./src/interactive.ts",
         },
       }),
-      "packages/printer/src/index.ts": "export const name = 'printer';\n",
-      "packages/printer/src/interactive.ts": "export function createInteractivePrinter() {}\n",
+      "packages/plain-printer/src/index.ts": "export const name = 'printer';\n",
+      "packages/plain-printer/src/interactive.ts":
+        "export function createInteractivePrinter() {}\n",
       "packages/hacksh/package.json": JSON.stringify({
         name: "hacksh",
         type: "module",
@@ -153,12 +154,12 @@ describe("checkWorkspaceBoundaries", () => {
           "./testing": "./dist/testing.js",
         },
         devDependencies: {
-          "@hacksh/printer": "workspace:*",
+          "@hacksh/plain-printer": "workspace:*",
         },
       }),
       "packages/hacksh/src/run.ts": [
         "export async function loadInteractivePrinter() {",
-        '  return await import("@hacksh/printer/interactive");',
+        '  return await import("@hacksh/plain-printer/interactive");',
         "}",
       ].join("\n"),
       "packages/hacksh/src/run.test.ts": 'import type {} from "hacksh/testing";\n',
@@ -222,14 +223,14 @@ describe("checkWorkspaceBoundaries", () => {
         dependencies: { "@hacksh/errors": "workspace:*" },
       }),
       "packages/parser/src/index.ts": 'export { HackshError } from "@hacksh/errors";\n',
-      "packages/printer/package.json": JSON.stringify({
-        name: "@hacksh/printer",
+      "packages/plain-printer/package.json": JSON.stringify({
+        name: "@hacksh/plain-printer",
         private: true,
         type: "module",
         exports: { ".": "./src/index.ts" },
         dependencies: { "@hacksh/errors": "workspace:*" },
       }),
-      "packages/printer/src/index.ts": 'export { HackshError } from "@hacksh/errors";\n',
+      "packages/plain-printer/src/index.ts": 'export { HackshError } from "@hacksh/errors";\n',
       "packages/runtime/package.json": JSON.stringify({
         name: "@hacksh/runtime",
         private: true,
@@ -251,7 +252,7 @@ describe("checkWorkspaceBoundaries", () => {
     expect(violations, formatViolations(violations, root)).toEqual([]);
   });
 
-  it("rejects @hacksh/errors reverse dependencies on @hacksh/printer or hacksh", () => {
+  it("rejects @hacksh/errors reverse dependencies on @hacksh/plain-printer or hacksh", () => {
     const root = createFixtureWorkspace({
       "packages/errors/package.json": JSON.stringify({
         name: "@hacksh/errors",
@@ -259,23 +260,23 @@ describe("checkWorkspaceBoundaries", () => {
         type: "module",
         exports: { ".": "./src/index.ts" },
         dependencies: {
-          "@hacksh/printer": "workspace:*",
+          "@hacksh/plain-printer": "workspace:*",
           hacksh: "workspace:*",
         },
       }),
       "packages/errors/src/index.ts": [
-        'import type { Printer } from "@hacksh/printer";',
+        'import type { Printer } from "@hacksh/plain-printer";',
         'import { runCommand } from "hacksh";',
         "export type P = Printer;",
         "export { runCommand };",
       ].join("\n"),
-      "packages/printer/package.json": JSON.stringify({
-        name: "@hacksh/printer",
+      "packages/plain-printer/package.json": JSON.stringify({
+        name: "@hacksh/plain-printer",
         private: true,
         type: "module",
         exports: { ".": "./src/index.ts" },
       }),
-      "packages/printer/src/index.ts": "export interface Printer {}\n",
+      "packages/plain-printer/src/index.ts": "export interface Printer {}\n",
       "packages/hacksh/package.json": JSON.stringify({
         name: "hacksh",
         type: "module",
@@ -288,7 +289,7 @@ describe("checkWorkspaceBoundaries", () => {
     expect(
       violations.some((v) =>
         v.message.includes(
-          'Package "@hacksh/errors" is not allowed to depend on "@hacksh/printer"',
+          'Package "@hacksh/errors" is not allowed to depend on "@hacksh/plain-printer"',
         ),
       ),
     ).toBe(true);
@@ -301,7 +302,9 @@ describe("checkWorkspaceBoundaries", () => {
     ).toBe(true);
     expect(
       violations.some((v) =>
-        v.message.includes('Package "@hacksh/errors" is not allowed to import "@hacksh/printer"'),
+        v.message.includes(
+          'Package "@hacksh/errors" is not allowed to import "@hacksh/plain-printer"',
+        ),
       ),
     ).toBe(true);
     expect(
@@ -315,13 +318,17 @@ describe("checkWorkspaceBoundaries", () => {
 it.each([
   ["help", "hacksh"],
   ["parser", "@hacksh/help"],
-  ["printer", "@hacksh/help"],
+  ["plain-printer", "@hacksh/help"],
+  ["plain-printer", "@hacksh/ui"],
+  ["plain-printer", "@hacksh/pretty-printer"],
+  ["logger-contract", "@hacksh/shared"],
   ["logging", "@hacksh/parser"],
+  ["logging", "@hacksh/plain-printer"],
   ["context", "hacksh"],
   ["testing", "hacksh"],
   ["config", "hacksh"],
   ["pipe", "hacksh"],
-  ["printer", "@hacksh/logging"],
+  ["plain-printer", "@hacksh/logging"],
 ])("rejects type imports from %s to %s", (source, target) => {
   const root = createFixtureWorkspace({
     [`packages/${source}/package.json`]: JSON.stringify({
@@ -350,18 +357,18 @@ it("keeps printer implementations out of help", () => {
       name: "@hacksh/help",
       private: true,
       exports: { ".": "./src/index.ts" },
-      devDependencies: { "@hacksh/printer": "workspace:*" },
+      devDependencies: { "@hacksh/plain-printer": "workspace:*" },
     }),
-    "packages/printer/package.json": JSON.stringify({
-      name: "@hacksh/printer",
+    "packages/plain-printer/package.json": JSON.stringify({
+      name: "@hacksh/plain-printer",
       private: true,
       exports: { ".": "./src/index.ts" },
     }),
     "packages/help/src/index.ts": [
-      'import type { UsageSummary } from "@hacksh/printer";',
-      'export type { UsageOptionSummary } from "@hacksh/printer";',
-      'import { createPrettyPrinter } from "@hacksh/printer";',
-      'void import("@hacksh/printer");',
+      'import type { UsageSummary } from "@hacksh/plain-printer";',
+      'export type { UsageOptionSummary } from "@hacksh/plain-printer";',
+      'import { createPlainPrinter } from "@hacksh/plain-printer";',
+      'void import("@hacksh/plain-printer");',
     ].join("\n"),
   });
   expect(checkWorkspaceBoundaries(root).map((v) => v.line)).toEqual([3, 4]);

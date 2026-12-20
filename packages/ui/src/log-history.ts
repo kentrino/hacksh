@@ -1,4 +1,4 @@
-import type { Disclosure } from "./layout.ts";
+import type { Disclosure, Row } from "./layout.ts";
 
 interface Scope {
   id: string;
@@ -18,8 +18,8 @@ export class LogHistory {
   verbose = false;
   expanded: ReadonlySet<Disclosure> = new Set();
   offsets = { tree: 0, timeline: 0 };
-  lines: string[] = [];
-  allLines: string[] = [];
+  lines: Row[] = [];
+  allLines: Row[] = [];
   branches = new Map<string, Branch>();
   running = 0;
   // Index once as entries arrive. Spinner ticks only visit the visible tail.
@@ -31,11 +31,9 @@ export class LogHistory {
     this.children.set(parent, list);
   }
 
-  append(lines: readonly string[], hidden = false) {
-    for (const line of lines) {
-      this.allLines.push(line);
-      if (!hidden) this.lines.push(line);
-    }
+  append(row: Row, hidden = false) {
+    this.allLines.push(row);
+    if (!hidden) this.lines.push(row);
   }
 
   register(scope: Scope, parent?: Branch) {

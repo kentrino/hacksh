@@ -10,7 +10,7 @@ import {
   type RunCommandOptions,
   type RunMainOptions,
 } from "./index.ts";
-import type { PrintEvent } from "@hacksh/printer";
+import type { PrintEvent } from "@hacksh/plain-printer";
 import {
   createStubExec,
   createStubPrompter,

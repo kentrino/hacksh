@@ -3,7 +3,7 @@ import type {
   UsageArgumentSummary,
   UsageBuiltinFlagSummary,
   UsageOptionSummary,
-} from "@hacksh/printer";
+} from "@hacksh/plain-printer";
 import { commandBuiltins, describeCommand, type HelpCommand } from "./describe.ts";
 
 /**

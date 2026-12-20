@@ -2,7 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describeCommandTree, type CommandTreeNode } from "@hacksh/help";
 import { BUILTIN_COMPLETION_COMMAND } from "@hacksh/parser";
-import type { TerminalOutput, UsageOptionSummary } from "@hacksh/printer";
+import type { TerminalOutput, UsageOptionSummary } from "@hacksh/plain-printer";
 import type { AnyCommandDef, CommandDef } from "./command.ts";
 
 const COMPLETE_PROTOCOL_VERSION = "v1";

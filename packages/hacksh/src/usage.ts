@@ -7,7 +7,7 @@ import {
   type UsageOptions,
 } from "@hacksh/help";
 import type { ArgsSchema } from "@hacksh/schema";
-import type { Printer, PrintStream, UsageSummary } from "@hacksh/printer";
+import type { Printer, PrintStream, UsageSummary } from "@hacksh/plain-printer";
 import type { AnyCommandDef, RootCommandDef } from "./command.ts";
 import { withCompletionSupport } from "./completion.ts";
 import { createPrettyPrinter } from "./printer-api.ts";
@@ -20,7 +20,7 @@ export type {
   UsageCommandSummary,
   UsageOptionSummary,
   UsageSummary,
-} from "@hacksh/printer";
+} from "@hacksh/plain-printer";
 
 /**
  * Describe `root` and every nested subcommand.

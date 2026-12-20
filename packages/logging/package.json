@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@hacksh/errors": "workspace:*",
-    "@hacksh/printer": "workspace:*"
+    "@hacksh/logger-contract": "workspace:*",
+    "@hacksh/shared": "workspace:*"
   }
 }

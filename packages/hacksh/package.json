@@ -35,6 +35,10 @@
       "types": "./dist/context.d.ts",
       "default": "./dist/context.js"
     },
+    "./logging": {
+      "types": "./dist/logging.d.ts",
+      "default": "./dist/logging.js"
+    },
     "./printer": {
       "types": "./dist/printer-api.d.ts",
       "default": "./dist/printer-api.js"
@@ -45,7 +49,7 @@
     }
   },
   "scripts": {
-    "build": "vp pack",
+    "build": "bash ../../scripts/build-lines.sh && vp pack",
     "prepack": "cp ../../README.md ../../LICENSE ."
   },
   "dependencies": {
@@ -62,7 +66,8 @@
     "@hacksh/logging": "workspace:*",
     "@hacksh/parser": "workspace:*",
     "@hacksh/pipe": "workspace:*",
-    "@hacksh/printer": "workspace:*",
+    "@hacksh/plain-printer": "workspace:*",
+    "@hacksh/pretty-printer": "workspace:*",
     "@hacksh/runtime": "workspace:*",
     "@hacksh/schema": "workspace:*",
     "@hacksh/testing": "workspace:*"

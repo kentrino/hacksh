@@ -4,7 +4,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
-import type { ExecOutputPrintEvent, PrintEvent } from "@hacksh/printer";
+import type { ExecOutputPrintEvent, PrintEvent } from "@hacksh/plain-printer";
 import { createExec, TerminalLock, type ExecContext } from "./index.ts";
 
 const node = process.execPath;

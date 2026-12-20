@@ -1,3 +1,12 @@
+import { createWriteQueue } from "@hacksh/shared";
+import { type LogPrintEvent } from "@hacksh/logger-contract";
+export type {
+  LogPrintEvent,
+  LogKind,
+  LogLevel,
+  LogProperties,
+  LogRecord,
+} from "@hacksh/logger-contract";
 import type {
   ConfigErrorReason,
   ConfigScope,
@@ -56,28 +65,6 @@ export type {
 export type HackshErrorKind = HackshErrorSummaryKind;
 
 export type PrintStream = "stdout" | "stderr";
-
-export type LogLevel = "trace" | "debug" | "info" | "warning" | "error" | "fatal";
-
-export type LogKind = "message" | "step" | "success";
-
-export type LogProperties = Record<string, unknown>;
-
-/** A structured message emitted by a command's logger. */
-export interface LogRecord {
-  /** Ordered ancestors, also available when a level filter removed their start records. */
-  scope?: readonly { id: string; name: string }[];
-  branch?:
-    | { type: "group" | "step-start"; id: string }
-    | { type: "step-end"; id: string; success: boolean; durationMs: number };
-  level: LogLevel;
-  kind: LogKind;
-  category: readonly string[];
-  message: string;
-  rawMessage: string;
-  properties: LogProperties;
-  timestamp: number;
-}
 
 export type UsageValueType = "string" | "number" | "boolean" | "json";
 
@@ -224,11 +211,6 @@ export interface VersionPrintEvent {
 export interface ErrorPrintEvent {
   type: "error";
   error: HackshErrorSummary;
-}
-
-export interface LogPrintEvent {
-  type: "log";
-  record: LogRecord;
 }
 
 export interface PromptChoiceState {
@@ -421,55 +403,16 @@ export interface PrintQueue {
 
 /** Serialize printer calls and retain failures until the invocation drains its output. */
 export function createPrintQueue(target: Printer): PrintQueue {
-  let pending: Promise<void> | undefined;
-  let failure: unknown;
-  let failed = false;
-
-  function recordFailure(error: unknown): void {
-    if (!failed) failure = error;
-    failed = true;
-  }
-
-  function track(execution: Promise<void>, retainFailure: boolean): Promise<void> {
-    const barrier = execution.catch((error: unknown) => {
-      if (retainFailure) recordFailure(error);
-    });
-    pending = barrier;
-    void barrier.then(() => {
-      if (pending === barrier) pending = undefined;
-    });
-    return retainFailure ? barrier : execution;
-  }
-
-  function enqueue(event: PrintEvent, retainFailure: boolean): void | Promise<void> {
-    if (pending)
-      return track(
-        pending.then(() => target.print(event)),
-        retainFailure,
-      );
-    try {
-      const result = target.print(event);
-      if (result) return track(Promise.resolve(result), retainFailure);
-    } catch (error) {
-      if (retainFailure) recordFailure(error);
-      else return Promise.reject(error);
-    }
-  }
-
-  const printer: Printer = {
-    print(event) {
-      return enqueue(event, true);
-    },
-  };
-
+  const { enqueue, drain } = createWriteQueue<PrintEvent>((event) => target.print(event));
   return {
-    printer,
+    printer: {
+      print(event) {
+        return enqueue(event, true);
+      },
+    },
     async printChecked(event) {
       await enqueue(event, false);
     },
-    async drain() {
-      await pending;
-      if (failed) throw failure;
-    },
+    drain,
   };
 }

@@ -1,7 +1,7 @@
 import { expect, it } from "vite-plus/test";
-import { groupExecEvent } from "./exec-group.ts";
+import { groupExecEvent } from "@hacksh/plain-printer";
 import { projectRunEvent } from "./run-actions.ts";
-import type { LogPrintEvent } from "./printer.ts";
+import type { LogPrintEvent } from "@hacksh/plain-printer";
 
 const options = { color: false, hideVerbose: true };
 const log: LogPrintEvent = {

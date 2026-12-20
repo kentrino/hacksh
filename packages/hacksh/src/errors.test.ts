@@ -27,7 +27,7 @@ import {
   type ValidationIssueSummary,
   type ValueSource,
 } from "./index.ts";
-import { createPrettyPrinter } from "@hacksh/printer";
+import { createPlainPrinter } from "@hacksh/plain-printer";
 import type { HackshErrorSummary } from "./printer-api.ts";
 
 const printer = { print: () => undefined };
@@ -923,7 +923,7 @@ describe("error summaries", () => {
 describe("pretty error details", () => {
   it("prints promoted reason, usage, pipe, and prompt without dropping the message", () => {
     const stderr: string[] = [];
-    const pretty = createPrettyPrinter({
+    const pretty = createPlainPrinter({
       color: false,
       symbols: "unicode",
       stdout: { write: () => undefined },

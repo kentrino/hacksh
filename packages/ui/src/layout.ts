@@ -7,6 +7,7 @@ import type { RunStore } from "./store.ts";
 export type Section = "logs" | "outputs";
 export type Disclosure = number | `field:${string}`;
 export interface Row {
+  render?: () => import("react").ReactNode;
   text: string;
   target?: Disclosure | Section;
   branch?: Branch;
@@ -413,7 +414,7 @@ export function layout(
   const logHeight = available - results.rows.length - results.footer.length;
   const timeline = history?.timeline ? (verbose ? history.allLines : history.lines) : undefined;
   const logs = timeline
-    ? page(timeline.length, (i) => [{ text: timeline[i]! }], logHeight, position("logs"))
+    ? page(timeline.length, (i) => [timeline[i]!], logHeight, position("logs"))
     : history
       ? treePage(history, store, width, expanded, verbose, logHeight, position("logs"))
       : logPage(store, width, expanded, verbose, logHeight, position("logs"));

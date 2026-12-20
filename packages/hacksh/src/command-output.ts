@@ -1,4 +1,4 @@
-import type { Printer } from "@hacksh/printer";
+import type { Printer } from "@hacksh/plain-printer";
 
 /** Writes a command's results to stdout, separately from logs. */
 export interface Output {

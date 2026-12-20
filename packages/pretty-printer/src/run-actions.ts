@@ -1,15 +1,34 @@
+import { renderLine, type Line } from "../dist/line.js";
 import { basename } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import type { Branch, LogHistory, RunAction } from "@hacksh/ui";
-import { normalizeJson } from "./serialization.ts";
-import { execGroup } from "./exec-group.ts";
-import { formatRunEvent } from "./pretty.ts";
 import {
+  normalizeJson,
+  execGroup,
+  formatRunEvent,
   eventStream,
   type PrintEvent,
   type PromptPrintEvent,
   type WaitPrintEvent,
-} from "./printer.ts";
+} from "@hacksh/plain-printer";
+
+export function appendRows(
+  history: LogHistory,
+  rows: Line[],
+  lines: string[],
+  color: boolean,
+  hidden = false,
+) {
+  // A command argument can span multiple physical rows. Keep its prefix on the first.
+  const physical = rows.flatMap((row) =>
+    row.body
+      .split("\n")
+      .map((body, i) => (i ? { body, bodyTone: row.bodyTone } : { ...row, body })),
+  );
+  for (const [i, row] of physical.entries()) {
+    history.append({ text: lines[i]!, render: () => renderLine(row, color) }, hidden);
+  }
+}
 
 export function projectRunEvent(
   event: Exclude<PrintEvent, PromptPrintEvent | WaitPrintEvent>,
@@ -30,7 +49,7 @@ export function projectRunEvent(
     event.type === "log" &&
     (event.record.level === "debug" || event.record.level === "trace");
 
-  history?.append(lines, hidden);
+  if (history) appendRows(history, formatted.rows, lines, color, hidden);
   let parent: Branch | undefined;
   if (history && event.type === "log") {
     const { scope, branch, message, timestamp } = event.record;

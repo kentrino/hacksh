@@ -1,6 +1,16 @@
 export {
   validateLogLevel,
   createLogger,
+  createCommandLogger,
+  LOG_LEVELS,
+  isLogLevel,
+  parseLogLevel,
+  type StandaloneLogger,
+  type LogKind,
+  type LogProperties,
+  type LogRecord,
+  type LogPrintEvent,
+  type LogPrinter,
   filterLogPrinter,
   type Logger,
   type LogLevel,
@@ -8,7 +18,6 @@ export {
 } from "./logger.ts";
 export {
   validateDestination,
-  combinePrinters,
   createFileLogPrinter,
   formatLogRecordJsonl,
   formatLogRecordText,

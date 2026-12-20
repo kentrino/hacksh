@@ -1,6 +1,6 @@
 // Drive the live printer in a PTY without a command runner.
 import { createInteractivePrinter } from "./interactive.ts";
-import type { LogLevel } from "./printer.ts";
+import type { LogLevel } from "@hacksh/plain-printer";
 
 const state = process.argv[2];
 const printer = createInteractivePrinter(

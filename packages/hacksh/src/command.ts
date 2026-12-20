@@ -9,7 +9,7 @@ import {
   type RawArgs,
   type ResolvedRootNamedArgs,
 } from "@hacksh/parser";
-import type { Printer, PrintStream } from "@hacksh/printer";
+import type { Printer, PrintStream } from "@hacksh/plain-printer";
 import type { Exec, Prompter, Stdin, WaitOptions } from "@hacksh/runtime";
 import type { ArgsSchema, EmptyArgs } from "@hacksh/schema";
 import type { Output } from "./command-output.ts";

@@ -3,7 +3,7 @@ import { HackshError } from "@hacksh/errors";
 import { issuesFromZod, type Stdin } from "@hacksh/runtime";
 import type { PipeContract, PipeEnd } from "./contract.ts";
 import { createPipeSink, type PipeSink } from "./pipe-sink.ts";
-import type { OutputWriter } from "@hacksh/printer";
+import type { OutputWriter } from "@hacksh/plain-printer";
 import { stringifyStrictJson } from "./strict-json.ts";
 
 interface PipeFields {

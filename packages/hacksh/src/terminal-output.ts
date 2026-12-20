@@ -1,3 +1,4 @@
+import { filterLogPrinter, combinePrinters, createFileLogPrinter } from "./log-printer.ts";
 import { usageSections } from "@hacksh/help";
 import { commandEnvPrefix } from "@hacksh/parser";
 import {
@@ -9,16 +10,11 @@ import {
   type TerminalInput,
   type TerminalMode,
   type TerminalOutput,
-} from "@hacksh/printer";
-import type { InteractivePrinter, InteractiveTerminal } from "@hacksh/printer/interactive";
+} from "@hacksh/plain-printer";
+import type { InteractivePrinter, InteractiveTerminal } from "@hacksh/pretty-printer";
 import { MouseReports, TerminalLock } from "@hacksh/runtime";
 import type { AnyCommandDef } from "./command.ts";
-import {
-  combinePrinters,
-  createFileLogPrinter,
-  filterLogPrinter,
-  type LogRunInfo,
-} from "@hacksh/logging";
+import { type LogRunInfo } from "@hacksh/logging";
 import { resolveCommandLogging, selectOutputPrinter, type OutputOptions } from "./output-policy.ts";
 
 export interface PreparedOutput extends PrintQueue {
@@ -87,7 +83,7 @@ export function prepareOutput(
   const display: Printer = {
     print(event) {
       if (interactiveEnabled && event.type === "usage" && event.stream === "stdout") {
-        return import("@hacksh/printer/interactive").then(({ renderHelp }) => {
+        return import("@hacksh/pretty-printer").then(({ renderHelp }) => {
           const text = renderHelp(
             event.usage,
             usageSections(event.usage, true),
@@ -102,7 +98,7 @@ export function prepareOutput(
   };
   const queue = createPrintQueue(combinePrinters([display, ...filePrinters]));
   const startInteractive = async (signal: AbortSignal): Promise<void> => {
-    const { createInteractivePrinter } = await import("@hacksh/printer/interactive");
+    const { createInteractivePrinter } = await import("@hacksh/pretty-printer");
     signal.throwIfAborted();
     const interactiveTerminal: InteractiveTerminal = {
       get owner() {

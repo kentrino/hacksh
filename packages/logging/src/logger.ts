@@ -1,9 +1,17 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import type { LogKind, LogLevel, LogProperties, LogRecord, Printer } from "@hacksh/printer";
+import type {
+  LogKind,
+  LogLevel,
+  LogProperties,
+  LogRecord,
+  LogPrinter,
+  LogPrintEvent,
+} from "@hacksh/logger-contract";
+import { LogQueue } from "./log-queue.ts";
 import { summarizeErrors } from "@hacksh/errors";
 
-export type { LogKind, LogLevel, LogProperties, LogRecord };
+export type { LogKind, LogLevel, LogProperties, LogRecord, LogPrinter, LogPrintEvent };
 
 /** Accepted log level input, including `"warn"` as an alias for `"warning"`. */
 export type LogLevelInput = LogLevel | "warn";
@@ -65,19 +73,30 @@ export function validateLogLevel(value: unknown, source: string): LogLevel | und
   return parsed;
 }
 
+class LevelFilter implements LogPrinter {
+  readonly target: LogPrinter;
+  readonly threshold: LogLevel;
+  constructor(printer: LogPrinter, threshold: LogLevel) {
+    this.target = printer;
+    this.threshold = threshold;
+  }
+  print(event: LogPrintEvent) {
+    if (meetsLogLevel(event.record.level, this.threshold)) return this.target.print(event);
+  }
+}
+
 /**
- * Wrap a printer so only log events at or above `minLevel` are forwarded; non-log events always pass through.
+ * Forward log events at or above `minLevel`.
  * Accepts `"warn"` as an alias for `"warning"`.
  */
-export function filterLogPrinter(printer: Printer, minLevel: LogLevelInput): Printer {
+export function filterLogPrinter(printer: LogPrinter, minLevel: LogLevelInput): LogPrinter {
   const threshold: LogLevel = minLevel === "warn" ? "warning" : minLevel;
   if (threshold === "trace") return printer;
-  return {
-    print(event) {
-      if (event.type === "log" && !meetsLogLevel(event.record.level, threshold)) return;
-      return printer.print(event);
-    },
-  };
+  if (printer instanceof LevelFilter) {
+    if (meetsLogLevel(printer.threshold, threshold)) return printer;
+    return new LevelFilter(printer.target, threshold);
+  }
+  return new LevelFilter(printer, threshold);
 }
 
 export interface Logger {
@@ -122,7 +141,7 @@ interface ActiveStep {
 const active = new AsyncLocalStorage<ActiveStep>();
 
 function createBoundLogger(
-  printer: Printer,
+  printer: LogPrinter,
   category: readonly string[],
   boundProperties: LogProperties,
   owner: Path = [],
@@ -224,7 +243,32 @@ function createBoundLogger(
   };
 }
 
-/** Create the logger for one command invocation. */
-export function createLogger(printer: Printer, category: readonly string[]): Logger {
+/** The root owns the queue shared by every derived logger. */
+export interface StandaloneLogger extends Logger {
+  /** Wait for submitted writes and reject with the first output failure, if any. */
+  flush(): Promise<void>;
+}
+
+export function createLogger(
+  printer: LogPrinter,
+  category: readonly string[] = [],
+): StandaloneLogger {
+  // Apply filters before submission so a file's close() sees all accepted records.
+  const target = printer instanceof LevelFilter ? printer.target : printer;
+  const queue =
+    target instanceof LogQueue
+      ? target
+      : new LogQueue((event) => target.print(event), target.flush?.bind(target));
+  const submit: LogPrinter = { print: (event) => queue.submit(event) };
+  const logger = createBoundLogger(
+    printer instanceof LevelFilter ? new LevelFilter(submit, printer.threshold) : submit,
+    [...category],
+    {},
+  );
+  return { ...logger, flush: () => queue.flush() };
+}
+
+/** The CLI already queues logs together with all other output. */
+export function createCommandLogger(printer: LogPrinter, category: readonly string[]): Logger {
   return createBoundLogger(printer, [...category], {});
 }

@@ -2,7 +2,7 @@ import { styleText } from "node:util";
 import xterm from "@xterm/headless";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
-  createPrettyPrinter,
+  createPlainPrinter,
   resolveTerminalMode,
   type AutocompletePromptState,
   type PrintEvent,
@@ -174,7 +174,7 @@ describe("pretty printer defaults", () => {
     const piped = ttyWriters(true, false);
     const plain = memoryWriters();
     for (const output of [tty, piped, plain]) {
-      void createPrettyPrinter(output.writers).print({
+      void createPlainPrinter(output.writers).print({
         type: "exec-output",
         stream: "stdout",
         text: "hi",
@@ -191,7 +191,7 @@ describe("pretty printer defaults", () => {
   ] as const)("disables automatic color under %s", (_name, env) => {
     setEnv(env);
     const output = ttyWriters(true, true);
-    void createPrettyPrinter(output.writers).print({
+    void createPlainPrinter(output.writers).print({
       type: "exec-output",
       stream: "stdout",
       text: "hi",
@@ -204,7 +204,7 @@ describe("pretty printer defaults", () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const write = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
-    const printer = createPrettyPrinter();
+    const printer = createPlainPrinter();
     void printer.print({ type: "output", kind: "text", text: "done\n" });
     void printer.print({ type: "output", kind: "text", text: "partial" });
     void printer.print({ type: "exec-output", stream: "stdout", text: "hi" });
@@ -218,7 +218,7 @@ describe("pretty printer defaults", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     const stdout: string[] = [];
-    const printer = createPrettyPrinter({ stdout: { write: (text) => void stdout.push(text) } });
+    const printer = createPlainPrinter({ stdout: { write: (text) => void stdout.push(text) } });
     void printer.print({ type: "exec-output", stream: "stdout", text: "hi" });
     expect(write.mock.calls).toEqual([["│  hi\n"]]);
     expect(error).not.toHaveBeenCalled();
@@ -233,7 +233,7 @@ describe("pretty printer", () => {
     "animates wait at the rail and clears interrupt echo with symbols=%s",
     async (symbols, rail, first, second) => {
       const output = sharedTerminal();
-      const printer = createPrettyPrinter({ color: false, symbols, ...output.writers });
+      const printer = createPlainPrinter({ color: false, symbols, ...output.writers });
       const prompt: WaitState = {
         message: "Loading",
         status: "active",
@@ -255,7 +255,7 @@ describe("pretty printer", () => {
 
   it("preserves logs and complete, partial, and JSON output between wait frames", () => {
     const output = sharedTerminal();
-    const printer = createPrettyPrinter({ color: false, symbols: "unicode", ...output.writers });
+    const printer = createPlainPrinter({ color: false, symbols: "unicode", ...output.writers });
     const prompt: WaitState = {
       message: "Loading",
       status: "active",
@@ -299,7 +299,7 @@ describe("pretty printer", () => {
     "clears every %s wait row before drawing a shorter frame",
     async (_name, message, columns) => {
       const output = memoryWriters();
-      const printer = createPrettyPrinter({
+      const printer = createPlainPrinter({
         color: false,
         symbols: "unicode",
         stdout: output.writers.stdout,
@@ -328,7 +328,7 @@ describe("pretty printer", () => {
     "renders child output gray inside the bar on stderr with symbols=%s",
     async (symbols, bar) => {
       const output = memoryWriters();
-      const printer = createPrettyPrinter({ color: false, symbols, ...output.writers });
+      const printer = createPlainPrinter({ color: false, symbols, ...output.writers });
       void printer.print({ type: "exec-output", stream: "stdout", text: "one" });
       void printer.print({ type: "exec-output", stream: "stderr", text: "" });
       void printer.print({ type: "exec-output", stream: "stderr", text: "two" });
@@ -339,7 +339,7 @@ describe("pretty printer", () => {
 
   it("colors the bar and the text of child output gray", () => {
     const output = memoryWriters();
-    const printer = createPrettyPrinter({ color: true, symbols: "unicode", ...output.writers });
+    const printer = createPlainPrinter({ color: true, symbols: "unicode", ...output.writers });
     void printer.print({ type: "exec-output", stream: "stdout", text: "hi" });
     expect(output.stderr.join("")).toBe(
       `${styleText("gray", "│", { validateStream: false })}  ${styleText("gray", "hi", { validateStream: false })}\n`,
@@ -348,7 +348,7 @@ describe("pretty printer", () => {
 
   it("draws child output above an animating wait without debris", async () => {
     const output = sharedTerminal();
-    const printer = createPrettyPrinter({ color: false, symbols: "unicode", ...output.writers });
+    const printer = createPlainPrinter({ color: false, symbols: "unicode", ...output.writers });
     const prompt: WaitState = {
       message: "Working",
       status: "active",
@@ -365,7 +365,7 @@ describe("pretty printer", () => {
 
   it("settles an animated wait into one completion line by default", async () => {
     const output = sharedTerminal();
-    const printer = createPrettyPrinter({ color: false, symbols: "unicode", ...output.writers });
+    const printer = createPlainPrinter({ color: false, symbols: "unicode", ...output.writers });
     const prompt: WaitState = {
       message: "Loading",
       status: "active",
@@ -379,7 +379,7 @@ describe("pretty printer", () => {
 
   it("uses the ascii success mark for a completion line", async () => {
     const output = sharedTerminal();
-    const printer = createPrettyPrinter({ color: false, symbols: "ascii", ...output.writers });
+    const printer = createPlainPrinter({ color: false, symbols: "ascii", ...output.writers });
     const prompt: WaitState = {
       message: "Loading",
       status: "active",
@@ -397,7 +397,7 @@ describe("pretty printer", () => {
     "settles a failed wait into a failure line with symbols=%s",
     async (symbols, mark) => {
       const output = sharedTerminal();
-      const printer = createPrettyPrinter({ color: false, symbols, ...output.writers });
+      const printer = createPlainPrinter({ color: false, symbols, ...output.writers });
       const prompt: WaitState = {
         message: "Uploading",
         status: "active",
@@ -412,7 +412,7 @@ describe("pretty printer", () => {
 
   it("keeps the bar on continuation lines of a failure line", async () => {
     const output = sharedTerminal();
-    const printer = createPrettyPrinter({ color: false, symbols: "unicode", ...output.writers });
+    const printer = createPlainPrinter({ color: false, symbols: "unicode", ...output.writers });
     const prompt: WaitState = {
       message: "Uploading\nreport.pdf",
       status: "active",
@@ -425,7 +425,7 @@ describe("pretty printer", () => {
 
   it("erases a failed wait that asked to vanish", async () => {
     const output = sharedTerminal();
-    const printer = createPrettyPrinter({ color: false, symbols: "unicode", ...output.writers });
+    const printer = createPlainPrinter({ color: false, symbols: "unicode", ...output.writers });
     const prompt: WaitState = { message: "Typing", status: "active", frame: 0 };
     void printer.print({ type: "output", kind: "text", text: "before\n" });
     void printer.print({ type: "wait", wait: prompt });
@@ -438,7 +438,7 @@ describe("pretty printer", () => {
 
   it("shows the failure line once, above the error that follows it", async () => {
     const output = sharedTerminal();
-    const printer = createPrettyPrinter({ color: false, symbols: "unicode", ...output.writers });
+    const printer = createPlainPrinter({ color: false, symbols: "unicode", ...output.writers });
     const prompt: WaitState = {
       message: "Uploading",
       status: "active",
@@ -455,7 +455,7 @@ describe("pretty printer", () => {
 
   it("leaves nothing behind when an animated wait vanishes", async () => {
     const output = sharedTerminal();
-    const printer = createPrettyPrinter({ color: false, symbols: "unicode", ...output.writers });
+    const printer = createPlainPrinter({ color: false, symbols: "unicode", ...output.writers });
     const prompt: WaitState = { message: "Typing", status: "active", frame: 0 };
     void printer.print({ type: "output", kind: "text", text: "before\n" });
     void printer.print({ type: "wait", wait: prompt });
@@ -466,7 +466,7 @@ describe("pretty printer", () => {
 
   it("restores the rail once when an error removes an animated wait", async () => {
     const output = sharedTerminal();
-    const printer = createPrettyPrinter({ color: false, symbols: "unicode", ...output.writers });
+    const printer = createPlainPrinter({ color: false, symbols: "unicode", ...output.writers });
     const prompt: WaitState = {
       message: "Loading",
       status: "active",
@@ -490,7 +490,7 @@ describe("pretty printer", () => {
     "prints static waits without retaining a frame or emitting ANSI with symbols=%s",
     (symbols, rail, mark) => {
       const output = sharedTerminal();
-      const printer = createPrettyPrinter({ color: false, symbols, ...output.writers });
+      const printer = createPlainPrinter({ color: false, symbols, ...output.writers });
       const prompt: WaitState = {
         message: "データ取得中\nReceiving data",
         status: "active",
@@ -523,7 +523,7 @@ describe("pretty printer", () => {
 
   it("renders autocomplete phases and restores its query cursor after interleaved output", () => {
     const output = sharedTerminal();
-    const printer = createPrettyPrinter({ color: false, symbols: "unicode", ...output.writers });
+    const printer = createPlainPrinter({ color: false, symbols: "unicode", ...output.writers });
     const prompt: AutocompletePromptState = {
       kind: "autocomplete",
       message: "Language",
@@ -586,7 +586,7 @@ describe("pretty printer", () => {
     ["multiline wrapped header", 10, "x", 4, 7],
   ] as const)("anchors autocomplete for %s", (name, columns, query, row, column) => {
     const output = memoryWriters();
-    const printer = createPrettyPrinter({
+    const printer = createPlainPrinter({
       color: true,
       symbols: "unicode",
       stdout: output.writers.stdout,
@@ -609,7 +609,7 @@ describe("pretty printer", () => {
 
   it("restores a hidden autocomplete cursor when an error removes its frame", () => {
     const output = sharedTerminal();
-    const printer = createPrettyPrinter({ color: false, symbols: "ascii", ...output.writers });
+    const printer = createPlainPrinter({ color: false, symbols: "ascii", ...output.writers });
     void printer.print({
       type: "prompt",
       prompt: {
@@ -638,7 +638,7 @@ describe("pretty printer", () => {
 
   it("redraws select, confirm, and text states in place and collapses submitted results", async () => {
     const output = memoryWriters();
-    const printer = createPrettyPrinter({ color: false, symbols: "unicode", ...output.writers });
+    const printer = createPlainPrinter({ color: false, symbols: "unicode", ...output.writers });
     const events: PrintEvent[] = [
       {
         type: "prompt",
@@ -719,7 +719,7 @@ describe("pretty printer", () => {
 
   it("renders confirm with underlined mnemonics, select with hints, and text with cursor and validation error", () => {
     const colorOut = memoryWriters();
-    const colorPrinter = createPrettyPrinter({
+    const colorPrinter = createPlainPrinter({
       color: true,
       symbols: "unicode",
       ...colorOut.writers,
@@ -733,7 +733,7 @@ describe("pretty printer", () => {
     expect(colorOut.stderr[0]).toContain("←/→ switch · y/n choose · Enter confirm · Esc cancel");
 
     const asciiOut = memoryWriters();
-    const asciiPrinter = createPrettyPrinter({
+    const asciiPrinter = createPlainPrinter({
       color: false,
       symbols: "ascii",
       ...asciiOut.writers,
@@ -747,7 +747,7 @@ describe("pretty printer", () => {
     );
 
     const textOut = memoryWriters();
-    const textPrinter = createPrettyPrinter({
+    const textPrinter = createPlainPrinter({
       color: false,
       symbols: "unicode",
       ...textOut.writers,
@@ -771,7 +771,7 @@ describe("pretty printer", () => {
 
   it("removes and redraws an active prompt around interleaved logs", () => {
     const output = sharedTerminal();
-    const printer = createPrettyPrinter({ color: false, symbols: "unicode", ...output.writers });
+    const printer = createPlainPrinter({ color: false, symbols: "unicode", ...output.writers });
     void printer.print({
       type: "prompt",
       prompt: { kind: "confirm", message: "Continue?", status: "active", value: false },
@@ -801,7 +801,7 @@ describe("pretty printer", () => {
 
   it("removes and redraws an active prompt around command output", () => {
     const output = sharedTerminal();
-    const printer = createPrettyPrinter({ color: false, symbols: "unicode", ...output.writers });
+    const printer = createPlainPrinter({ color: false, symbols: "unicode", ...output.writers });
     void printer.print({
       type: "prompt",
       prompt: { kind: "confirm", message: "Continue?", status: "active", value: false },
@@ -817,7 +817,7 @@ describe("pretty printer", () => {
 
   it("writes command output undecorated: text as given and JSON indented", () => {
     const output = memoryWriters();
-    const printer = createPrettyPrinter({ color: true, symbols: "unicode", ...output.writers });
+    const printer = createPlainPrinter({ color: true, symbols: "unicode", ...output.writers });
     void printer.print({ type: "output", kind: "text", text: "a\tb" });
     void printer.print({ type: "output", kind: "text", text: "\n" });
     void printer.print({ type: "output", kind: "json", data: { n: 1n, list: [1] } });
@@ -828,7 +828,7 @@ describe("pretty printer", () => {
 
   it("colors each stream by its own flag", () => {
     const output = memoryWriters();
-    const printer = createPrettyPrinter({
+    const printer = createPlainPrinter({
       color: { stdout: false, stderr: true },
       symbols: "unicode",
       ...output.writers,
@@ -853,7 +853,7 @@ describe("pretty printer", () => {
 
   it("draws prompts and waits on stderr with its color and leaves stdout to command output", () => {
     const output = memoryWriters();
-    const printer = createPrettyPrinter({
+    const printer = createPlainPrinter({
       color: { stdout: false, stderr: true },
       symbols: "unicode",
       ...output.writers,
@@ -887,7 +887,7 @@ describe("pretty printer", () => {
 
   it("closes an unsuccessful prompt before later logs", async () => {
     const output = sharedTerminal();
-    const printer = createPrettyPrinter({ color: false, symbols: "unicode", ...output.writers });
+    const printer = createPlainPrinter({ color: false, symbols: "unicode", ...output.writers });
     void printer.print({
       type: "prompt",
       prompt: { kind: "text", message: "Cancelled", status: "active", value: "partial" },
@@ -916,7 +916,7 @@ describe("pretty printer", () => {
 
   it("counts wrapped, multiline, ANSI, and wide-character terminal rows", () => {
     const stderr: string[] = [];
-    const printer = createPrettyPrinter({
+    const printer = createPlainPrinter({
       color: true,
       symbols: "unicode",
       stdout: { write: () => undefined },
@@ -948,7 +948,7 @@ describe("pretty printer", () => {
 
   it("uses explicit newlines only when output columns are unknown", () => {
     const output = memoryWriters();
-    const printer = createPrettyPrinter({ color: false, symbols: "unicode", ...output.writers });
+    const printer = createPlainPrinter({ color: false, symbols: "unicode", ...output.writers });
     void printer.print({
       type: "prompt",
       prompt: { kind: "text", message: "Long", status: "active", value: "x".repeat(36) },
@@ -963,7 +963,7 @@ describe("pretty printer", () => {
   });
   it("distinguishes every level, step, and success without color", () => {
     const output = memoryWriters();
-    const printer = createPrettyPrinter({
+    const printer = createPlainPrinter({
       color: false,
       symbols: "unicode",
       ...output.writers,
@@ -1010,7 +1010,7 @@ describe("pretty printer", () => {
 
   it("uses ASCII marks, category labels, bars, and multiline property values", () => {
     const output = memoryWriters();
-    const printer = createPrettyPrinter({
+    const printer = createPlainPrinter({
       color: false,
       symbols: "ascii",
       ...output.writers,
@@ -1043,7 +1043,7 @@ describe("pretty printer", () => {
 
   it("renders multiline help and error details with consistent bars and stream routing", () => {
     const output = memoryWriters();
-    const printer = createPrettyPrinter({
+    const printer = createPlainPrinter({
       color: false,
       symbols: "unicode",
       ...output.writers,
@@ -1088,8 +1088,8 @@ describe("pretty printer", () => {
     const plain = memoryWriters();
     const event: PrintEvent = { type: "version", version: "1.2.3" };
 
-    void createPrettyPrinter({ color: true, symbols: "unicode", ...colored.writers }).print(event);
-    void createPrettyPrinter({ color: false, symbols: "unicode", ...plain.writers }).print(event);
+    void createPlainPrinter({ color: true, symbols: "unicode", ...colored.writers }).print(event);
+    void createPlainPrinter({ color: false, symbols: "unicode", ...plain.writers }).print(event);
 
     expect(colored.stdout[0]).toContain("\u001b[");
     const ansiStyle = new RegExp(`${String.fromCodePoint(27)}\\[[0-9;]*m`, "g");
@@ -1109,13 +1109,13 @@ describe("exec events", () => {
 
   it("renders the command and cwd on stderr", () => {
     const output = memoryWriters();
-    void createPrettyPrinter({ color: false, symbols: "unicode", ...output.writers }).print(event);
+    void createPlainPrinter({ color: false, symbols: "unicode", ...output.writers }).print(event);
 
     expect(output.stdout).toEqual([]);
     expect(output.stderr).toEqual(['$  git commit -m "hello world"\n│    cwd: /repo\n']);
 
     const colored = memoryWriters();
-    void createPrettyPrinter({ color: true, symbols: "unicode", ...colored.writers }).print({
+    void createPlainPrinter({ color: true, symbols: "unicode", ...colored.writers }).print({
       ...event,
       command: { file: "git", args: ["status"] },
     });
@@ -1124,7 +1124,7 @@ describe("exec events", () => {
 
   it("uses a dollar mark without a cwd line in ascii", () => {
     const output = memoryWriters();
-    void createPrettyPrinter({ color: false, symbols: "ascii", ...output.writers }).print({
+    void createPlainPrinter({ color: false, symbols: "ascii", ...output.writers }).print({
       ...event,
       command: { file: "git", args: ["status"] },
     });
@@ -1135,11 +1135,11 @@ describe("exec events", () => {
   it("marks a planned command with a hash and a started command with a dollar", () => {
     const output = memoryWriters();
     const skip = { ...event, phase: "skip" as const };
-    void createPrettyPrinter({ color: false, symbols: "unicode", ...output.writers }).print(skip);
+    void createPlainPrinter({ color: false, symbols: "unicode", ...output.writers }).print(skip);
     expect(output.stderr).toEqual(['#  git commit -m "hello world"\n│    cwd: /repo\n']);
 
     const ascii = memoryWriters();
-    void createPrettyPrinter({ color: false, symbols: "ascii", ...ascii.writers }).print(skip);
+    void createPlainPrinter({ color: false, symbols: "ascii", ...ascii.writers }).print(skip);
     expect(ascii.stderr).toEqual(['#  git commit -m "hello world"\n|    cwd: /repo\n']);
   });
 });
@@ -1147,7 +1147,7 @@ describe("exec events", () => {
 describe("password and multiselect prompt rendering", () => {
   it("renders password prompt hidden during input and on submission", () => {
     const output = memoryWriters();
-    const printer = createPrettyPrinter({ color: false, symbols: "unicode", ...output.writers });
+    const printer = createPlainPrinter({ color: false, symbols: "unicode", ...output.writers });
     void printer.print({
       type: "prompt",
       prompt: { kind: "password", message: "API token", status: "active" },
@@ -1165,7 +1165,7 @@ describe("password and multiselect prompt rendering", () => {
 
   it("renders multiselect prompt with distinct cursor, checked marks, count, warnings, and submitted labels", () => {
     const output = memoryWriters();
-    const printer = createPrettyPrinter({ color: false, symbols: "unicode", ...output.writers });
+    const printer = createPlainPrinter({ color: false, symbols: "unicode", ...output.writers });
     void printer.print({
       type: "prompt",
       prompt: {
@@ -1225,7 +1225,7 @@ describe("password and multiselect prompt rendering", () => {
     expect(output.stderr[2]).toContain("✔  Packages: CLI, Core\n");
 
     const emptyOutput = memoryWriters();
-    const emptyPrinter = createPrettyPrinter({
+    const emptyPrinter = createPlainPrinter({
       color: false,
       symbols: "ascii",
       ...emptyOutput.writers,
@@ -1244,44 +1244,4 @@ describe("password and multiselect prompt rendering", () => {
     });
     expect(emptyOutput.stderr[0]).toBe("+  Optional: (none)\n");
   });
-});
-
-it.each([true, false])("shares scoped plain lines with the timeline (color %s)", async (color) => {
-  const { LogHistory } = await import("@hacksh/ui");
-  const { projectRunEvent } = await import("./run-actions.ts");
-  const history = new LogHistory();
-  const { writers, stderr } = memoryWriters();
-  const plain = createPrettyPrinter({ ...writers, color });
-  const api = { name: "API", id: "a" },
-    build = { name: "Build", id: "b" };
-  const base = {
-    timestamp: 0,
-    category: ["demo"],
-    properties: {},
-    level: "info",
-    kind: "step",
-    rawMessage: "",
-    message: "Build",
-    scope: [api],
-  } as const;
-  for (const record of [
-    { ...base, message: "API", scope: [], branch: { type: "group", id: "a" } },
-    { ...base, branch: { type: "step-start", id: "b" } },
-    { ...base, scope: [api, build], level: "debug", kind: "message", message: "details" },
-    { ...base, scope: [api, build], level: "warning", kind: "message", message: "check\nagain" },
-    { ...base, branch: { type: "step-end", id: "b", durationMs: 1500, success: false } },
-  ] as const) {
-    const event = { type: "log", record } as const;
-    await plain.print(event);
-    projectRunEvent(event, { color, hideVerbose: true }, history);
-  }
-  expect(stderr.join("")).toBe(history.allLines.join("\n") + "\n");
-  expect(history.lines).toHaveLength(4);
-  if (!color)
-    expect(history.lines).toEqual([
-      "[API] → Build",
-      "[API › Build] ▲ check",
-      "[API › Build] again",
-      "[API] ✘ Build (1.5s)",
-    ]);
 });

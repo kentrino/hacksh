@@ -18,7 +18,7 @@ import type {
   SelectPromptState,
   TerminalInput,
   TextPromptState,
-} from "@hacksh/printer";
+} from "@hacksh/plain-printer";
 import { terminalInUseMessage, type TerminalLock } from "./terminal.ts";
 
 export interface SelectOption<T extends string> {

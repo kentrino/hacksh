@@ -1,5 +1,5 @@
 import { commandAliases, commandEnvPath, resolveCommandPath } from "@hacksh/parser";
-import type { UsageSummary } from "@hacksh/printer";
+import type { UsageSummary } from "@hacksh/plain-printer";
 import { commandBuiltins, describeCommand, displayVersion, type HelpCommand } from "./describe.ts";
 
 function heading(command: HelpCommand, name: string | undefined): string | undefined {

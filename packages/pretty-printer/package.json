@@ -1,14 +1,14 @@
 {
-  "name": "@hacksh/printer",
+  "name": "@hacksh/pretty-printer",
   "version": "0.0.0",
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts",
-    "./interactive": "./src/interactive.ts"
+    ".": "./src/interactive.ts",
+    "./jsx-runtime": "./src/jsx-runtime.ts"
   },
   "dependencies": {
-    "@hacksh/errors": "workspace:*",
+    "@hacksh/plain-printer": "workspace:*",
     "@hacksh/theme": "workspace:*",
     "@hacksh/ui": "workspace:*",
     "ink": "catalog:",

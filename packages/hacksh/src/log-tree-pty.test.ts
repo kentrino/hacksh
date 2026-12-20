@@ -67,3 +67,13 @@ it("keeps separate scroll positions on short screens and returns to the timeline
   term.send("n");
   await term.finish(0);
 });
+
+it("switches standalone pretty logs to plain and restores the terminal on flush", async () => {
+  const term = openTerminal(new URL("./fixtures/standalone-pretty.ts", import.meta.url));
+  await term.waitFor("connected");
+  term.send("p");
+  await term.waitFor("[API] connected");
+  term.send("n");
+  expect(await term.finish(0)).toBe("[API] connected\n✔  done");
+  expect(term.terminal.modes.mouseTrackingMode).toBe("none");
+});

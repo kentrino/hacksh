@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
-import type { LogRecord } from "@hacksh/printer";
+import type { LogRecord } from "./index.ts";
 import { createLogger, filterLogPrinter, formatLogRecordJsonl } from "./index.ts";
 
 afterEach(() => vi.restoreAllMocks());
@@ -220,4 +220,79 @@ it("rethrows the original exception and closes each failed step once", async () 
     { message: "inner", branch: { success: false }, scope: [{ name: "outer" }] },
     { message: "outer", branch: { success: false } },
   ]);
+});
+
+it.each(["sync", "async"])(
+  "isolates %s output errors and flushes the rest in order",
+  async (mode) => {
+    const sinkError = new Error("write failed");
+    const cause = new Error("application failed");
+    const seen: string[] = [];
+    const log = createLogger({
+      print({ record }) {
+        seen.push(record.message);
+        if (record.branch?.type === "step-end") {
+          if (mode === "sync") throw sinkError;
+          return Promise.reject(sinkError);
+        }
+      },
+    });
+    const api = log.group("API");
+    await expect(
+      api.step("build", () => {
+        throw cause;
+      }),
+    ).rejects.toBe(cause);
+    api.getChild("db").with({}).info("done");
+    await expect(log.flush()).rejects.toBe(sinkError);
+    expect(seen).toEqual(["API", "build", "build", "done"]);
+  },
+);
+
+it("shares one ordered queue across derived loggers and supports repeated flushes", async () => {
+  const seen: string[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const log = createLogger({
+    async print({ record }) {
+      if (record.message === "first") await gate;
+      seen.push(record.message);
+    },
+  });
+  log.info("first");
+  log.group("API").with({}).getChild("db").info("second");
+  const flushed = log.flush();
+  await Promise.resolve();
+  expect(seen).toEqual([]);
+  release();
+  await flushed;
+  expect(seen).toEqual(["first", "API", "second"]);
+  log.info("third");
+  await log.flush();
+  expect(seen.at(-1)).toBe("third");
+});
+
+it("serializes printer flushes between batches through a level filter", async () => {
+  const seen: string[] = [];
+  const logger = createLogger(
+    filterLogPrinter(
+      {
+        print({ record }) {
+          seen.push(record.message);
+        },
+        async flush() {
+          await Promise.resolve();
+          seen.push("flush");
+        },
+      },
+      "info",
+    ),
+  );
+  logger.info("first");
+  const first = logger.flush();
+  logger.info("next");
+  await Promise.all([first, logger.flush()]);
+  expect(seen).toEqual(["first", "flush", "next", "flush"]);
 });

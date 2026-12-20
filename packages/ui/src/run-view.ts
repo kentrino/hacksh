@@ -301,7 +301,8 @@ function Activity({
   return createElement(
     Box,
     { flexDirection: "column" },
-    lines.map(({ text, rail, tree, tint, background, valueStyle, countStyle }, key) => {
+    lines.map(({ render, text, rail, tree, tint, background, valueStyle, countStyle }, key) => {
+      if (render) return createElement(Text, { key, wrap: "truncate-end" }, render());
       const body = color && countStyle ? text.slice(0, countStyle.start) : text;
       const fill =
         color && background

@@ -16,7 +16,7 @@ import {
   type SelectOptions,
   type TextOptions,
 } from "@hacksh/runtime";
-import type { TerminalInput } from "@hacksh/printer";
+import type { TerminalInput } from "@hacksh/plain-printer";
 
 const violations = new WeakMap<object, Error>();
 

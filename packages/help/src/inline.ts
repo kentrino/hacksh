@@ -1,4 +1,4 @@
-import type { UsageOptionSummary } from "@hacksh/printer";
+import type { UsageOptionSummary } from "@hacksh/plain-printer";
 import type { HelpCommand } from "./describe.ts";
 import { summarizeUsage } from "./summary.ts";
 
