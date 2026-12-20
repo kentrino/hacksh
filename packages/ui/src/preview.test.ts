@@ -46,6 +46,7 @@ it("keeps failure diagnostics available until explicit exit and restores shell h
     child.write("f");
     await waitFor("× node");
     await waitFor("Render failed: invalid ribbon geometry");
+    await waitFor("Enter / q finish");
     expect(screen()).toContain("$ node src/preview-render.ts --fail");
     child.write("v");
     await waitFor("▸ Verbose");

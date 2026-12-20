@@ -254,7 +254,7 @@ if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error("Run the prev
 let result = "";
 let failure = "";
 const app = render(createElement(ThemeProvider, { theme }, createElement(Preview)), {
-  incrementalRendering: true,
+  interactive: true,
 });
 await app.waitUntilExit();
 if (result) process.stdout.write(result);
