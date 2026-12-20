@@ -49,6 +49,11 @@
           "type": "json",
           "path": "packages/hacksh/package.json",
           "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "examples/packable-cli/package.json",
+          "jsonpath": "$.dependencies.hacksh"
         }
       ]
     }

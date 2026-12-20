@@ -254,8 +254,8 @@ node --input-type=module -e '
   const examplePkg = JSON.parse(readFileSync(process.argv[2], "utf8"));
   const range = examplePkg.dependencies?.hacksh;
   assert.equal(typeof range, "string", "packable-cli must declare hacksh dependency");
-  const match = /^\^(\d+)\.(\d+)\.(\d+)$/.exec(range);
-  assert.ok(match, `Expected caret semver range for hacksh, got: ${range}`);
+  const match = /^\^?(\d+)\.(\d+)\.(\d+)$/.exec(range);
+  assert.ok(match, `Expected exact or caret semver range for hacksh, got: ${range}`);
   const [maj, min, pat] = hackshPkg.version.split(".").map(Number);
   const [rMaj, rMin, rPat] = match.slice(1).map(Number);
   const satisfies =
