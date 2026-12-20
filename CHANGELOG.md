@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.36.0](https://github.com/kentrino/hacksh/compare/v0.35.0...v0.36.0) (2026-12-20)
+
+
+### ⚠ BREAKING CHANGES
+
+* **hacksh:** unify error model on HackshError and detail.kind ([#104](https://github.com/kentrino/hacksh/issues/104))
+
+### Features
+
+* **hacksh:** unify error model on HackshError and detail.kind ([#104](https://github.com/kentrino/hacksh/issues/104)) ([a626d25](https://github.com/kentrino/hacksh/commit/a626d2500db1e9b879380d85a1f61212a4df82c8))
+
 ## [0.35.0](https://github.com/kentrino/hacksh/compare/v0.34.0...v0.35.0) (2026-12-20)
 
 
