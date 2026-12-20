@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.37.0](https://github.com/kentrino/hacksh/compare/v0.36.0...v0.37.0) (2026-12-20)
+
+
+### Features
+
+* **hacksh:** add selectPrinter and hacksh/context ([#106](https://github.com/kentrino/hacksh/issues/106)) ([3a8e60f](https://github.com/kentrino/hacksh/commit/3a8e60fbb6e59160a9164ce25588ee8a69b2a9cc))
+
 ## [0.36.0](https://github.com/kentrino/hacksh/compare/v0.35.0...v0.36.0) (2026-12-20)
 
 
