@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.42.2](https://github.com/kentrino/hacksh/compare/v0.42.1...v0.42.2) (2026-12-22)
+
+
+### Refactoring
+
+* **examples:** split features, preview and greet into workspace packages ([#121](https://github.com/kentrino/hacksh/issues/121)) ([adc6056](https://github.com/kentrino/hacksh/commit/adc605629560b505c41ce6d7dea8c9551f0baade))
+
 ## [0.42.1](https://github.com/kentrino/hacksh/compare/v0.42.0...v0.42.1) (2026-12-22)
 
 
