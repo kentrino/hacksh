@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.42.0](https://github.com/kentrino/hacksh/compare/v0.41.0...v0.42.0) (2026-12-22)
+
+
+### ⚠ BREAKING CHANGES
+
+* **ui:** rename plain/pretty printer factories to createPlainPrinter, createPlainLogPrinter, and createPrettyLogPrinter, and remove deprecated createPrettyPrinter.
+
+### Features
+
+* **ui:** add standalone terminal UI and rename printer factories ([#117](https://github.com/kentrino/hacksh/issues/117)) ([6e365c1](https://github.com/kentrino/hacksh/commit/6e365c174ead6995c05ebb207cec31473958b76e))
+
 ## [0.41.0](https://github.com/kentrino/hacksh/compare/v0.40.0...v0.41.0) (2026-12-20)
 
 
