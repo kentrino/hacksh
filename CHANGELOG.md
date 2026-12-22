@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.42.1](https://github.com/kentrino/hacksh/compare/v0.42.0...v0.42.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **exec:** preserve terminal ownership and CRLF for child output ([#119](https://github.com/kentrino/hacksh/issues/119)) ([e1efb6c](https://github.com/kentrino/hacksh/commit/e1efb6cb0e2a3f53855bb5676efacf4437dc4188))
+
 ## [0.42.0](https://github.com/kentrino/hacksh/compare/v0.41.0...v0.42.0) (2026-12-22)
 
 
