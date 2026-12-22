@@ -1,9 +1,9 @@
 import { expect, it } from "vite-plus/test";
-import { key, openTerminal } from "../../scripts/test-support/terminal.ts";
+import { key, openTerminal } from "../../../scripts/test-support/terminal.ts";
 
 function dashboard(env: Record<string, string> = {}) {
   return openTerminal(new URL("./preview.ts", import.meta.url), {
-    preload: new URL("./register-source.ts", import.meta.url),
+    preload: new URL("../../../scripts/test-support/register-source.ts", import.meta.url),
     args: ["dashboard"],
     rows: 60,
     env: { NO_COLOR: "1", ...env },

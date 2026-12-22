@@ -30,15 +30,23 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: ["packages/*/src/**/*.test.ts", "examples/src/**/*.test.ts", "scripts/**/*.test.ts"],
+    include: ["packages/*/src/**/*.test.ts", "examples/*/src/**/*.test.ts", "scripts/**/*.test.ts"],
     alias: [
       {
         find: /^hacksh$/,
         replacement: fileURLToPath(new URL("./packages/hacksh/src/index.ts", import.meta.url)),
       },
       {
+        find: /^hacksh\/ui$/,
+        replacement: fileURLToPath(new URL("./packages/hacksh/src/ui.ts", import.meta.url)),
+      },
+      {
         find: /^hacksh\/context$/,
         replacement: fileURLToPath(new URL("./packages/hacksh/src/context.ts", import.meta.url)),
+      },
+      {
+        find: /^hacksh\/logging$/,
+        replacement: fileURLToPath(new URL("./packages/hacksh/src/logging.ts", import.meta.url)),
       },
       {
         find: /^hacksh\/printer$/,

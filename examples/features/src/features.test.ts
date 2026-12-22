@@ -1,14 +1,8 @@
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import {
-  createStubExec,
-  createStubPrompter,
-  createStubStdin,
-  runTestCommand,
-} from "hacksh/testing";
+import { createStubExec, createStubStdin, runTestCommand } from "hacksh/testing";
 import { features, runFeatures } from "./features.ts";
-import { preview } from "./preview.ts";
 
 const exampleDir = dirname(fileURLToPath(import.meta.url));
 const data = { invokedAt: "2026-01-01T00:00:00.000Z" };
@@ -19,27 +13,7 @@ afterEach(() => {
   process.exitCode = initialExitCode;
 });
 
-describe("hacksh examples", () => {
-  it.each(["", "render", "config", "config show"])(
-    "shows preview help without running a command %s",
-    async (path) => {
-      const exec = createStubExec(() => ({ stdout: "" }));
-      const result = await runTestCommand(preview, [...path.split(" ").filter(Boolean), "--help"], {
-        exec,
-      });
-      expect(result.exitCode).toBe(0);
-      expect(exec.calls).toHaveLength(0);
-    },
-  );
-
-  it("renders a named scene without prompts", async () => {
-    const exec = createStubExec(() => ({ stdout: "" }));
-    const result = await runTestCommand(preview, ["render", "-y", "-n", "Dawn"], { exec });
-    expect(result.exitCode).toBe(0);
-    expect(exec.calls).toHaveLength(1);
-    expect(JSON.stringify(result.events)).toContain("Rendered Dawn over Sapporo");
-  });
-
+describe("features", () => {
   it("runs features types with positionals, arrays, objects, and records", async () => {
     const result = await runTestCommand(
       features,
@@ -101,6 +75,26 @@ describe("hacksh examples", () => {
     });
   });
 
+  it("inherits the invocation's exec and scopes the helper's logger", async () => {
+    const exec = createStubExec(() => ({ stdout: "v22.18.0" }));
+    const result = await runTestCommand(features, ["context"], { exec, data });
+
+    expect(result.exitCode).toBe(0);
+    expect(exec.calls).toHaveLength(1);
+    expect(exec.calls[0]?.command.args).toEqual(["--version"]);
+    expect(result.events).toContainEqual({
+      type: "output",
+      kind: "text",
+      text: "v22.18.0\n",
+    });
+    expect(result.events).toContainEqual(
+      expect.objectContaining({
+        type: "log",
+        record: expect.objectContaining({ category: expect.arrayContaining(["runtime"]) }),
+      }),
+    );
+  });
+
   it("stubs exec in features exec", async () => {
     const exec = createStubExec(() => ({ stdout: "stubbed-output\n" }));
     const result = await runTestCommand(features, ["exec", "--secret", "s3cr3t"], {
@@ -137,11 +131,40 @@ describe("hacksh examples", () => {
     expect(result.events).toEqual([{ type: "output", kind: "json", data: expected }]);
   });
 
-  it("keeps log records separate from command output", async () => {
-    const logged = await runTestCommand(features, ["log"], { data });
+  it("records groups and successful steps in the log example", async () => {
+    const logged = await runTestCommand(features, ["log", "--delay-ms", "0", "--countdown", "0"], {
+      data,
+    });
     expect(logged.exitCode).toBe(0);
-    expect(logged.events.some((event) => event.type === "log")).toBe(true);
+    const logEvents = logged.events.filter((event) => event.type === "log");
+    expect(logEvents.some((event) => event.record.branch?.type === "group")).toBe(true);
+    expect(logEvents.some((event) => event.record.branch?.type === "step-start")).toBe(true);
+    expect(
+      logEvents.some(
+        (event) => event.record.branch?.type === "step-end" && event.record.branch.success,
+      ),
+    ).toBe(true);
     expect(logged.events.some((event) => event.type === "output")).toBe(false);
+  });
+
+  it("records the simulated failed step without aborting the command", async () => {
+    const failed = await runTestCommand(
+      features,
+      ["log", "--delay-ms", "0", "--countdown", "0", "--fail"],
+      { data },
+    );
+    expect(failed.exitCode).toBe(0);
+    expect(
+      failed.events.some(
+        (event) =>
+          event.type === "log" &&
+          event.record.branch?.type === "step-end" &&
+          !event.record.branch.success,
+      ),
+    ).toBe(true);
+  });
+
+  it("prints only the requested JSON result", async () => {
     const printed = await runTestCommand(
       features,
       ["--profile", "prod", "output", "--format", "json"],
@@ -149,36 +172,6 @@ describe("hacksh examples", () => {
     );
     expect(printed.exitCode).toBe(0);
     expect(printed.events).toEqual([{ type: "output", kind: "json", data: { profile: "prod" } }]);
-  });
-
-  it("stubs the preview configuration workflow", async () => {
-    const prompt = createStubPrompter([
-      { kind: "autocomplete", value: "node" },
-      { kind: "select", value: "staging" },
-      { kind: "text", value: "v1.2.3" },
-      { kind: "confirm", value: true },
-    ]);
-    const result = await runTestCommand(preview, ["configure"], { prompt });
-
-    expect(result.exitCode).toBe(0);
-    expect(prompt.calls.map((call) => call.kind)).toEqual([
-      "autocomplete",
-      "select",
-      "text",
-      "confirm",
-    ]);
-    expect(
-      result.events.filter((event) => event.type === "wait").map((event) => event.wait.status),
-    ).toEqual(["active", "closed"]);
-    const jsonEvent = result.events.find(
-      (event) => event.type === "output" && event.kind === "json",
-    );
-    expect(jsonEvent?.data).toEqual({
-      framework: "node",
-      environment: "staging",
-      release: "v1.2.3",
-      confirmed: true,
-    });
   });
 
   it("reads JSON lines from stubbed stdin", async () => {

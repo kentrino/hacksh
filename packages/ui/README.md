@@ -2,7 +2,7 @@
 
 Private Ink views for a single command run. The view reads colors from the nearest `ThemeProvider` and defaults to the Ghostty Default Style Dark palette in `@hacksh/theme`. Set `HACKSH_BACKGROUND` to a six-digit hex color to preview another terminal background.
 
-See the [Aurora preview](../../examples/README.md#aurora-preview) for a runnable CLI.
+See the [Aurora preview](../../examples/README.md#preview) for a runnable CLI.
 Run `pnpm exec vp test packages/ui` for UI tests.
 
 The printer batches `RunAction` values and passes the immutable `RunStore`

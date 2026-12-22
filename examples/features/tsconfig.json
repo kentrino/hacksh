@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "hacksh": ["../../packages/hacksh/src/index.ts"],
+      "hacksh/ui": ["../../packages/hacksh/src/ui.ts"],
+      "hacksh/context": ["../../packages/hacksh/src/context.ts"],
+      "hacksh/logging": ["../../packages/hacksh/src/logging.ts"],
+      "hacksh/printer": ["../../packages/hacksh/src/printer-api.ts"],
+      "hacksh/testing": ["../../packages/hacksh/src/testing.ts"]
+    }
+  },
+  "include": ["src", "test"],
+  "exclude": ["node_modules"]
+}
