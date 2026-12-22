@@ -7,7 +7,12 @@ import { promptFrame, renderTree } from "./frames.ts";
 import { terminalBackground } from "./terminal-background.ts";
 import { appendRows, projectRunEvent } from "./run-actions.ts";
 import type { Printer, PromptPrintEvent, WaitPrintEvent } from "@hacksh/plain-printer";
-import { renderPlainLine, settledWaitRows, createPlainPrinter } from "@hacksh/plain-printer";
+import {
+  isTerminalExecEvent,
+  renderPlainLine,
+  settledWaitRows,
+  createPlainPrinter,
+} from "@hacksh/plain-printer";
 
 export { renderHelp } from "./frames.ts";
 export { terminalBackground } from "./terminal-background.ts";
@@ -143,6 +148,11 @@ export function createInteractivePrinter(
 
   return {
     print(event) {
+      // Ink is unmounted while the child reads the terminal. Print its lines
+      // once, leaving concurrent background commands in the live view.
+      if (event.type === "exec-output" && terminal.owner === "exec" && isTerminalExecEvent(event)) {
+        return plain.print(event);
+      }
       if (event.type === "raw") {
         suspend();
         try {

@@ -397,6 +397,7 @@ interface OutputPump {
 
 function createOutputPump(plan: ExecPlan, context: ExecContext): OutputPump | undefined {
   if (plan.stdout !== "print" && plan.stderr !== "print") return undefined;
+  const terminal = usesTerminal(plan, commandStdio(plan));
   const state = {
     stdout: { decoder: new StringDecoder("utf8"), tail: "" },
     stderr: { decoder: new StringDecoder("utf8"), tail: "" },
@@ -413,6 +414,7 @@ function createOutputPump(plan: ExecPlan, context: ExecContext): OutputPump | un
           groupExecEvent(
             { type: "exec-output", stream, text: displayLine(raw, plan.redact) },
             plan.reported,
+            terminal,
           ),
         );
       } catch (error) {

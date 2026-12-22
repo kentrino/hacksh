@@ -8,6 +8,7 @@ import type { UI } from "./ui.ts";
 import { commandEnvPrefix } from "@hacksh/parser";
 import {
   createPrintQueue,
+  isTerminalExecEvent,
   type NonInteractiveReason,
   type Printer,
   type PrintQueue,
@@ -145,7 +146,17 @@ export function prepareOutput(
       return semantic ? queue.printer : adapted;
     },
     get execDisplay(): PreparedOutput["execDisplay"] {
-      return semantic ? { print: (event) => queue.printer.print(event) } : commands;
+      if (semantic) return { print: (event) => queue.printer.print(event) };
+      if (external || rendering?.kind === "custom" || !caps.stderr.isTTY) return commands;
+      return {
+        ...commands,
+        print(event) {
+          // Preserve terminal ownership through the queue instead of converting the line to a task or notice.
+          if (event.type === "exec-output" && isTerminalExecEvent(event))
+            return queue.printChecked(event);
+          return commands.print(event);
+        },
+      };
     },
     printChecked: (event) => queue.printChecked(event),
     async drain() {

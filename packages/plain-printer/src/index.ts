@@ -8,6 +8,6 @@ export {
   type SymbolSet,
 } from "./plain.ts";
 export * from "./serialization.ts";
-export { groupExecEvent, execGroup } from "./exec-group.ts";
+export { groupExecEvent, execGroup, isTerminalExecEvent } from "./exec-group.ts";
 export { formatRunEvent, settledWaitRows } from "./plain.ts";
 export { renderLine as renderPlainLine } from "../dist/line.js";

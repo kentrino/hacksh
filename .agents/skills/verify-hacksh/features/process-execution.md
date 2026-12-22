@@ -12,6 +12,7 @@ Every `run` receives `exec(file, args, options)`, which starts an executable wit
 - `exec-display` prints the command and cwd on stderr, hides it with `display: false`, and masks `redact` values.
 - `exec-interactive` (fzf-like) sends `input`, lets the child read the keyboard from `/dev/tty`, and returns the captured selection.
 - `exec-inherit` (gh-run-watch-like) gives the child the terminal's stdin, stdout, and stderr.
+- With `stdin: "inherit"` and both output streams set to `"print"`, run `sh -c 'stty -opost; echo first; echo ENTER_PASSWORD >&2; read -r answer; stty opost'` in a PTY. Expect both lines aligned before sending input, even with `display: false`. These lines stay in terminal scrollback.
 - `exec-terminal-refusal` refuses `interactive: true` without a TTY or in CI (`non-interactive`), and a terminal call during a prompt (`overlapping`), without starting the child. An inherited stream still starts the child.
 - `exec-dry-run` runs one call and skips a later call in the same `run`. Text uses `#` for the plan and `$` for a call that started. A non-interactive environment, including `CI`, still shows the plan when `dryRun: true` is combined with inherited stdio and `interactive: true`. `input` with `stdin: "inherit"` is still a `TypeError`.
 
