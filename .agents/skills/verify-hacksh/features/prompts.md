@@ -38,3 +38,11 @@ Preconditions:
 - Confirm accepts the keystroke without Enter; `send y\r` leaves a stray Enter that the next prompt may consume.
 - Redraw frames appear as raw `ESC[1A ESC[2K`; never assert that an intermediate frame is absent by substring on the raw transcript.
 - PTY output merges stderr into stdout, so the cancellation error is in `stdout` of the evidence.
+
+## Standalone UI
+
+For a consumer without a command, copy `packages/hacksh/src/fixtures/standalone-ui.ts`
+into the scratch directory and change its import to `../../../packages/hacksh/src/ui.ts`.
+Drive it once with no arguments and once with `--pretty`. Use `expect Targets?` then
+`send \r` in a PTY. Check for the selected web target, completed build, JSON result,
+and exit 0. With stdin redirected, expect exit 1 and a non-interactive multiselect error.

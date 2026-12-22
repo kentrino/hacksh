@@ -10,6 +10,8 @@ Import `Printer`, `PrintEvent`, `LogRecord`, and `HackshErrorSummary` from `hack
 
 ## Sub-features
 
+- `command-ui` checks prompt input under both Plain and Pretty.
+
 - `mode-text` renders marks and the `│` continuation bar.
 - `mode-ci` keeps that text uncolored and non-interactive when `CI` is non-empty.
 - `mode-streams` routes results to stdout and logs to stderr.
@@ -38,3 +40,33 @@ Preconditions:
 - The helper strips `CI` and `NO_COLOR` from your shell. A proof that depends on them must pass them with `--env`.
 - Piping does not select another renderer. `CI` only changes color and interaction.
 - In a PTY, stdout and stderr merge, so stream routing can only be proven without `--pty`.
+
+## Command UI selection
+
+From the repository root, use a fresh run name and drive both UIs.
+
+```sh
+RUN=command-ui-check
+DIR=verify-hacksh.local/scratch/$RUN
+mkdir -p "$DIR"
+sed 's|"../|"../../../packages/hacksh/src/|g' packages/hacksh/src/fixtures/command-ui.ts > "$DIR/cli.ts"
+printf '%s\n' 'expect Name?' 'send pvo\r' > "$DIR/steps"
+for kind in plain pretty; do
+  if [ "$kind" = plain ]; then set -- --env PLAIN=1; else set -- --unset PLAIN; fi
+  node .agents/skills/verify-hacksh/scripts/drive.mjs --run "$RUN" --label "$kind" \
+    --env NO_COLOR=1 "$@" --pty "$DIR/steps" --expect-code 0 -- "$DIR/cli.ts"
+done
+```
+
+Check for `?  Name?` in Plain and `▸ Name?` in Pretty. Both runs should print
+`saved pvo` once and exit 0. While the prompt owns input, `p`, `v`, and `o`
+must enter text even though they normally control the live view.
+
+## Live tasks and raw writes
+
+Use `packages/hacksh/src/fixtures/ui-live.ts` as the scratch consumer, adjusting
+its UI import to `../../../packages/hacksh/src/ui.ts`. Run with `--env NO_COLOR=1`
+and `--expect-code 0` in a PTY. Wait for `building files`, send `p`, wait for
+`[Build › Compile] building files`, then send `n`. The final screen should
+retain the raw lines `before` and `between`, the suspended program's output
+`suspended`, and exactly one `result`. The task history clears on flush.
