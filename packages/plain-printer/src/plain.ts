@@ -1,3 +1,4 @@
+import { isTerminalExecEvent } from "./exec-group.ts";
 import { renderLine, type Line, type Tone } from "../dist/line.js";
 import { inspect, stripVTControlCharacters, styleText } from "node:util";
 import {
@@ -916,7 +917,12 @@ export function createPlainPrinter(options: PlainPrinterInternalOptions = {}): P
         const restore = finishActivePrompt();
         if (erase || restore) stderr.write(`${erase}${restore}`);
       }
-      writeAroundFrame(stream, `${rendered}\n`, false);
+      // A terminal child (e.g. ssh -tt) can disable the terminal's LF-to-CRLF conversion.
+      const eol =
+        event.type === "exec-output" && isTerminalExecEvent(event) && isTTYWriter(stream)
+          ? "\r\n"
+          : "\n";
+      writeAroundFrame(stream, `${rendered}${eol}`, false);
     },
   };
 }
