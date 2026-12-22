@@ -6,7 +6,7 @@ import wrapAnsi from "wrap-ansi";
 import stringWidth from "string-width";
 
 import type { RunStore } from "./store.ts";
-import { layout, railEnd, type Section, type Disclosure } from "./layout.ts";
+import { layout, railEnd, type Row, type Section, type Disclosure } from "./layout.ts";
 
 interface Props {
   store: RunStore;
@@ -172,7 +172,6 @@ function Activity({
   initialExpanded,
   initialVerbose = false,
 }: Props): ReactElement {
-  const theme = useTheme();
   const { columns, rows } = useWindowSize();
   const width = Math.max(1, columns);
   const [expanded, setExpanded] = useState<ReadonlySet<Disclosure>>(
@@ -298,12 +297,25 @@ function Activity({
     }
   });
 
+  return createElement(LogRows, { lines, width, color });
+}
+
+export function LogRows({
+  lines,
+  width,
+  color,
+}: {
+  lines: Row[];
+  width: number;
+  color: boolean;
+}): ReactElement {
+  const theme = useTheme();
   return createElement(
     Box,
     { flexDirection: "column" },
-    lines.map(({ render, text, rail, tree, tint, background, valueStyle, countStyle }, key) => {
+    lines.map(({ render, text, rail, tree, tint, background, valueStyle, suffixStyle }, key) => {
       if (render) return createElement(Text, { key, wrap: "truncate-end" }, render());
-      const body = color && countStyle ? text.slice(0, countStyle.start) : text;
+      const body = color && suffixStyle ? text.slice(0, suffixStyle.start) : text;
       const fill =
         color && background
           ? " ".repeat(
@@ -331,13 +343,13 @@ function Activity({
           },
           color && valueStyle
             ? body.slice(0, valueStyle.start)
-            : body || (countStyle || fill ? "" : " "),
+            : body || (suffixStyle || fill ? "" : " "),
           color &&
             valueStyle &&
             createElement(Text, { color: theme[valueStyle.color] }, body.slice(valueStyle.start)),
           color &&
-            countStyle &&
-            createElement(Text, { color: theme[countStyle.color] }, text.slice(countStyle.start)),
+            suffixStyle &&
+            createElement(Text, { color: theme[suffixStyle.color] }, text.slice(suffixStyle.start)),
           fill,
         ),
       );

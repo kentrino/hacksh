@@ -38,7 +38,18 @@ export const summaryKindEqualsSummaryField: Exact<
 // Pin published union discriminants and absence of schemaVersion against bundled declarations.
 export const printEventTypesPinned: Exact<
   Printer.PrintEvent["type"],
-  "usage" | "version" | "error" | "log" | "prompt" | "wait" | "output" | "exec" | "exec-output"
+  | "raw"
+  | "notice"
+  | "task"
+  | "usage"
+  | "version"
+  | "error"
+  | "log"
+  | "prompt"
+  | "wait"
+  | "output"
+  | "exec"
+  | "exec-output"
 > = true;
 export const errorKindsPinned: Exact<
   Main.HackshErrorKind,

@@ -336,8 +336,39 @@ export interface ExecOutputPrintEvent {
   text: string;
 }
 
+export interface RawPrintEvent {
+  type: "raw";
+  stream: PrintStream;
+  text: string;
+}
+
+/** A diagnostic on stderr with a title, optional tone, structured details and extra lines. */
+export interface Notice {
+  title: string;
+  tone?: "info" | "warning" | "error";
+  details?: Readonly<Record<string, unknown>>;
+  lines?: readonly string[];
+}
+
+export interface NoticePrintEvent {
+  type: "notice";
+  notice: Notice;
+}
+
+/** Display-only. The level selects a tone and never controls log routing. */
+export interface TaskPrintEvent {
+  type: "task";
+  update?: true;
+  record: LogPrintEvent["record"] & { level: "info" | "error" };
+  /** Child process source. Task display always goes to stderr. */
+  stream?: PrintStream;
+}
+
 /** A semantic, command- and schema-free output value emitted by hacksh. */
 export type PrintEvent =
+  | RawPrintEvent
+  | TaskPrintEvent
+  | NoticePrintEvent
   | UsagePrintEvent
   | VersionPrintEvent
   | ErrorPrintEvent
@@ -363,13 +394,15 @@ export function eventStream(event: PrintEvent): PrintStream {
   if (
     event.type === "prompt" ||
     event.type === "wait" ||
+    event.type === "notice" ||
+    event.type === "task" ||
     event.type === "error" ||
     event.type === "exec" ||
     event.type === "exec-output" ||
     event.type === "log"
   )
     return "stderr";
-  if (event.type === "usage") return event.stream;
+  if (event.type === "usage" || event.type === "raw") return event.stream;
   return "stdout";
 }
 

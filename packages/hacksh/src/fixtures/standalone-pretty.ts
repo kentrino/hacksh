@@ -1,5 +1,5 @@
-import { logger, pretty } from "../logging.ts";
-const log = logger({ printer: pretty({ color: false }) });
+import { logger, createPrettyLogPrinter } from "../logging.ts";
+const log = logger({ printer: createPrettyLogPrinter({ color: false }) });
 log.group("API").info("connected");
 await new Promise<void>((resolve) => {
   function done(chunk: Buffer) {

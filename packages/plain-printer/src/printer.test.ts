@@ -1245,3 +1245,22 @@ describe("password and multiselect prompt rendering", () => {
     expect(emptyOutput.stderr[0]).toBe("+  Optional: (none)\n");
   });
 });
+
+it("does not write blank lines for task groups", async () => {
+  const output = memoryWriters();
+  await createPlainPrinter(output.writers).print({
+    type: "task",
+    record: {
+      branch: { type: "group", id: "group" },
+      level: "info",
+      kind: "message",
+      message: "Build",
+      rawMessage: "Build",
+      category: [],
+      properties: {},
+      timestamp: 0,
+    },
+  });
+  expect(output.stderr).toEqual([]);
+  expect(output.stdout).toEqual([]);
+});

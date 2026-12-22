@@ -1,5 +1,5 @@
 import { defineCommand, runCommand, runMain } from "../index.ts";
-import { createPrettyPrinter } from "../printer-api.ts";
+import { createPlainPrinter } from "../printer-api.ts";
 
 const mode = process.argv[2];
 const baseline = {
@@ -37,7 +37,7 @@ if (mode === "password-abort") {
     process.argv.slice(3),
     {
       env: { NO_COLOR: "1" },
-      printer: createPrettyPrinter({ color: false }),
+      printer: createPlainPrinter({ color: false }),
       signal: abortController.signal,
     },
   );
@@ -107,6 +107,6 @@ await runMain(
   {
     argv: process.argv.slice(3),
     env: { NO_COLOR: "1" },
-    printer: createPrettyPrinter({ color: false }),
+    printer: createPlainPrinter({ color: false }),
   },
 );

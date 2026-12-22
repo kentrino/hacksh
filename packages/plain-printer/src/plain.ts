@@ -10,11 +10,13 @@ import {
   type LogLevel,
   type LogRecord,
   type MultiselectPromptState,
+  type Notice,
   type OutputPrintEvent,
   type OutputWriter,
   type PasswordPromptState,
   type Printer,
   type PrintEvent,
+  type RawPrintEvent,
   type PromptPrintEvent,
   type PromptState,
   type SelectPromptState,
@@ -22,12 +24,13 @@ import {
   type StreamColors,
   type TerminalOutput,
   type TextPromptState,
+  type UsagePrintEvent,
   type WaitPrintEvent,
   type WaitState,
 } from "./printer.ts";
 import { formatExecCommand, normalizeJson } from "./serialization.ts";
 
-type DecoratedEvent = Exclude<PrintEvent, OutputPrintEvent>;
+type DecoratedEvent = Exclude<PrintEvent, OutputPrintEvent | RawPrintEvent>;
 /** Events drawn with a mark and the generic line layout; child output has its own renderer. */
 type MarkedEvent = Exclude<DecoratedEvent, ExecOutputPrintEvent>;
 
@@ -136,7 +139,7 @@ export interface PlainPrinterOptions {
 
 export interface PlainPrinterInternalOptions extends PlainPrinterOptions {
   readonly frameContext?: () => readonly string[];
-  readonly renderActivePrompt?: (prompt: PromptState) => string;
+  readonly renderActivePrompt?: ((prompt: PromptState) => string) | undefined;
 }
 
 function safelyInspect(value: unknown): string {
@@ -174,8 +177,8 @@ function logLines(record: LogRecord): string[] {
   ];
 }
 
-function errorLines(error: HackshErrorSummary): string[] {
-  const lines = error.message.split("\n");
+export function errorNotice(error: HackshErrorSummary): Notice {
+  const lines: string[] = [];
   const details: Record<string, unknown> = {};
   if (error.properties !== undefined) Object.assign(details, error.properties);
   let issues: readonly StdinIssueSummary[] | undefined;
@@ -228,7 +231,7 @@ function errorLines(error: HackshErrorSummary): string[] {
     }
   }
   if (error.cause !== undefined) details.cause = error.cause;
-  lines.push(...propertyLines(details));
+
   if (issues !== undefined) {
     for (const { path, message } of issues) {
       const label = path?.join(".") || issueFallback;
@@ -236,7 +239,7 @@ function errorLines(error: HackshErrorSummary): string[] {
       lines.push(`  ${first}`, ...rest.map((line) => `    ${line}`));
     }
   }
-  return lines;
+  return { title: error.message, tone: "error" as const, details, lines };
 }
 
 function outputText(event: OutputPrintEvent): string {
@@ -245,6 +248,7 @@ function outputText(event: OutputPrintEvent): string {
 }
 
 function eventMark(event: MarkedEvent): PlainMark {
+  if (event.type === "notice") return event.notice.tone ?? "info";
   if (event.type === "usage") return "usage";
   if (event.type === "version") return "version";
   if (event.type === "error") return "errorEvent";
@@ -260,8 +264,15 @@ function eventLines(event: MarkedEvent): string[] {
       return event.text.split("\n");
     case "version":
       return event.version.split("\n");
+    case "notice":
+      return [
+        ...event.notice.title.split("\n"),
+        ...propertyLines(event.notice.details ?? {}),
+        ...(event.notice.lines ?? []).map((line) => stripVTControlCharacters(line)),
+      ];
     case "error":
-      return errorLines(event.error);
+      return eventLines({ type: "notice", notice: errorNotice(event.error) });
+    case "task":
     case "log":
       return logLines(event.record);
     case "wait":
@@ -339,7 +350,7 @@ function describeLines(
     };
   }
   const mark = eventMark(event);
-  if (event.type === "log") {
+  if (event.type === "log" || event.type === "task") {
     const { scope, branch, message } = event.record;
     const path = scope?.map((part) => part.name.replace(/[\r\n]/gu, " ")).join(" › ");
     const prefix = path ? "[" + path + "] " : undefined;
@@ -347,22 +358,28 @@ function describeLines(
       if (branch.type === "group") return { rows: [], rawLines: [] };
       const ascii = symbols === asciiSymbols;
       const end = branch.type === "step-end" ? branch : undefined;
-      const icon = !end
-        ? ascii
-          ? ">"
-          : "→"
-        : end.success
-          ? symbols.marks.success
-          : ascii
-            ? "x"
-            : "✘";
-      const duration = end ? " (" + (end.durationMs / 1000).toFixed(1) + "s)" : "";
+      const icon = end?.skipped
+        ? "#"
+        : !end
+          ? ascii
+            ? ">"
+            : "→"
+          : end.success
+            ? symbols.marks.success
+            : ascii
+              ? "x"
+              : "✘";
+      const duration = end?.skipped
+        ? " (skipped)"
+        : end
+          ? " (" + (end.durationMs / 1000).toFixed(1) + "s)"
+          : "";
       return {
         rows: [
           {
             path: prefix,
             mark: icon,
-            tone: !end ? "cyan" : end.success ? "green" : "red",
+            tone: !end || end.skipped ? "cyan" : end.success ? "green" : "red",
             gap: " ",
             body: message.replace(/[\r\n]/gu, " ") + duration,
           },
@@ -405,10 +422,20 @@ function describeLines(
   };
 }
 
+/** Render an entire help block before the UI takes ownership of the terminal. */
+export function renderPlainHelp(event: UsagePrintEvent, color: boolean, symbols?: SymbolSet) {
+  return (
+    describeLines(event, symbols === "ascii" ? asciiSymbols : unicodeSymbols, false)
+      .rows.map((row) => renderLine(row, color))
+      .join("\n") + "\n"
+  );
+}
+
 export function formatRunEvent(
   event: Exclude<PrintEvent, PromptPrintEvent | WaitPrintEvent>,
   color: boolean,
 ) {
+  if (event.type === "raw") return { rows: [], lines: [], rawLines: [], text: event.text };
   if (event.type === "output")
     return { rows: [], lines: [], rawLines: [], text: outputText(event) };
   const formatted = describeLines(event, unicodeSymbols, false);
@@ -863,6 +890,10 @@ export function createPlainPrinter(options: PlainPrinterInternalOptions = {}): P
 
   return {
     print(event) {
+      if (event.type === "raw") {
+        writeAroundFrame(event.stream === "stdout" ? stdout : stderr, event.text, false);
+        return;
+      }
       if (event.type === "output") {
         writeAroundFrame(stdout, outputText(event), true);
         return;
@@ -875,7 +906,9 @@ export function createPlainPrinter(options: PlainPrinterInternalOptions = {}): P
         printPrompt(event);
         return;
       }
-      if (event.type === "log" && event.record.branch?.type === "group") return;
+      if (event.type === "task" && event.update) return;
+      if ((event.type === "log" || event.type === "task") && event.record.branch?.type === "group")
+        return;
       const rendered = render(event);
       const stream = eventStream(event) === "stdout" ? stdout : stderr;
       if (activePrompt && event.type === "error") {

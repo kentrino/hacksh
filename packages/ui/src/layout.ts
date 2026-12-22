@@ -13,7 +13,7 @@ export interface Row {
   branch?: Branch;
   rail?: string;
   tree?: string;
-  countStyle?: { start: number; color: keyof Theme };
+  suffixStyle?: { start: number; color: keyof Theme };
   tint?: keyof Theme;
   valueStyle?: { start: number; color: keyof Theme };
   background?: boolean;
@@ -169,7 +169,7 @@ function entryRows(
     let remaining = badge.length;
     for (let i = rows.length - 1; i >= 0 && remaining > 0; i--) {
       const row = rows[i]!;
-      row.countStyle = { start: Math.max(0, row.text.length - remaining), color };
+      row.suffixStyle = { start: Math.max(0, row.text.length - remaining), color };
       remaining -= row.text.length;
     }
   }
@@ -310,29 +310,49 @@ function logPage(
   );
 }
 
-function branchRows(node: Branch, width: number): Row[] {
+function branchRows(node: Branch, width: number, history: LogHistory, verbose: boolean): Row[] {
   const now = Date.now();
   const duration =
     node.end?.durationMs ??
     (node.started === undefined ? undefined : Math.max(0, now - node.started));
-  const icon = node.end
-    ? node.end.success
-      ? "✔ "
-      : "✘ "
-    : node.started === undefined
-      ? ""
-      : spinner[Math.floor(now / 100) % spinner.length] + " ";
+  const icon = node.end?.skipped
+    ? "↷ "
+    : node.end
+      ? node.end.success
+        ? "✔ "
+        : "✘ "
+      : node.started === undefined
+        ? ""
+        : spinner[Math.floor(now / 100) % spinner.length] + " ";
+  const folded =
+    icon &&
+    node.collapsed &&
+    history.children.get(node)?.some((child) => verbose || !child.verbose);
   const title =
-    (node.collapsed ? "▶ " : "▼ ") +
-    icon +
+    (icon || (node.collapsed ? "▸ " : "▾ ")) +
     node.name +
-    (duration === undefined ? "" : " (" + (duration / 1000).toFixed(1) + "s)");
-  return wrap(title, width, options)
+    (!node.end && node.progress ? " · " + node.progress : "") +
+    (node.end?.skipped
+      ? " (skipped)"
+      : duration === undefined
+        ? ""
+        : " (" + (duration / 1000).toFixed(1) + "s)");
+  return wrap(title + (folded ? " …" : ""), width, options)
     .split("\n")
-    .map((text) => ({
+    .map((text, index, lines) => ({
       text,
+      suffixStyle:
+        folded && index === lines.length - 1
+          ? { start: text.length - 1, color: "subtleGray" }
+          : undefined,
       branch: node,
-      tint: node.end ? (node.end.success ? "strongGreen" : "strongRed") : "strongCyan",
+      tint: node.end?.skipped
+        ? "strongCyan"
+        : node.end
+          ? node.end.success
+            ? "strongGreen"
+            : "strongRed"
+          : "strongCyan",
     }));
 }
 
@@ -359,7 +379,7 @@ function treePage(
       const cap = Math.max(0, width - 8);
       const inner = width - Math.min(cap, indent.length);
       const rows = branch
-        ? branchRows(branch, inner)
+        ? branchRows(branch, inner, history, verbose)
         : detail
           ? verboseRows(store, index, inner, expanded)
           : entryRows(store, index, entry!, inner, expanded);
@@ -382,6 +402,11 @@ function treePage(
     height,
     offset,
   );
+}
+
+/** All unfolded rows for terminal scrollback, without viewport or output controls. */
+export function finalTreeRows(history: LogHistory, store: RunStore, width: number) {
+  return treePage(history, store, width, history.expanded, history.verbose, Infinity, 0).rows;
 }
 
 export function layout(

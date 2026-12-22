@@ -1,6 +1,8 @@
 export * from "./printer.ts";
 export {
   createPlainPrinter,
+  errorNotice,
+  renderPlainHelp,
   type PlainPrinterInternalOptions,
   type PlainPrinterOptions,
   type SymbolSet,

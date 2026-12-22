@@ -1,3 +1,4 @@
+import { selectDisplay } from "./command-reports.ts";
 import type { LoadedConfig } from "@hacksh/parser";
 import type { Printer, TerminalMode } from "@hacksh/plain-printer";
 import type { Exec, Prompter } from "@hacksh/runtime";
@@ -10,8 +11,8 @@ import {
   invokeWithOutput,
   runCommandOutcome,
   validateExitCodes,
-  validateSelectPrinter,
 } from "./invocation.ts";
+import type { UI } from "./ui.ts";
 import type { OutputOptions } from "./output-policy.ts";
 import { resolveCommandRoute, type CommandRoute } from "./route.ts";
 
@@ -86,11 +87,19 @@ export type PrinterSelector<RootArgs = Record<string, unknown>> = (
 
 type PrinterSelectionOptions<RootArgs> =
   | {
+      /** Use a fresh invocation of the supplied UI, with command-scoped I/O and logging. */
+      ui: UI;
+      printer?: never;
+      selectPrinter?: never;
+    }
+  | {
+      ui?: never;
       /** Printer for all output. When set, it replaces the built-in pretty output. */
       printer?: Printer;
       selectPrinter?: never;
     }
   | {
+      ui?: never;
       printer?: never;
       /**
        * Select a primary printer synchronously after all root and subcommand arguments validate,
@@ -103,7 +112,7 @@ type PrinterSelectionOptions<RootArgs> =
 
 export type RunCommandOptions<Data = unknown, RootArgs = Record<string, unknown>> = Omit<
   OutputOptions,
-  "printer"
+  "printer" | "ui"
 > &
   PrinterSelectionOptions<RootArgs> &
   RunCommandFields &
@@ -121,7 +130,7 @@ export interface ExplainCommandOptions extends ConfigRunOptions {
 /**
  * Run a command and resolve to its exit code from 0 to 255, reporting a thrown `HackshError`.
  * Rejects with `TypeError` when `run` returns an invalid exit code, `exitCodes` is invalid, or
- * `printer` and `selectPrinter` are combined (or `selectPrinter` is not a function), and with any
+ * multiple UI/printer options are combined (or `selectPrinter` is not a function), and with any
  * other thrown value unchanged; none of these calls `onError`. When `selectPrinter` is set, it runs
  * synchronously once after all command arguments validate and before interactive output or the
  * handler starts (never for `--help`, `--version`, or routing/validation failures).
@@ -140,7 +149,7 @@ export async function runCommand<
 
 export type RunMainOptions<Data = unknown, RootArgs = Record<string, unknown>> = Omit<
   OutputOptions,
-  "printer"
+  "printer" | "ui"
 > &
   PrinterSelectionOptions<RootArgs> &
   ConfigRunOptions &
@@ -176,7 +185,7 @@ function listenForExitSignals() {
 // payload for `unknown` or widen the root schema from `selectPrinter`.
 /**
  * Run a command as a CLI entry point, reading `process.argv` by default and applying the exit code.
- * Rejects with `TypeError` when `exitCodes` is invalid or `printer` and `selectPrinter` are
+ * Rejects with `TypeError` when `exitCodes` is invalid or multiple UI/printer options are
  * combined (or `selectPrinter` is not a function). When `selectPrinter` is set, it runs
  * synchronously once after all command arguments validate and before interactive output or the
  * handler starts (never for `--help`, `--version`, or routing/validation failures).
@@ -190,7 +199,7 @@ export async function runMain<
   ...[options]: OptionsArg<RunMainOptions<NoInfer<Data>, NoInfer<ResolvedRootNamedArgs<S>>>>
 ): Promise<void> {
   const exitCodes = validateExitCodes(options?.exitCodes);
-  const selectPrinter = validateSelectPrinter(options);
+  const select = selectDisplay(options);
   const signals = listenForExitSignals();
   let exitCode: number;
   try {
@@ -205,7 +214,7 @@ export async function runMain<
         location: options,
         onError: options?.onError,
         exitCodes,
-        ...(selectPrinter === undefined ? {} : { selectPrinter }),
+        ...(select === undefined ? {} : { select }),
         reportUnexpected: true,
       },
     ));

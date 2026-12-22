@@ -1,5 +1,5 @@
 import { defineFeature } from "./feature-command.ts";
-import { createPrettyPrinter } from "hacksh/printer";
+import { createPlainPrinter } from "hacksh/printer";
 import { prompts } from "./prompts.ts";
 import { stdinCommands, createEventJsonPrinter } from "./stdin.ts";
 import { realpathSync } from "node:fs";
@@ -331,7 +331,7 @@ export function runFeatures(
     data: { invokedAt: new Date().toISOString() },
     selectPrinter: ({ rootArgs }) => {
       if (rootArgs.events) return createEventJsonPrinter();
-      if (rootArgs.ascii) return createPrettyPrinter({ symbols: "ascii" });
+      if (rootArgs.ascii) return createPlainPrinter({ symbols: "ascii" });
       return undefined;
     },
   });

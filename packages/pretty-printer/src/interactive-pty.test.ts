@@ -10,6 +10,10 @@ async function run(state: string, initial = "") {
     rows: 12,
     initial,
   });
+  if (state !== "exit") {
+    await term.waitFor("ready log");
+    term.send("n");
+  }
   const screen = await term.finish(0);
   const raw = term.raw();
   expect(raw).toContain("\x1b[?1000h");
@@ -35,4 +39,24 @@ it("keeps logs and captured output after a failure", async () => {
 
 it("restores the terminal and replays output on process.exit", async () => {
   expect((await run("exit")).screen).toBe(result);
+});
+
+it("preserves raw diagnostics exactly once across live view teardown", async () => {
+  const { screen, raw } = await run("raw");
+  expect(raw.match(/exact diagnostic/g)).toHaveLength(1);
+  expect(screen).toBe("exact diagnostic\n" + result);
+});
+
+it("shows a structured log heading above a prompt and erases it on submission", async () => {
+  const term = openTerminal(new URL("./prompt-fixture.ts", import.meta.url), {
+    cols: 36,
+    rows: 10,
+  });
+  await term.waitFor("Ready?");
+  expect(term.screen()).toContain("Settings");
+  expect(term.screen()).not.toMatch(/Moon|Jade|[{}]/u);
+  term.send("\r");
+  const screen = await term.finish(0);
+  expect(screen).not.toContain("Settings");
+  expect(screen).toContain("Ready?");
 });

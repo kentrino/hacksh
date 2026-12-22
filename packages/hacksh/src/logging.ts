@@ -44,14 +44,14 @@ export function logger({
   return createLogger(printer, category);
 }
 
-export function plain(options: PlainPrinterOptions = {}): LogPrinter {
+export function createPlainLogPrinter(options: PlainPrinterOptions = {}): LogPrinter {
   return createPlainPrinter(options);
 }
 
 /** Use a live tree on a terminal and linear output when redirected. */
-export function pretty({ color }: { color?: boolean } = {}): LogPrinter {
+export function createPrettyLogPrinter({ color }: { color?: boolean } = {}): LogPrinter {
   const mode = resolveTerminalMode();
-  if (!mode.interactive) return plain({ color });
+  if (!mode.interactive) return createPlainLogPrinter({ color });
   let live: Promise<InteractivePrinter> | undefined;
   return {
     async print(event) {

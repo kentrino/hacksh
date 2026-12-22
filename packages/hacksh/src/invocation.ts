@@ -1,10 +1,8 @@
 import { commandEnvPath, resolveArgLayers, tokenizeCommandArgs } from "@hacksh/parser";
-import { resolveTerminalMode, type Printer } from "@hacksh/plain-printer";
 import {
   createExec,
   createStdin,
   createWait,
-  PromptController,
   type Exec,
   type ExecContext,
   type Prompter,
@@ -21,25 +19,16 @@ import type {
   RootCommandDef,
 } from "./command.ts";
 import { isAutoPromptEligible, pickSubcommand, promptMissingArgs } from "./auto-prompt.ts";
-import { commandErrorExitCode, reportCommandError } from "./command-error.ts";
-import { createOutput } from "./command-output.ts";
+import { commandErrorExitCode } from "./command-error.ts";
 import {
   handleCompleteInvocation,
   isBuiltinCompletionCommand,
   withCompletionSupport,
 } from "./completion.ts";
 import { runWithInvocationContext } from "@hacksh/context";
-import {
-  attachUsageCommand,
-  HackshError,
-  setUsageCommand,
-  summarizeErrors,
-  summarizeUnexpectedError,
-} from "./errors.ts";
+import { attachUsageCommand, HackshError, setUsageCommand } from "./errors.ts";
 import { assertExitCode, isExitCode } from "./exit-code.ts";
 import { invocationConfig } from "./explain.ts";
-import { createCommandLogger } from "@hacksh/logging";
-import { filterLogPrinter } from "./log-printer.ts";
 import type { OutputOptions } from "./output-policy.ts";
 import { resolvePackageVersion } from "./package-version.ts";
 import { parseCommandArgs } from "./parser.ts";
@@ -51,11 +40,17 @@ import type {
   ConfigRunOptions,
   ExitCodeCategory,
   ExitCodeOverrides,
-  PrinterSelector,
   RunCommandOptions,
 } from "./run.ts";
+import {
+  commandReports,
+  selectDisplay,
+  type CommandReports,
+  type SelectDisplay,
+} from "./command-reports.ts";
+import { withUIStreams } from "./ui-adapter.ts";
 import { withPreparedOutput, type PreparedOutput } from "./terminal-output.ts";
-import { renderUsage, showUsage } from "./usage.ts";
+import { renderUsage } from "./usage.ts";
 
 const EXIT_CODE_CATEGORIES: ReadonlySet<string> = new Set<ExitCodeCategory>([
   "usage",
@@ -79,19 +74,6 @@ export function validateExitCodes(value: unknown): ExitCodeOverrides {
     }
   }
   return value as ExitCodeOverrides;
-}
-
-export function validateSelectPrinter(
-  options: { printer?: unknown; selectPrinter?: unknown } | undefined,
-): PrinterSelector<any> | undefined {
-  if (options === undefined) return undefined;
-  if (options.printer !== undefined && options.selectPrinter !== undefined) {
-    throw new TypeError("Options `printer` and `selectPrinter` cannot both be set");
-  }
-  if (options.selectPrinter !== undefined && typeof options.selectPrinter !== "function") {
-    throw new TypeError("Option `selectPrinter` must be a function");
-  }
-  return options.selectPrinter as PrinterSelector<any> | undefined;
 }
 
 export function invocationData<Data>(options: { data?: Data } | undefined): Data {
@@ -142,7 +124,7 @@ export interface Invocation<Data> {
   location?: ConfigRunOptions;
   onError?: (error: HackshError) => void | Promise<void>;
   exitCodes: ExitCodeOverrides;
-  selectPrinter?: PrinterSelector<any>;
+  select?: SelectDisplay;
   /** Collect the records a pipe command writes into `CommandOutcome.records`. */
   collectRecords?: boolean;
   /** Report errors that are not `HackshError` and exit with the `unexpected` code instead of rejecting. */
@@ -159,7 +141,7 @@ interface BaseContextParts<Data> {
   root: AnyCommandDef;
   command: AnyCommandDef;
   commandPath: readonly string[];
-  category: readonly string[];
+  pipeWait: boolean;
   args: BaseCommandContext<ArgsSchema>["args"];
   rootArgs: unknown;
   rawArgs: RawArgs;
@@ -179,6 +161,7 @@ function createBaseContext<Data>(
   parts: BaseContextParts<Data>,
 ): BaseCommandContext<ArgsSchema, Data> {
   const { root, commandPath, output, signal, location } = parts;
+  const wait = parts.pipeWait ? createWait(parts.waitContext) : output.ui.wait;
   let resolvedPaths: ReturnType<typeof resolveAppPaths> | undefined;
   return {
     command: parts.command,
@@ -187,8 +170,8 @@ function createBaseContext<Data>(
     args: parts.args,
     rootArgs: parts.rootArgs,
     rawArgs: parts.rawArgs,
-    logger: createCommandLogger(output.printer, parts.category),
-    wait: createWait(parts.waitContext),
+    logger: output.logger,
+    wait,
     exec: parts.exec ?? createExec(parts.execContext),
     signal,
     data: parts.data,
@@ -214,39 +197,23 @@ async function executeCommand<Data>(
   hooks?: { prompt?: Prompter; exec?: Exec },
   location: ConfigRunOptions = {},
   recording?: RecordCollector,
-  selectPrinter?: PrinterSelector<any>,
+  select?: SelectDisplay,
 ): Promise<number> {
-  const { printer } = output;
   const argEnv = env ?? process.env;
   let effectiveArgv: readonly string[] = argv;
   let resolved = resolveCommand(root, effectiveArgv);
   if (root.version !== undefined && resolved.segments[0]?.tokenized.version) {
     const version =
       root.version === "auto" ? await resolvePackageVersion(process.argv[1]) : root.version;
-    await printer.print({ type: "version", version });
+    await output.reports.version(version);
     return 0;
   }
   if (resolved.segments.some(({ tokenized }) => tokenized.help)) {
-    await showUsage(root, { commandPath: resolved.commandPath, printer });
+    await output.reports.usage(root, resolved.commandPath);
     return 0;
   }
 
-  let sharedPrompter: Prompter | undefined;
-  const getPrompter = (): Prompter => {
-    sharedPrompter ??=
-      hooks?.prompt ??
-      new PromptController({
-        interactive: output.interactive,
-        ...(output.nonInteractiveReason === undefined
-          ? {}
-          : { nonInteractiveReason: output.nonInteractiveReason }),
-        input: output.input,
-        print: (event) => output.printChecked(event),
-        terminal: output.terminal,
-        signal,
-      });
-    return sharedPrompter;
-  };
+  const getPrompter = () => hooks?.prompt ?? output.ui.prompt;
 
   while (
     !resolved.command.run &&
@@ -365,18 +332,7 @@ async function executeCommand<Data>(
   const commandPath = [...resolved.commandPath];
   const category = [...(root.name === undefined ? [] : [root.name]), ...commandPath];
   output.setCategory(category);
-  if (selectPrinter && !isBuiltinCompletion) {
-    const mode =
-      output.mode ??
-      resolveTerminalMode({
-        env: argEnv,
-        stdinIsTTY: output.input.isTTY,
-        stdoutIsTTY: output.stdout.isTTY,
-        stderrIsTTY: output.interactive,
-      });
-    const selected = selectPrinter({ rootArgs, mode });
-    if (selected !== undefined) output.setPrimaryPrinter?.(selected);
-  }
+  if (!isBuiltinCompletion) select?.(rootArgs, output);
   const contract = pipeCommand?.contract;
   if (contract === undefined && !isBuiltinCompletion && output.startInteractive) {
     await output.startInteractive(signal);
@@ -394,8 +350,7 @@ async function executeCommand<Data>(
   const execContext: ExecContext = {
     env,
     mode: { interactive: output.interactive },
-    print: (event) => printer.print(event),
-    onCommandEnd: output.onCommandEnd,
+    ...output.execDisplay,
     terminal: output.terminal,
     ...(stdin === undefined ? {} : { blocksInheritedStdin: () => stdin.blocksInheritedStdin }),
     ...(contract?.output === undefined ? {} : { blocksInheritedStdout: () => true }),
@@ -411,7 +366,7 @@ async function executeCommand<Data>(
     root,
     command: resolved.command,
     commandPath,
-    category,
+    pipeWait: commandSignal !== signal,
     args: parsed.args,
     rootArgs,
     rawArgs: {
@@ -432,13 +387,14 @@ async function executeCommand<Data>(
   if (pipeCommand === undefined) {
     // Assign onto `base` rather than spreading it, so the lazy `paths` getter survives.
     const context: CommandContext<ArgsSchema, Data> = Object.assign(base, {
-      showUsage: (options?: { printer?: Printer; stream?: "stdout" | "stderr" }) =>
-        showUsage(root, {
-          commandPath,
-          printer: options?.printer ?? printer,
-          ...(options?.stream === undefined ? {} : { stream: options.stream }),
-        }),
-      output: createOutput(printer),
+      showUsage: (options?: Parameters<CommandContext<ArgsSchema>["showUsage"]>[0]) =>
+        output.reports.usage(root, commandPath, options),
+      capabilities: output.ui.capabilities,
+      task: output.ui.task.bind(output.ui),
+      notice: output.ui.notice.bind(output.ui),
+      raw: output.ui.raw.bind(output.ui),
+      suspend: output.ui.suspend.bind(output.ui),
+      output: output.ui.output,
       prompt: getPrompter(),
       stdin: stdin!,
     });
@@ -484,7 +440,7 @@ async function executeCommand<Data>(
 
 async function handleCommandError(
   error: HackshError,
-  printer: Printer,
+  reports: CommandReports,
   root: AnyCommandDef,
   invocation: Pick<Invocation<unknown>, "onError" | "exitCodes">,
 ): Promise<CommandOutcome> {
@@ -492,41 +448,9 @@ async function handleCommandError(
   const disconnected = error.detail.kind === "pipe" && error.detail.reason === "disconnected";
   if (!disconnected) {
     if (invocation.onError) await invocation.onError(error);
-    else await reportCommandError(error, printer, root);
+    else await reports.error(error, root);
   }
   return { exitCode: commandErrorExitCode(error, invocation.exitCodes), error };
-}
-
-function stackText(error: unknown): string {
-  try {
-    return error instanceof Error ? (error.stack ?? String(error)) : String(error);
-  } catch {
-    return "[Unserializable thrown value]";
-  }
-}
-
-/** Report an error that is not a `HackshError` and keep its stack in a debug log record. */
-async function reportUnexpectedError(
-  error: unknown,
-  printer: Printer,
-  root: AnyCommandDef,
-  exitCodes: ExitCodeOverrides,
-): Promise<CommandOutcome> {
-  await printer.print({ type: "error", error: summarizeUnexpectedError(error) });
-  const stack = stackText(error);
-  await printer.print({
-    type: "log",
-    record: {
-      level: "debug",
-      kind: "message",
-      category: root.name === undefined ? [] : [root.name],
-      message: stack,
-      rawMessage: stack,
-      properties: { error: summarizeErrors(error) },
-      timestamp: Date.now(),
-    },
-  });
-  return { exitCode: exitCodes.unexpected ?? 1 };
 }
 
 /** Run a command and convert a thrown `HackshError` into a reported exit code. */
@@ -548,20 +472,20 @@ export async function invokeCommand<Data>(
       invocation.hooks,
       invocation.location,
       recording,
-      invocation.selectPrinter,
+      invocation.select,
     );
     return withRecords({ exitCode }, recording);
   } catch (error) {
     if (error instanceof HackshError) {
       return withRecords(
-        await handleCommandError(error, output.printer, root, invocation),
+        await handleCommandError(error, output.reports, root, invocation),
         recording,
       );
     }
     const aborted = invocation.signal.aborted && error === invocation.signal.reason;
     if (!invocation.reportUnexpected || aborted) throw error;
     return withRecords(
-      await reportUnexpectedError(error, output.printer, root, invocation.exitCodes),
+      await output.reports.unexpected(error, root, invocation.exitCodes),
       recording,
     );
   }
@@ -578,6 +502,7 @@ export function invokeWithOutput<Data>(
   invocation: Invocation<Data>,
 ): Promise<CommandOutcome> {
   const effectiveRoot = withCompletionSupport(root);
+  options = withUIStreams(options);
   if (effectiveRoot.completion === true && argv[0] === "__complete") {
     const exitCode = handleCompleteInvocation(effectiveRoot, argv, options);
     return Promise.resolve({ exitCode });
@@ -590,13 +515,12 @@ export function invokeWithOutput<Data>(
       isSuccess: (outcome) => outcome.exitCode === 0 && !outcome.error,
       onPrepareError: (error, fallback) => {
         if (error instanceof HackshError) {
-          return handleCommandError(error, fallback, effectiveRoot, invocation);
+          return handleCommandError(error, commandReports(fallback), effectiveRoot, invocation);
         }
         if (!invocation.reportUnexpected) throw error;
         // The log level may be what failed to resolve, so the fallback uses the default level.
-        return reportUnexpectedError(
+        return commandReports(fallback, true).unexpected(
           error,
-          filterLogPrinter(fallback, "info"),
           effectiveRoot,
           invocation.exitCodes,
         );
@@ -618,7 +542,7 @@ export async function runCommandOutcome<
   internal?: { collectRecords?: boolean },
 ): Promise<CommandOutcome> {
   const exitCodes = validateExitCodes(options?.exitCodes);
-  const selectPrinter = validateSelectPrinter(options);
+  const select = selectDisplay(options);
   return invokeWithOutput(root, argv, options ?? {}, {
     env: options?.env,
     signal: options?.signal ?? new AbortController().signal,
@@ -627,7 +551,7 @@ export async function runCommandOutcome<
     location: options,
     onError: options?.onError,
     exitCodes,
-    ...(selectPrinter === undefined ? {} : { selectPrinter }),
+    ...(select === undefined ? {} : { select }),
     ...(internal?.collectRecords ? { collectRecords: true } : {}),
   });
 }

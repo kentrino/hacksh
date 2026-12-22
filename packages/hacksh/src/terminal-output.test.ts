@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { TerminalLock } from "@hacksh/runtime";
 import { defineCommand } from "./command.ts";
 import { HackshError } from "./errors.ts";
-import { withPreparedOutput, type PreparedOutput } from "./terminal-output.ts";
+import { prepareOutput, withPreparedOutput, type PreparedOutput } from "./terminal-output.ts";
+
+const root = defineCommand({ name: "demo", run: () => 0 });
 
 function stubPreparedOutput(overrides: Partial<PreparedOutput> = {}) {
   const sequence: string[] = [];
@@ -12,25 +13,16 @@ function stubPreparedOutput(overrides: Partial<PreparedOutput> = {}) {
   const finish = vi.fn(async (success: boolean) => {
     sequence.push(`finish:${success}`);
   });
-  const output: PreparedOutput = {
-    printer: { print: () => undefined },
-    printChecked: async () => undefined,
+  const output = {
+    ...prepareOutput(root, { printer: { print() {} } }, {}),
     drain,
     finish,
-    interactive: false,
-    input: process.stdin,
-    stdout: process.stdout,
-    terminal: new TerminalLock(),
-    onCommandEnd: () => undefined,
-    setCategory: () => undefined,
     ...overrides,
   };
   return { output, sequence, drain, finish };
 }
 
 describe("withPreparedOutput", () => {
-  const root = defineCommand({ name: "demo", run: () => 0 });
-
   it("reports preparation failure to the fallback printer once without calling drain or finish", async () => {
     const events: unknown[] = [];
     const fallbackPrinter = { print: vi.fn((event) => void events.push(event)) };

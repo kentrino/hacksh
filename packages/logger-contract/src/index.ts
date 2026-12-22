@@ -10,7 +10,7 @@ export interface LogRecord {
   scope?: readonly { id: string; name: string }[];
   branch?:
     | { type: "group" | "step-start"; id: string }
-    | { type: "step-end"; id: string; success: boolean; durationMs: number };
+    | { type: "step-end"; id: string; success: boolean; durationMs: number; skipped?: boolean };
   level: LogLevel;
   kind: LogKind;
   category: readonly string[];

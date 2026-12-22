@@ -59,9 +59,48 @@ if grep -r -n --include='*.js' --exclude='interactive-*.js' -E "(from|import|req
   echo "Unexpected ink/react import in non-interactive bundle" >&2
   exit 1
 fi
+cat > src/standalone-ui.ts <<'TS'
+import assert from "node:assert/strict";
+import { HackshError, defineCommand, runMain } from "hacksh";
+import { createUI, plain, pretty, type UI } from "hacksh/ui";
+import { createPlainPrinter } from "hacksh/printer";
+const options = { signal: new AbortController().signal, category: ["demo"] };
+const ui: UI = pretty(options);
+const custom = createUI({ ...options, printer: createPlainPrinter() });
+await custom.flush();
+assert.equal(ui.capabilities.rich, false);
+try {
+  const task = ui.task("parent");
+  task.task("child").skip();
+  task.success();
+  await ui.raw("raw text\n");
+  ui.notice({ title: "diagnostic", tone: "warning" });
+  await assert.rejects(ui.prompt.confirm({ message: "Continue?" }), (error: unknown) =>
+    error instanceof HackshError && error.detail.kind === "prompt" && error.detail.reason === "non-interactive"
+  );
+  ui.logger.info("ready");
+  ui.output.println(await ui.wait(() => "done", { message: "working" }));
+} finally {
+  await ui.flush();
+}
+const command = defineCommand({
+  name: "demo",
+  async run({ wait, output }) {
+    output.println(await wait(() => "bound", { message: "testing" }));
+  },
+});
+for (const renderer of [plain(options), ui]) await runMain(command, { ui: renderer, argv: [] });
+TS
+node src/standalone-ui.ts </dev/null >ui.out 2>ui.err
+grep -qx done ui.out
+grep -qx "raw text" ui.out
+grep -q diagnostic ui.err
+grep -q skipped ui.err
+test "$(grep -cx bound ui.out)" = 2
+grep -q ready ui.err
 cat > src/standalone-logging.ts <<'TS'
-import { logger, plain, pretty, createLogger, type LogPrinter, type LogRecord } from "hacksh/logging";
-for(const printer of [plain({color:false}),pretty({color:false})]){
+import { logger, createPlainLogPrinter, createPrettyLogPrinter, createLogger, type LogPrinter, type LogRecord } from "hacksh/logging";
+for(const printer of [createPlainLogPrinter({color:false}),createPrettyLogPrinter({color:false})]){
   const standalone=logger({printer});
   standalone.info("standalone");
   await standalone.flush();
@@ -95,7 +134,7 @@ node --input-type=module -e '
     withContext,
   } from "hacksh";
   import * as contextEntry from "hacksh/context";
-  import { createPrettyPrinter, eventStream } from "hacksh/printer";
+  import { createPlainPrinter, eventStream } from "hacksh/printer";
   import { runTestCommand } from "hacksh/testing";
   import { createLogger } from "hacksh/logging";
 
@@ -247,7 +286,7 @@ node --input-type=module -e '
   fallback.logger.info("silent fallback");
 
   const stdout = [];
-  const pretty = createPrettyPrinter({
+  const pretty = createPlainPrinter({
     color: false,
     stdout: { write: (chunk) => stdout.push(chunk) },
     stderr: { write: () => {} },

@@ -133,12 +133,23 @@ function interpolate(message: string, properties: LogProperties): string {
 
 type Path = NonNullable<LogRecord["scope"]>;
 interface ActiveStep {
+  printer: LogPrinter;
   owner: Path;
   path: Path;
   parent?: ActiveStep;
   closed: boolean;
 }
 const active = new AsyncLocalStorage<ActiveStep>();
+
+// Read the current async step at the point a UI task starts.
+const targets = new WeakMap<Logger, LogPrinter>();
+export function loggerPath(logger: Logger): Path {
+  const printer = targets.get(logger);
+  for (let step = active.getStore(); step; step = step.parent) {
+    if (step.printer === printer && !step.closed) return step.path;
+  }
+  return [];
+}
 
 function createBoundLogger(
   printer: LogPrinter,
@@ -189,6 +200,7 @@ function createBoundLogger(
     const scope = currentPath();
     const id = randomUUID();
     const state: ActiveStep = {
+      printer,
       owner,
       path: [...scope, { id, name }],
       parent: active.getStore(),
@@ -221,7 +233,7 @@ function createBoundLogger(
     });
   }
 
-  return {
+  const logger: Logger = {
     category,
     trace: (message, properties) => emit("trace", "message", message, properties),
     debug: (message, properties) => emit("debug", "message", message, properties),
@@ -241,6 +253,8 @@ function createBoundLogger(
       createBoundLogger(printer, category, { ...boundProperties, ...properties }, owner),
     getChild: (child) => createBoundLogger(printer, [...category, child], boundProperties, owner),
   };
+  targets.set(logger, printer);
+  return logger;
 }
 
 /** The root owns the queue shared by every derived logger. */

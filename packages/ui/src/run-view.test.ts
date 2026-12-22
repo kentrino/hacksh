@@ -1,7 +1,7 @@
 import { renderToString } from "ink";
 import { createElement } from "react";
 import { it, expect } from "vite-plus/test";
-import { reduceRun, RunView, type RunAction } from "./index.ts";
+import { finalTreeRows, LogHistory, reduceRun, RunView, type RunAction } from "./index.ts";
 import { layout, type Disclosure } from "./layout.ts";
 
 function frame(actions: RunAction[], open: number[] = [], width = 60) {
@@ -181,9 +181,11 @@ it("aligns sibling keys and keeps the outer rail through the final expanded prop
 it("dims only the count when a structured title wraps across rows", () => {
   const action = { type: "message", title: "Scene", fields: { seed: 42 } } as const;
   for (const open of [false, true]) {
-    const rows = frame([action], open ? [0] : [], 9).filter((row) => row.countStyle);
-    expect(rows.map((row) => row.text.slice(row.countStyle!.start)).join("")).toBe("{1}");
-    expect(rows.map((row) => row.countStyle!.color)).toEqual(Array(2).fill(open ? "gray" : "blue"));
+    const rows = frame([action], open ? [0] : [], 9).filter((row) => row.suffixStyle);
+    expect(rows.map((row) => row.text.slice(row.suffixStyle!.start)).join("")).toBe("{1}");
+    expect(rows.map((row) => row.suffixStyle!.color)).toEqual(
+      Array(2).fill(open ? "gray" : "blue"),
+    );
   }
 });
 
@@ -365,4 +367,79 @@ it("overwrites trailing verbose in normal mode, clears on next log, and round-tr
   expect(initialFull).toContain("seed = 42");
   expect(initialFull).toContain("layers = 128");
   expect(initialFull).not.toContain("Verbose");
+});
+
+it("marks only steps with folded content and uses triangles for groups", () => {
+  const history = new LogHistory();
+  const group = history.register({ id: "api", name: "API" });
+  const build = history.register({ id: "build", name: "Build" }, group);
+  const leaf = history.register({ id: "leaf", name: "Leaf" }, group);
+  for (const branch of [build, leaf]) history.finish(branch, { success: true, durationMs: 100 });
+  const store = reduceRun(
+    undefined,
+    [
+      { type: "message", title: group.name, branch: group },
+      { type: "message", title: build.name, parent: group, branch: build },
+      { type: "message", title: "compiled", parent: build },
+      { type: "message", title: leaf.name, parent: group, branch: leaf },
+    ],
+    history,
+  );
+  const rows = () => finalTreeRows(history, store, 80);
+  expect(rows().map((row) => row.text)).toEqual(["▾ API", "✔ Build (0.1s) …", "✔ Leaf (0.1s)"]);
+  expect(rows()[1]?.suffixStyle?.color).toBe("subtleGray");
+  build.collapsed = false;
+  expect(rows().map((row) => row.text)).toEqual([
+    "▾ API",
+    "✔ Build (0.1s)",
+    "compiled",
+    "✔ Leaf (0.1s)",
+  ]);
+  group.collapsed = true;
+  expect(rows().map((row) => row.text)).toEqual(["▸ API"]);
+});
+
+it("keeps a failed step expanded with its error mark and diagnostic", () => {
+  const history = new LogHistory();
+  const step = history.register({ id: "ship", name: "Ship" });
+  history.finish(step, { success: false, durationMs: 200 });
+  const store = reduceRun(
+    undefined,
+    [
+      { type: "message", title: step.name, branch: step },
+      { type: "message", title: "broken", parent: step },
+    ],
+    history,
+  );
+  expect(finalTreeRows(history, store, 80).map((row) => row.text)).toEqual([
+    "✘ Ship (0.2s)",
+    "broken",
+  ]);
+});
+
+it("extends the tree rail when a sibling follows a failed step", () => {
+  const history = new LogHistory();
+  const group = history.register({ id: "api", name: "API" });
+  const step = history.register({ id: "ship", name: "Ship" }, group);
+  history.finish(step, { success: false, durationMs: 200 });
+  const store = reduceRun(
+    undefined,
+    [
+      { type: "message", title: group.name, branch: group },
+      { type: "message", title: step.name, parent: group, branch: step },
+      { type: "message", title: "broken", parent: step },
+    ],
+    history,
+  );
+  expect(
+    finalTreeRows(history, store, 80)
+      .slice(1)
+      .map((row) => row.rail),
+  ).toEqual(["└─ ", "   └─ "]);
+  const next = reduceRun(store, [{ type: "message", title: "caught", parent: group }], history);
+  expect(
+    finalTreeRows(history, next, 80)
+      .slice(1)
+      .map((row) => row.rail),
+  ).toEqual(["├─ ", "│  └─ ", "└─ "]);
 });

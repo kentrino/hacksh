@@ -7,6 +7,7 @@ import {
   type TerminalOutput,
 } from "@hacksh/plain-printer";
 import { runtimeEnvNames } from "@hacksh/parser";
+import type { UI } from "./ui.ts";
 import type { AnyCommandDef } from "./command.ts";
 import { HackshError, setUsageCommand } from "./errors.ts";
 import {
@@ -19,6 +20,7 @@ import {
 } from "@hacksh/logging";
 
 export interface OutputOptions {
+  ui?: UI;
   /** Printer for all output. When set, it replaces the built-in pretty output. */
   printer?: Printer;
   /**
@@ -35,23 +37,24 @@ export interface OutputOptions {
   stderr?: TerminalOutput;
 }
 
+export function outputMode(options: OutputOptions, env = options.env): TerminalMode {
+  return resolveTerminalMode({
+    env,
+    stdinIsTTY: (options.stdin ?? process.stdin).isTTY === true,
+    stdoutIsTTY: (options.stdout ?? process.stdout).isTTY === true,
+    stderrIsTTY: (options.stderr ?? process.stderr).isTTY === true,
+  });
+}
+
 /** Resolve the automatic output policy and select its printer for one operation. */
 export function selectOutputPrinter(
   options: OutputOptions,
   override?: Printer,
   resolvedMode?: TerminalMode,
 ): Printer {
-  const stdin = options.stdin ?? process.stdin;
   const stdout = options.stdout ?? process.stdout;
   const stderr = options.stderr ?? process.stderr;
-  const mode =
-    resolvedMode ??
-    resolveTerminalMode({
-      env: options.env,
-      stdinIsTTY: stdin.isTTY,
-      stdoutIsTTY: stdout.isTTY,
-      stderrIsTTY: stderr.isTTY,
-    });
+  const mode = resolvedMode ?? outputMode(options);
   if (override) return override;
 
   if (options.stdout === undefined && options.stderr === undefined) {
