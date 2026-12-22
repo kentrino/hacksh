@@ -15,7 +15,7 @@
     "test": "node --test"
   },
   "dependencies": {
-    "hacksh": "0.42.0",
+    "hacksh": "0.42.1",
     "zod": "^4.0.0"
   },
   "engines": {
