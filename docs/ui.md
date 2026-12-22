@@ -16,6 +16,7 @@ await runMain(command, { ui: pretty() });
 Use `pretty()` for a live view that redraws as work progresses. Use `plain()`
 for linear output on every terminal. Both support prompts when stdin and
 stderr are interactive. In CI environments, Hacksh disables interaction.
+See the [standalone file inspector](../examples/features/src/commands/terminal-ui.ts) for a runnable example.
 
 ## API reference
 

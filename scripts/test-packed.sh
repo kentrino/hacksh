@@ -12,22 +12,17 @@ mv "$project"/hacksh-*.tgz "$project/hacksh.tgz"
 
 # Keep catalog versions and compiler settings, but resolve hacksh from the tarball.
 cp pnpm-workspace.yaml "$project/"
-mkdir "$project/examples"
-# examples/tsconfig.json aliases hacksh to source, bypassing the installed declarations.
-node --input-type=module -e '
-  import { readFileSync, writeFileSync } from "node:fs";
-  const root = JSON.parse(readFileSync("tsconfig.json", "utf8"));
-  writeFileSync(
-    process.argv[1],
-    JSON.stringify({ compilerOptions: root.compilerOptions, include: ["src"], exclude: ["node_modules"] }, null, 2) + "\n",
-  );
-' "$project/examples/tsconfig.json"
-cp -R examples/{package.json,src,features.config.json} "$project/examples/"
-mkdir -p "$project/examples/packable-cli"
-cp -R examples/packable-cli/{package.json,bin,src,test} "$project/examples/packable-cli/"
-# The PTY driver lives outside the consumer package, just as in the workspace.
-mkdir -p "$project/scripts/test-support"
-cp scripts/test-support/terminal.ts "$project/scripts/test-support/"
+mkdir -p "$project/examples/"{features,preview,greet} "$project/scripts/test-support"
+cp tsconfig.json "$project/"
+for cli in features preview; do
+  cp -R "examples/$cli/"{package.json,src} "$project/examples/$cli/"
+  # Omit the source aliases so tsc checks the installed declarations.
+  echo '{"extends":"../../tsconfig.json","include":["src","test"]}' > "$project/examples/$cli/tsconfig.json"
+done
+cp -R examples/features/{features.config.json,test} "$project/examples/features/"
+cp -R examples/greet/{package.json,bin,src,test} "$project/examples/greet/"
+cp scripts/test-support/{terminal,register-source}.ts "$project/scripts/test-support/"
+cp scripts/greet.test.ts "$project/scripts/"
 cat > "$project/package.json" <<'JSON'
 {
   "private": true,
@@ -40,10 +35,13 @@ cat > "$project/package.json" <<'JSON'
   }
 }
 JSON
-cd "$project/examples"
-npm pkg set 'dependencies.hacksh=file:../hacksh.tgz'
+cd "$project"
+for cli in features preview greet; do
+  (cd "examples/$cli" && npm pkg set 'dependencies.hacksh=file:../../hacksh.tgz')
+done
 # Resolve like a new consumer. The repository lockfile links hacksh to the workspace package.
 pnpm install --no-frozen-lockfile
+cd examples/features
 test -d node_modules/hacksh/dist
 test -f node_modules/hacksh/dist/context.js
 test -f node_modules/hacksh/dist/context.d.ts
@@ -59,63 +57,21 @@ if grep -r -n --include='*.js' --exclude='interactive-*.js' -E "(from|import|req
   echo "Unexpected ink/react import in non-interactive bundle" >&2
   exit 1
 fi
-cat > src/standalone-ui.ts <<'TS'
-import assert from "node:assert/strict";
-import { HackshError, defineCommand, runMain } from "hacksh";
-import { createUI, plain, pretty, type UI } from "hacksh/ui";
-import { createPlainPrinter } from "hacksh/printer";
-const options = { signal: new AbortController().signal, category: ["demo"] };
-const ui: UI = pretty(options);
-const custom = createUI({ ...options, printer: createPlainPrinter() });
-await custom.flush();
-assert.equal(ui.capabilities.rich, false);
-try {
-  const task = ui.task("parent");
-  task.task("child").skip();
-  task.success();
-  await ui.raw("raw text\n");
-  ui.notice({ title: "diagnostic", tone: "warning" });
-  await assert.rejects(ui.prompt.confirm({ message: "Continue?" }), (error: unknown) =>
-    error instanceof HackshError && error.detail.kind === "prompt" && error.detail.reason === "non-interactive"
-  );
-  ui.logger.info("ready");
-  ui.output.println(await ui.wait(() => "done", { message: "working" }));
-} finally {
-  await ui.flush();
-}
-const command = defineCommand({
-  name: "demo",
-  async run({ wait, output }) {
-    output.println(await wait(() => "bound", { message: "testing" }));
-  },
-});
-for (const renderer of [plain(options), ui]) await runMain(command, { ui: renderer, argv: [] });
-TS
-node src/standalone-ui.ts </dev/null >ui.out 2>ui.err
+node src/features.ts terminal-ui package.json </dev/null >example.out 2>example.err
+grep -q '"size"' example.out
+grep -q Inspect example.err
+node test/packed/standalone-ui.ts </dev/null >ui.out 2>ui.err
 grep -qx done ui.out
 grep -qx "raw text" ui.out
 grep -q diagnostic ui.err
 grep -q skipped ui.err
 test "$(grep -cx bound ui.out)" = 2
 grep -q ready ui.err
-cat > src/standalone-logging.ts <<'TS'
-import { logger, createPlainLogPrinter, createPrettyLogPrinter, createLogger, type LogPrinter, type LogRecord } from "hacksh/logging";
-for(const printer of [createPlainLogPrinter({color:false}),createPrettyLogPrinter({color:false})]){
-  const standalone=logger({printer});
-  standalone.info("standalone");
-  await standalone.flush();
-}
-const records: LogRecord[] = [];
-const printer: LogPrinter = { print({ record }) { records.push(record); } };
-const log = createLogger(printer);
-const result: number = await log.step("compute", async () => 42);
-log.info("Done", { result });
-await log.flush();
-TS
-node src/standalone-logging.ts </dev/null 2> standalone.log
+node test/packed/standalone-logging.ts </dev/null 2> standalone.log
 test "$(grep -c standalone standalone.log)" = 2
 pnpm exec tsc --noEmit
-pnpm test src
+pnpm --dir ../preview exec tsc --noEmit
+(cd "$project" && pnpm exec vp test examples/features/src examples/preview/src scripts/greet.test.ts)
 # Verify packed HackshError narrowing, shared constructor identity, shared execution context,
 # argument parsing, exit codes, and structured event contracts across entry points.
 node --input-type=module -e '
@@ -286,22 +242,24 @@ node --input-type=module -e '
   fallback.logger.info("silent fallback");
 
   const stdout = [];
-  const pretty = createPlainPrinter({
+  const plainPrinter = createPlainPrinter({
     color: false,
     stdout: { write: (chunk) => stdout.push(chunk) },
     stderr: { write: () => {} },
   });
   const exitErr = new HackshError("stopped", { kind: "exit", exitCode: 7 });
-  await pretty.print({ type: "output", kind: "json", data: exitErr });
+  await plainPrinter.print({ type: "output", kind: "json", data: exitErr });
   const parsed = JSON.parse(stdout.join(""));
   assert.equal(parsed.kind, "exit", "printer entry point shares HackshError");
   assert.equal(parsed.exitCode, 7);
 '
 # Exercise native Node TypeScript loading and stream routing without snapshotting text.
 for cli in features preview; do
-  node "src/$cli.ts" --help > /dev/null
+  node "../$cli/src/$cli.ts" --help > /dev/null
 done
-node src/preview.ts dashboard > artwork.txt 2> diagnostics.txt
+node src/features.ts tree > /dev/null
+node src/features.ts explain -- meta demo > /dev/null
+node ../preview/src/preview.ts dashboard > artwork.txt 2> diagnostics.txt
 grep -q '[░▒▓█]' artwork.txt
 grep -q 'Column ' diagnostics.txt
 if grep -q 'Column ' artwork.txt || grep -q '[░▒▓█]' diagnostics.txt; then
@@ -310,30 +268,18 @@ if grep -q 'Column ' artwork.txt || grep -q '[░▒▓█]' diagnostics.txt; th
 fi
 
 # Pack the minimal CLI example and verify its installed bin in an isolated outside project.
-node --input-type=module -e '
-  import assert from "node:assert/strict";
-  import { readFileSync } from "node:fs";
-  const hackshPkg = JSON.parse(readFileSync(process.argv[1], "utf8"));
-  const examplePkg = JSON.parse(readFileSync(process.argv[2], "utf8"));
-  const range = examplePkg.dependencies?.hacksh;
-  assert.equal(typeof range, "string", "packable-cli must declare hacksh dependency");
-  const match = /^\^?(\d+)\.(\d+)\.(\d+)$/.exec(range);
-  assert.ok(match, `Expected exact or caret semver range for hacksh, got: ${range}`);
-  const [maj, min, pat] = hackshPkg.version.split(".").map(Number);
-  const [rMaj, rMin, rPat] = match.slice(1).map(Number);
-  const satisfies =
-    rMaj === 0
-      ? maj === 0 && min === rMin && pat >= rPat
-      : maj === rMaj && (min > rMin || (min === rMin && pat >= rPat));
-  assert.ok(
-    satisfies,
-    `packable-cli hacksh range (${range}) does not match packages/hacksh version (${hackshPkg.version})`,
-  );
-' "$repo_root/packages/hacksh/package.json" "$repo_root/examples/packable-cli/package.json"
-
-pnpm --dir "$repo_root/examples/packable-cli" pack --pack-destination "$bin_consumer"
+pnpm --dir "$repo_root/examples/greet" pack --pack-destination "$bin_consumer"
 mv "$bin_consumer"/hacksh-greet-*.tgz "$bin_consumer/hacksh-greet.tgz"
 cp "$project/hacksh.tgz" "$bin_consumer/hacksh.tgz"
+
+# pnpm pack resolves workspace:* to the local hacksh version.
+tar -xOf "$bin_consumer/hacksh-greet.tgz" package/package.json | node --input-type=module -e '
+  import assert from "node:assert/strict";
+  import { readFileSync } from "node:fs";
+  const manifest = JSON.parse(readFileSync(0, "utf8"));
+  const hacksh = JSON.parse(readFileSync(process.argv[1], "utf8"));
+  assert.equal(manifest.dependencies.hacksh, hacksh.version);
+' "$repo_root/packages/hacksh/package.json"
 
 tar_list=$(tar -tzf "$bin_consumer/hacksh-greet.tgz")
 printf '%s\n' "$tar_list" | grep -q '^package/bin/hacksh-greet.js$'
@@ -345,7 +291,7 @@ fi
 
 cat > "$bin_consumer/package.json" <<'JSON'
 {
-  "name": "packable-cli-consumer",
+  "name": "greet-consumer",
   "private": true,
   "type": "module",
   "dependencies": {

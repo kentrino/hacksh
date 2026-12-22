@@ -7,7 +7,9 @@ if (existsSync(new URL("../../packages/hacksh/src/index.ts", import.meta.url)))
     resolve(specifier, context, nextResolve) {
       const entries: Record<string, string> = {
         hacksh: "index",
+        "hacksh/ui": "ui",
         "hacksh/context": "context",
+        "hacksh/logging": "logging",
         "hacksh/printer": "printer-api",
         "hacksh/testing": "testing",
       };

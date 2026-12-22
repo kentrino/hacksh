@@ -1,7 +1,7 @@
-import { defineFeature } from "./feature-command.ts";
+import { defineFeature } from "../feature-command.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
-import { frameworks, environments } from "./choices.ts";
+import { frameworks, environments } from "../choices.ts";
 export const prompts = {
   autocomplete: defineFeature({
     description: "Demonstrate prompt.autocomplete with placeholder and sortBy",

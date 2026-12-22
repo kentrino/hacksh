@@ -5,7 +5,7 @@ theme: process-execution
 
 # Problem
 
-`secret: true` は help と explain で値を隠すが、`examples/src/features.ts` では `exec` ごとに同じ値を `redact` に指定している。指定を忘れるとコマンドの表示に値が残る。
+`secret: true` は help と explain で値を隠すが、`examples/features/src/commands/exec.ts` では `exec` ごとに同じ値を `redact` に指定している。指定を忘れるとコマンドの表示に値が残る。
 
 # 仕様
 

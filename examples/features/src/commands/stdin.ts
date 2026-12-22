@@ -1,4 +1,4 @@
-import { defineFeature } from "./feature-command.ts";
+import { defineFeature } from "../feature-command.ts";
 import { z } from "zod";
 import { eventStream, type PrintEvent, type Printer } from "hacksh/printer";
 const recordSchema = z.object({

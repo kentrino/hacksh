@@ -21,8 +21,8 @@ theme: oss-readiness
 
 # 関連ファイル
 
-- `examples/packable-cli/`
-- `examples/src/packable-cli.test.ts`
+- `examples/greet/`
+- `scripts/greet.test.ts`
 - `examples/README.md`
 - `README.md`
 - `scripts/test-packed.sh`

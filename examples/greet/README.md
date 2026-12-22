@@ -3,6 +3,10 @@
 Minimal Node.js CLI package demonstrating how to structure, test, pack, and locally install an npm
 `bin` package built on `hacksh`.
 
+The repository uses this example in `pnpm test:packed`. It packs `greet`, installs
+the tarball in a separate temporary project, and runs the installed `hacksh-greet`
+executable against the locally packed version of `hacksh`.
+
 ## Requirements
 
 - **Node.js**: `>=22.18.0` (ESM `"type": "module"`, no build step required).
@@ -25,15 +29,15 @@ From the repository root, build `hacksh` first (`pnpm build`) so the local works
 available to Node, then run the CLI:
 
 ```sh
-node examples/packable-cli/bin/hacksh-greet.js --help
-node examples/packable-cli/bin/hacksh-greet.js World --greeting Hi --repeat 2
-node examples/packable-cli/bin/hacksh-greet.js World --json
+node examples/greet/bin/hacksh-greet.js --help
+node examples/greet/bin/hacksh-greet.js World --greeting Hi --repeat 2
+node examples/greet/bin/hacksh-greet.js World --json
 ```
 
-Or run the executable directly from `examples/packable-cli`:
+Or run the executable directly from `examples/greet`:
 
 ```sh
-cd examples/packable-cli
+cd examples/greet
 chmod +x bin/hacksh-greet.js
 ./bin/hacksh-greet.js World
 ```
@@ -43,7 +47,7 @@ chmod +x bin/hacksh-greet.js
 Run the unit tests using Node's built-in test runner and `hacksh/testing`:
 
 ```sh
-cd examples/packable-cli
+cd examples/greet
 pnpm test
 # or: node --test
 ```
@@ -53,9 +57,9 @@ pnpm test
 Create a distributable npm tarball (no npm publish or GitHub auth required):
 
 ```sh
-cd examples/packable-cli
+cd examples/greet
 pnpm pack
-# produces hacksh-greet-0.1.0.tgz containing bin/, src/, package.json, README.md, and LICENSE
+# produces hacksh-greet-0.1.0.tgz containing bin/, src/, package.json, and README.md
 ```
 
 Verify the archive contents:
@@ -74,7 +78,7 @@ to that tarball:
 pnpm build
 tmp=$(mktemp -d)
 pnpm --filter hacksh pack --pack-destination "$tmp"
-pnpm --dir examples/packable-cli pack --pack-destination "$tmp"
+pnpm --dir examples/greet pack --pack-destination "$tmp"
 
 cd "$tmp"
 mv hacksh-[0-9]*.tgz hacksh.tgz

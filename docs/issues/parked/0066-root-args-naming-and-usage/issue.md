@@ -37,7 +37,7 @@ Two small naming and discoverability gaps exist around root options in subcomman
 
 ## Bind the root schema once
 
-Several child commands in `examples/src/features.ts` repeat the root schema. Omitting it leaves the child without a concrete type for `ctx.rootArgs`. Consider an optional factory overload independently of the naming decision.
+Several child commands in `examples/features/src/commands/` repeat the root schema. Omitting it leaves the child without a concrete type for `ctx.rootArgs`. Consider an optional factory overload independently of the naming decision.
 
 ```ts
 // Before

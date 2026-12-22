@@ -1,33 +1,8 @@
+import { aurora } from "../aurora.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import { defineCommand } from "hacksh";
 
 const title = "Aurora over the Arctic";
-const shades = " .░▒▓█";
-const violet = [0, 54, 91, 129, 171, 213];
-const cyan = [0, 24, 31, 38, 45, 87];
-const green = [0, 22, 28, 35, 42, 120];
-
-function aurora(edges: readonly number[], color: boolean): string {
-  return Array.from({ length: 15 }, (_, y) => {
-    let row = "";
-    let previous = 0;
-    for (let x = 0; x < 64; x++) {
-      const edge = edges[Math.floor(x / 2)]!;
-      const distance = edge - y;
-      const envelope = Math.sin((Math.PI * x) / 63);
-      const rays = 0.65 + 0.35 * Math.cos(x * 0.9 + Math.sin(x / 4));
-      const glow = envelope * rays * Math.exp(-Math.abs(distance) / (distance > 0 ? 4 : 1.5));
-      const level = Math.round(5 * glow);
-      const palette = distance > 3 ? violet : x < 29 ? cyan : green;
-      const star = level === 0 && (17 * x * y + 137 * x + 113 * y) % 107 === 3;
-      const ink = star ? 153 : palette[level]!;
-      if (color && ink !== previous) row += ink ? `\x1b[38;5;${ink}m` : "\x1b[39m";
-      row += star ? "·" : shades.charAt(level);
-      previous = ink;
-    }
-    return row.trimEnd() + (color && previous ? "\x1b[39m" : "");
-  }).join("\n");
-}
 
 export const dashboard = defineCommand({
   description: "Explore the hacksh dashboard while a local aurora is rendered",

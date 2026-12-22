@@ -3,14 +3,16 @@ import { accessSync, constants } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vite-plus/test";
 
-const registerSource = fileURLToPath(new URL("./register-source.ts", import.meta.url));
-const packableCliDir = fileURLToPath(new URL("../packable-cli", import.meta.url));
-const packableBin = fileURLToPath(new URL("../packable-cli/bin/hacksh-greet.js", import.meta.url));
+const registerSource = fileURLToPath(new URL("./test-support/register-source.ts", import.meta.url));
+const greetDir = fileURLToPath(new URL("../examples/greet", import.meta.url));
+const packableBin = fileURLToPath(
+  new URL("../examples/greet/bin/hacksh-greet.js", import.meta.url),
+);
 const packableTest = fileURLToPath(
-  new URL("../packable-cli/test/command.test.js", import.meta.url),
+  new URL("../examples/greet/test/command.test.js", import.meta.url),
 );
 
-describe("packable-cli example", () => {
+describe("greet example", () => {
   it("keeps the bin entrypoint executable", () => {
     expect(() => accessSync(packableBin, constants.X_OK)).not.toThrow();
   });
@@ -19,7 +21,7 @@ describe("packable-cli example", () => {
     const stdout = execFileSync(
       process.execPath,
       ["--import", registerSource, "--test", packableTest],
-      { cwd: packableCliDir, encoding: "utf8" },
+      { cwd: greetDir, encoding: "utf8" },
     );
     expect(stdout).toContain("fail 0");
   });
@@ -29,7 +31,7 @@ describe("packable-cli example", () => {
       process.execPath,
       ["--import", registerSource, packableBin, "--help"],
       {
-        cwd: packableCliDir,
+        cwd: greetDir,
         encoding: "utf8",
       },
     );
@@ -38,7 +40,7 @@ describe("packable-cli example", () => {
     const json = execFileSync(
       process.execPath,
       ["--import", registerSource, packableBin, "World", "--json"],
-      { cwd: packableCliDir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+      { cwd: greetDir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
     );
     expect(JSON.parse(json)).toEqual({
       name: "World",

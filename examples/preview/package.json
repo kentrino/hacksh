@@ -1,11 +1,10 @@
 {
-  "name": "hacksh-examples",
+  "name": "hacksh-preview",
   "private": true,
   "type": "module",
   "scripts": {
-    "features": "node src/features.ts",
-    "preview": "node src/preview.ts",
-    "test": "vp test"
+    "start": "node src/preview.ts",
+    "test": "vp test src"
   },
   "dependencies": {
     "hacksh": "workspace:*",
