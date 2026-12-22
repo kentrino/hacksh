@@ -74,7 +74,7 @@ import type {
 } from "./index.ts";
 import type { EmptyArgs } from "@hacksh/schema";
 import {
-  createPrettyPrinter,
+  createPlainPrinter,
   resolveTerminalMode,
   type AutocompletePromptState,
   type ExecPrintEvent,
@@ -89,7 +89,7 @@ import {
   type MultiselectChoiceState,
   type MultiselectPromptState,
   type PasswordPromptState,
-  type PrettyPrinterOptions,
+  type PlainPrinterOptions,
   type PrintEvent,
   type PromptPrintEvent,
   type PromptState,
@@ -1077,37 +1077,35 @@ describe("public usage API", () => {
     };
     expectTypeOf<Pick<RunCommandOptions, keyof RunOutputFields>>().toEqualTypeOf<RunOutputFields>();
     expectTypeOf<Pick<RunMainOptions, keyof RunOutputFields>>().toEqualTypeOf<RunOutputFields>();
-    expectTypeOf<PrettyPrinterOptions>().toEqualTypeOf<{
+    expectTypeOf<PlainPrinterOptions>().toEqualTypeOf<{
       color?: boolean | { stdout: boolean; stderr: boolean };
       symbols?: "unicode" | "ascii";
       stdout?: TerminalOutput;
       stderr?: TerminalOutput;
     }>();
-    expectTypeOf(createPrettyPrinter)
-      .parameter(0)
-      .toEqualTypeOf<PrettyPrinterOptions | undefined>();
+    expectTypeOf(createPlainPrinter).parameter(0).toEqualTypeOf<PlainPrinterOptions | undefined>();
     expectTypeOf<SymbolSet>().toEqualTypeOf<"unicode" | "ascii">();
   });
 
   it("rejects symbols as a run option and takes them from the printer", () => {
-    const printer = createPrettyPrinter({ symbols: "ascii" });
+    const printer = createPlainPrinter({ symbols: "ascii" });
     const commandOptions: RunCommandOptions[] = [
-      // @ts-expect-error symbols belong to createPrettyPrinter, not the run options
+      // @ts-expect-error symbols belong to createPlainPrinter, not the run options
       { symbols: "ascii" },
       { printer },
     ];
     const mainOptions: RunMainOptions[] = [
-      // @ts-expect-error symbols belong to createPrettyPrinter, not the run options
+      // @ts-expect-error symbols belong to createPlainPrinter, not the run options
       { symbols: "ascii" },
       { printer },
     ];
     const command = defineCommand({ name: "tool" });
     const typeOnly = () => {
-      // @ts-expect-error symbols belong to createPrettyPrinter, not the run options
+      // @ts-expect-error symbols belong to createPlainPrinter, not the run options
       void runMain(command, { symbols: "ascii" });
-      // @ts-expect-error symbols belong to createPrettyPrinter, not the run options
+      // @ts-expect-error symbols belong to createPlainPrinter, not the run options
       void runCommand(command, [], { symbols: "ascii" });
-      // @ts-expect-error symbols belong to createPrettyPrinter, not the run options
+      // @ts-expect-error symbols belong to createPlainPrinter, not the run options
       void runTestCommand(command, [], { symbols: "ascii" });
       void runMain(command, { printer });
     };
@@ -1274,7 +1272,7 @@ describe("public selectPrinter API", () => {
           expectTypeOf(rootArgs).toEqualTypeOf<ExpectedRootArgs>();
           expectTypeOf<Extract<keyof typeof rootArgs, "positionals">>().toEqualTypeOf<never>();
           expectTypeOf(mode).toEqualTypeOf<TerminalMode>();
-          return rootArgs.ascii ? createPrettyPrinter({ symbols: "ascii" }) : undefined;
+          return rootArgs.ascii ? createPlainPrinter({ symbols: "ascii" }) : undefined;
         },
       });
       void runMain(root, {
@@ -1336,7 +1334,18 @@ describe("public compatibility contracts", () => {
     type KeysOfUnion<T> = T extends unknown ? keyof T : never;
 
     expectTypeOf<PrintEvent["type"]>().toEqualTypeOf<
-      "usage" | "version" | "error" | "log" | "prompt" | "wait" | "output" | "exec" | "exec-output"
+      | "raw"
+      | "notice"
+      | "task"
+      | "usage"
+      | "version"
+      | "error"
+      | "log"
+      | "prompt"
+      | "wait"
+      | "output"
+      | "exec"
+      | "exec-output"
     >();
     expectTypeOf<DetailHackshErrorKind>().toEqualTypeOf<
       "error" | "usage" | "validation" | "config" | "exec" | "exit" | "prompt" | "stdin" | "pipe"

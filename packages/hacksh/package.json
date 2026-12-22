@@ -35,6 +35,10 @@
       "types": "./dist/context.d.ts",
       "default": "./dist/context.js"
     },
+    "./ui": {
+      "types": "./dist/ui.d.ts",
+      "default": "./dist/ui.js"
+    },
     "./logging": {
       "types": "./dist/logging.d.ts",
       "default": "./dist/logging.js"

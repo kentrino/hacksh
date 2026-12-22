@@ -1,9 +1,13 @@
+import { commandReports, type CommandReports } from "./command-reports.ts";
 import { filterLogPrinter, combinePrinters, createFileLogPrinter } from "./log-printer.ts";
-import { usageSections } from "@hacksh/help";
+import { createCommandLogger } from "@hacksh/logging";
+import { capabilities } from "./ui-operations.ts";
+import { renderingOf } from "./ui-binding.ts";
+import { execDisplay, externalUI, invocationPrinter, reports } from "./ui-adapter.ts";
+import type { UI } from "./ui.ts";
 import { commandEnvPrefix } from "@hacksh/parser";
 import {
   createPrintQueue,
-  resolveTerminalMode,
   type NonInteractiveReason,
   type Printer,
   type PrintQueue,
@@ -11,15 +15,24 @@ import {
   type TerminalMode,
   type TerminalOutput,
 } from "@hacksh/plain-printer";
-import type { InteractivePrinter, InteractiveTerminal } from "@hacksh/pretty-printer";
-import { MouseReports, TerminalLock } from "@hacksh/runtime";
+import type { InteractivePrinter } from "@hacksh/pretty-printer";
+import { createSurface, openLive } from "./ui-context.ts";
+import { TerminalLock, type ExecContext } from "@hacksh/runtime";
 import type { AnyCommandDef } from "./command.ts";
 import { type LogRunInfo } from "@hacksh/logging";
-import { resolveCommandLogging, selectOutputPrinter, type OutputOptions } from "./output-policy.ts";
+import {
+  outputMode,
+  resolveCommandLogging,
+  selectOutputPrinter,
+  type OutputOptions,
+} from "./output-policy.ts";
 
 export interface PreparedOutput extends PrintQueue {
-  readonly mode?: TerminalMode;
-  onCommandEnd: InteractivePrinter["onCommandEnd"];
+  readonly mode: TerminalMode;
+  readonly reports: CommandReports;
+  readonly ui: UI;
+  readonly logger: UI["logger"];
+  readonly execDisplay: Pick<ExecContext, "print" | "onCommandEnd">;
   startInteractive?: (signal: AbortSignal) => Promise<void>;
   setPrimaryPrinter?: (printer: Printer) => void;
   finish(success: boolean): Promise<void>;
@@ -39,6 +52,7 @@ export interface PreparedOutputLifecycle<T> {
     root: AnyCommandDef,
     options: OutputOptions,
     env: Readonly<Record<string, string | undefined>>,
+    signal?: AbortSignal,
   ) => PreparedOutput;
 }
 
@@ -46,16 +60,12 @@ export function prepareOutput(
   root: AnyCommandDef,
   options: OutputOptions,
   env: Readonly<Record<string, string | undefined>>,
+  signal: AbortSignal = new AbortController().signal,
 ): PreparedOutput {
   const envPrefix = commandEnvPrefix(root.name);
   const input = options.stdin ?? process.stdin;
   const stdout = options.stdout ?? process.stdout;
-  const mode = resolveTerminalMode({
-    env,
-    stdinIsTTY: input.isTTY,
-    stdoutIsTTY: stdout.isTTY,
-    stderrIsTTY: (options.stderr ?? process.stderr).isTTY,
-  });
+  const mode = outputMode(options, env);
   const { logLevel, logDestinations } = resolveCommandLogging(root, options, env, envPrefix);
   let runInfo: LogRunInfo = {
     category: [],
@@ -63,61 +73,58 @@ export function prepareOutput(
     pid: process.pid,
   };
   const terminal = new TerminalLock();
+  const override = invocationPrinter(options, mode);
   const eligible =
     mode.interactive &&
-    !options.printer &&
+    !override &&
     input === process.stdin &&
     stdout === process.stdout &&
     stdout.isTTY &&
     (options.stderr ?? process.stderr) === process.stderr;
   let interactiveEnabled = eligible;
   let interactivePrinter: InteractivePrinter | undefined;
-  let primary = filterLogPrinter(
-    selectOutputPrinter(options, options.printer, mode),
-    logLevel ?? "info",
-  );
+  let primary = filterLogPrinter(selectOutputPrinter(options, override, mode), logLevel ?? "info");
   const filePrinters = logDestinations.map((destination) =>
     createFileLogPrinter(destination, { runInfo: () => runInfo }),
   );
-  // Explicit --help runs before the live interactive renderer starts.
-  const display: Printer = {
-    print(event) {
-      if (interactiveEnabled && event.type === "usage" && event.stream === "stdout") {
-        return import("@hacksh/pretty-printer").then(({ renderHelp }) => {
-          const text = renderHelp(
-            event.usage,
-            usageSections(event.usage, true),
-            mode.color.stdout,
-            env,
-          );
-          return primary.print({ type: "output", kind: "text", text: text + "\n" });
-        });
-      }
-      return primary.print(event);
-    },
-  };
+  const display: Printer = { print: (event) => primary.print(event) };
   const queue = createPrintQueue(combinePrinters([display, ...filePrinters]));
+  const external = externalUI(options);
+  const rendering = renderingOf(options.ui);
+  const colors = rendering?.kind === "plain" ? rendering.options.color : undefined;
+  const caps = capabilities(
+    mode.interactive,
+    !!eligible,
+    colors ?? mode.color,
+    stdout,
+    options.stderr ?? process.stderr,
+  );
+  let logger = createCommandLogger(queue.printer, []);
+  const session = external
+    ? { ui: external, settle() {} }
+    : createSurface({
+        queue,
+        logger: () => logger,
+        terminal,
+        signal,
+        input,
+        mode,
+        capabilities: {
+          ...caps,
+          get rich() {
+            return !!interactiveEnabled;
+          },
+        },
+        flush: () => queue.drain(),
+      });
+  const ui = session.ui;
+  // The legacy printer entry point and test recorder consume semantic CLI events.
+  let semantic = options.printer !== undefined;
+  const adapted = reports(ui, options, queue.printer);
+  const commands = execDisplay(ui, () => queue.drain());
   const startInteractive = async (signal: AbortSignal): Promise<void> => {
-    const { createInteractivePrinter } = await import("@hacksh/pretty-printer");
-    signal.throwIfAborted();
-    const interactiveTerminal: InteractiveTerminal = {
-      get owner() {
-        return terminal.owner;
-      },
-      get onChange() {
-        return terminal.onChange;
-      },
-      set onChange(listener) {
-        terminal.onChange = listener;
-      },
-      startMouseObservation() {
-        const mouse = new MouseReports();
-        terminal.mouseReports = mouse;
-        return mouse.observe;
-      },
-    };
-    interactivePrinter = createInteractivePrinter(
-      interactiveTerminal,
+    interactivePrinter = await openLive(
+      terminal,
       signal,
       mode.color.stderr,
       logLevel === undefined,
@@ -127,12 +134,25 @@ export function prepareOutput(
   };
   return {
     mode,
-    printer: queue.printer,
+    ui,
+    get logger() {
+      return logger;
+    },
+    get reports() {
+      return commandReports(semantic ? queue.printer : adapted);
+    },
+    get printer() {
+      return semantic ? queue.printer : adapted;
+    },
+    get execDisplay(): PreparedOutput["execDisplay"] {
+      return semantic ? { print: (event) => queue.printer.print(event) } : commands;
+    },
     printChecked: (event) => queue.printChecked(event),
     async drain() {
       let drainError: unknown;
       let hasDrainError = false;
       try {
+        session.settle();
         await queue.drain();
       } catch (error) {
         drainError = error;
@@ -160,18 +180,20 @@ export function prepareOutput(
     input,
     stdout,
     terminal,
-    onCommandEnd: (id, success) => interactivePrinter?.onCommandEnd(id, success),
     get startInteractive() {
       return interactiveEnabled ? startInteractive : undefined;
     },
     setPrimaryPrinter(printer) {
       interactiveEnabled = false;
+      semantic = true;
       primary = filterLogPrinter(printer, logLevel ?? "info");
     },
     async finish(success) {
       await interactivePrinter?.finish(success);
+      await external?.flush({ keepLogs: !success });
     },
     setCategory(category) {
+      logger = createCommandLogger(queue.printer, category);
       runInfo = { ...runInfo, category };
     },
   };
@@ -194,11 +216,18 @@ export async function withPreparedOutput<T>(
   const signal = invocation.signal ?? options.signal;
   let output: PreparedOutput;
   try {
-    output = (invocation.prepare ?? prepareOutput)(root, options, env);
+    output = (invocation.prepare ?? prepareOutput)(root, options, env, signal);
   } catch (error) {
     if (!invocation.onPrepareError) throw error;
-    const fallback = selectOutputPrinter(options, options.printer);
-    return invocation.onPrepareError(error, fallback);
+    const mode = outputMode(options, env);
+    const fallback = selectOutputPrinter(options, invocationPrinter(options, mode), mode);
+    const external = externalUI(options);
+    if (!external) return invocation.onPrepareError(error, fallback);
+    try {
+      return await invocation.onPrepareError(error, reports(external, options, fallback));
+    } finally {
+      await external.flush({ keepLogs: true });
+    }
   }
   let success = false;
   try {

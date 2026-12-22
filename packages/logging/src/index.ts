@@ -2,6 +2,7 @@ export {
   validateLogLevel,
   createLogger,
   createCommandLogger,
+  loggerPath,
   LOG_LEVELS,
   isLogLevel,
   parseLogLevel,

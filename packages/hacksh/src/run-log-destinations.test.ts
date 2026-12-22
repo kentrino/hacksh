@@ -7,7 +7,7 @@ import { defineCommand, HackshError, runCommand, runMain } from "./index.ts";
 import {
   combinePrinters,
   createFileLogPrinter,
-  createPrettyPrinter,
+  createPlainPrinter,
   filterLogPrinter,
   type LogRecord,
   type PrintEvent,
@@ -44,7 +44,7 @@ describe("file and directory log destinations", () => {
 
     await expect(
       runCommand(command, [], {
-        printer: createPrettyPrinter({
+        printer: createPlainPrinter({
           color: false,
           symbols: "ascii",
           stdout: { write: () => undefined },

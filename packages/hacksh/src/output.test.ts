@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
 import { setUsageCommand } from "./errors.ts";
 import { defineCommand, HackshError, runCommand, runMain } from "./index.ts";
-import { createPrettyPrinter, type PrintEvent } from "./printer-api.ts";
+import { createPlainPrinter, type PrintEvent } from "./printer-api.ts";
 import { selectOutputPrinter } from "./output-policy.ts";
 
 afterEach(() => vi.restoreAllMocks());
@@ -209,7 +209,7 @@ describe("invocation output selection", () => {
       stderr: { isTTY: true, write: (text) => void ci.push(text) },
     });
     await runCommand(command, [], {
-      printer: createPrettyPrinter({
+      printer: createPlainPrinter({
         color: false,
         symbols: "ascii",
         stdout,
@@ -514,15 +514,15 @@ describe("output.json error serialization", () => {
     });
   });
 
-  it("summarizes HackshError in createPrettyPrinter from hacksh/printer and preserves raw Error for custom printers", async () => {
+  it("summarizes HackshError in createPlainPrinter from hacksh/printer and preserves raw Error for custom printers", async () => {
     const exitError = new HackshError("stop", { kind: "exit", exitCode: 7 });
     const stdout: string[] = [];
-    const pretty = createPrettyPrinter({
+    const printer = createPlainPrinter({
       color: false,
       stdout: { write: (chunk) => void stdout.push(chunk) },
       stderr: { write: () => undefined },
     });
-    await pretty.print({ type: "output", kind: "json", data: exitError });
+    await printer.print({ type: "output", kind: "json", data: exitError });
     expect(JSON.parse(stdout.join(""))).toMatchObject({
       kind: "exit",
       name: "HackshError",

@@ -524,7 +524,7 @@ describe("help and version", () => {
     expect(childRun).not.toHaveBeenCalled();
     await expect(runCommand(root, ["--enabled=no", "child", "--help"])).resolves.toBe(0);
     await expect(runCommand(root, ["--enabled=no", "--version"])).resolves.toBe(0);
-    expect(log.mock.calls.at(-1)?.[0]).toBe("●  1.0.0");
+    expect(log.mock.calls.at(-1)?.[0]).toBe("1.0.0");
   });
 
   it("renders the deepest command help and bypasses required validation", async () => {
@@ -588,7 +588,7 @@ describe("help and version", () => {
       expect.objectContaining({ args: { verbose: true, host: true } }),
     );
     await runCommand(root, ["--version"]);
-    expect(log).toHaveBeenCalledWith("●  1.2.3");
+    expect(log).toHaveBeenCalledWith("1.2.3");
     await runCommand(root, ["--help"]);
     expect(log.mock.calls.at(-1)?.[0]).toContain("USAGE tool");
   });

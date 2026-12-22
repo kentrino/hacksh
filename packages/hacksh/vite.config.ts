@@ -7,6 +7,7 @@ export default defineConfig({
       "src/context.ts",
       "src/printer-api.ts",
       "src/logging.ts",
+      "src/ui.ts",
       "src/testing.ts",
     ],
     format: ["esm"],

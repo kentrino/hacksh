@@ -130,9 +130,9 @@ it("does not load ink or react when importing hacksh and hacksh/printer without 
     });
     const hacksh = await import(process.argv[1]);
     const printerApi = await import(process.argv[2]);
-    const {logger,plain} = await import(process.argv[3]);
+    const {logger,createPlainLogPrinter} = await import(process.argv[3]);
     let text="";
-    const standalone=logger({printer:plain({color:false,stderr:{write(chunk){text+=chunk;}}})});
+    const standalone=logger({printer:createPlainLogPrinter({color:false,stderr:{write(chunk){text+=chunk;}}})});
     standalone.info("standalone");
     await standalone.flush();
     if(text!=="●  standalone\\n") process.exit(3);
@@ -151,7 +151,7 @@ it("does not load ink or react when importing hacksh and hacksh/printer without 
       stderr: { isTTY: false, write() {} },
     });
     if (code !== 0) process.exit(code);
-    if (typeof printerApi.createPrettyPrinter !== "function") process.exit(2);
+    if (typeof printerApi.createPlainPrinter !== "function") process.exit(2);
     process.stdout.write(JSON.stringify(loaded));
   `;
   const output = execFileSync(

@@ -7,7 +7,8 @@ interface Scope {
 export interface Branch extends Scope {
   parent?: Branch;
   started?: number;
-  end?: { success: boolean; durationMs: number };
+  progress?: string;
+  end?: { success: boolean; durationMs: number; skipped?: boolean };
   failedChild?: boolean;
   collapsed: boolean;
 }
@@ -18,6 +19,8 @@ export class LogHistory {
   verbose = false;
   expanded: ReadonlySet<Disclosure> = new Set();
   offsets = { tree: 0, timeline: 0 };
+  /** Recent visible event headings for prompts and waits. */
+  readonly promptContext: string[] = [];
   lines: Row[] = [];
   allLines: Row[] = [];
   branches = new Map<string, Branch>();
@@ -45,11 +48,12 @@ export class LogHistory {
     return branch;
   }
 
-  finish(branch: Branch, end: { success: boolean; durationMs: number }) {
+  finish(branch: Branch, end: { success: boolean; durationMs: number; skipped?: boolean }) {
     if (branch.started !== undefined) this.running--;
+    branch.progress = undefined;
     branch.end = end;
-    branch.collapsed = end.success && !branch.failedChild;
-    if (!end.success) {
+    branch.collapsed = (end.success || !!end.skipped) && !branch.failedChild;
+    if (!end.success && !end.skipped) {
       for (let node = branch.parent; node; node = node.parent) {
         node.failedChild = true;
         node.collapsed = false;

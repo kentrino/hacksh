@@ -45,7 +45,7 @@ export interface TestCommandResult {
 
 type OptionsArg<O> = {} extends O ? [options?: O] : [options: O];
 
-type TestInvocationOptions<Data> = Omit<RunCommandOptions<Data>, "config" | "stdin"> & {
+type TestInvocationOptions<Data> = Omit<RunCommandOptions<Data>, "config" | "stdin" | "ui"> & {
   /** Omit or pass `false` to disable loading. Pass `{ cwd }` to search a real project directory. */
   config?: RunCommandOptions["config"];
   /** Text or a supplied input stream. Omit for immediate EOF. */

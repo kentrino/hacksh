@@ -2,6 +2,9 @@ import { createTheme, type Theme } from "@hacksh/theme";
 import { renderToString } from "ink";
 import { createElement } from "react";
 import {
+  finalTreeRows,
+  LogRows,
+  type LogHistory,
   HelpView,
   type HelpSection,
   ThemeProvider,
@@ -16,8 +19,8 @@ export function renderHelp(
   sections: readonly HelpSection[],
   color: boolean,
   env: Readonly<Record<string, string | undefined>>,
+  columns = process.stdout.columns || 80,
 ) {
-  const columns = process.stdout.columns || 80;
   const theme = createTheme({ background: terminalBackground(env) });
   return renderToString(
     createElement(
@@ -27,6 +30,24 @@ export function renderHelp(
     ),
     { columns },
   );
+}
+
+/** Render the final tree in bounded Ink frames even for long sessions. */
+export function renderTree(store: RunStore, history: LogHistory, color: boolean, theme: Theme) {
+  const width = process.stderr.columns || 80;
+  const rows = finalTreeRows(history, store, width);
+  const frames: string[] = [];
+  const batchSize = 128;
+  for (let i = 0; i < rows.length; i += batchSize) {
+    const lines = rows.slice(i, i + batchSize);
+    frames.push(
+      renderToString(
+        createElement(ThemeProvider, { theme }, createElement(LogRows, { lines, width, color })),
+        { columns: width },
+      ) + "\n",
+    );
+  }
+  return frames.join("");
 }
 
 export function promptFrame(state: PromptState, color: boolean, theme: Theme) {

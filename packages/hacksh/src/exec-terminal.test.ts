@@ -565,8 +565,8 @@ describe("exec dry-run display", () => {
       stderr: { write: (text: string) => void stderr.push(text) },
     });
     const text = stderr.join("");
-    expect(text).toContain("$  ");
-    expect(text).toContain("#  ");
+    expect(text).toContain("→ $ ");
+    expect(text).toContain("(skipped)");
     expect(text).toContain(directory);
     await expectUnspawned(marker);
   });

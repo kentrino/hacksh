@@ -1,15 +1,15 @@
 import {
-  createPlainPrinter as createBasePrettyPrinter,
-  type PlainPrinterOptions as PrettyPrinterOptions,
+  createPlainPrinter as createLinear,
+  type PlainPrinterOptions,
   type Printer,
 } from "@hacksh/plain-printer";
 
-export {
-  createPlainPrinter as plain,
-  type PlainPrinterOptions,
-  eventStream,
-  resolveTerminalMode,
-} from "@hacksh/plain-printer";
+/** Render CLI events as lines on the configured output streams. */
+export function createPlainPrinter(options: PlainPrinterOptions = {}): Printer {
+  return createLinear(options);
+}
+
+export { type PlainPrinterOptions, eventStream, resolveTerminalMode } from "@hacksh/plain-printer";
 export { formatLogRecordJsonl, formatLogRecordText } from "@hacksh/logging";
 export {
   filterLogPrinter,
@@ -19,10 +19,6 @@ export {
 } from "./log-printer.ts";
 export type { FileLogPrinterOptions } from "@hacksh/logging";
 
-/** @deprecated Use plain() for the same linear output. */
-export function createPrettyPrinter(options: PrettyPrinterOptions = {}): Printer {
-  return createBasePrettyPrinter(options);
-}
 export type {
   AutocompletePromptState,
   ConfirmPromptState,
@@ -36,10 +32,13 @@ export type {
   MultiselectChoiceState,
   MultiselectPromptState,
   NonInteractiveReason,
+  Notice,
+  NoticePrintEvent,
+  RawPrintEvent,
+  TaskPrintEvent,
   OutputPrintEvent,
   OutputWriter,
   PasswordPromptState,
-  PlainPrinterOptions as PrettyPrinterOptions,
   Printer,
   PrintEvent,
   PrintStream,

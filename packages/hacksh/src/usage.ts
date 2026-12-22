@@ -10,7 +10,7 @@ import type { ArgsSchema } from "@hacksh/schema";
 import type { Printer, PrintStream, UsageSummary } from "@hacksh/plain-printer";
 import type { AnyCommandDef, RootCommandDef } from "./command.ts";
 import { withCompletionSupport } from "./completion.ts";
-import { createPrettyPrinter } from "./printer-api.ts";
+import { createPlainPrinter } from "./printer-api.ts";
 
 export type { CommandTreeNode, UsageOptions };
 export type { InputValueType } from "@hacksh/schema";
@@ -55,13 +55,13 @@ export function renderUsage(command: AnyCommandDef, options?: UsageOptions): str
 
 /**
  * Generate a usage event and await its printer.
- * Omit `printer` to print with `createPrettyPrinter()`.
+ * Omit `printer` to print with `createPlainPrinter()`.
  * It does not validate the command tree, so it accepts a partial tree.
  */
 export async function showUsage(command: AnyCommandDef, options?: ShowUsageOptions): Promise<void> {
   const usage = summarizeUsage(command, options);
   const text = formatUsage(usage);
-  const printer = options?.printer ?? createPrettyPrinter();
+  const printer = options?.printer ?? createPlainPrinter();
   return printer.print({
     type: "usage",
     usage,

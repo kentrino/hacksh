@@ -8,6 +8,7 @@ import {
   formatRunEvent,
   eventStream,
   type PrintEvent,
+  type RawPrintEvent,
   type PromptPrintEvent,
   type WaitPrintEvent,
 } from "@hacksh/plain-printer";
@@ -19,6 +20,11 @@ export function appendRows(
   color: boolean,
   hidden = false,
 ) {
+  // Keep whole event headings instead of the tail of a structured value.
+  if (!hidden && lines[0]) {
+    history.promptContext.push(lines[0]);
+    if (history.promptContext.length > 3) history.promptContext.shift();
+  }
   // A command argument can span multiple physical rows. Keep its prefix on the first.
   const physical = rows.flatMap((row) =>
     row.body
@@ -31,10 +37,12 @@ export function appendRows(
 }
 
 export function projectRunEvent(
-  event: Exclude<PrintEvent, PromptPrintEvent | WaitPrintEvent>,
+  event: Exclude<PrintEvent, PromptPrintEvent | WaitPrintEvent | RawPrintEvent>,
   options: { color: boolean; hideVerbose: boolean },
   history?: LogHistory,
 ) {
+  const update = event.type === "task" && event.update;
+  if (event.type === "task") event = { type: "log", record: event.record };
   const { color, hideVerbose } = options;
   const formatted = formatRunEvent(event, color);
   const actions: RunAction[] = [];
@@ -49,7 +57,7 @@ export function projectRunEvent(
     event.type === "log" &&
     (event.record.level === "debug" || event.record.level === "trace");
 
-  if (history) appendRows(history, formatted.rows, lines, color, hidden);
+  if (history && !update) appendRows(history, formatted.rows, lines, color, hidden);
   let parent: Branch | undefined;
   if (history && event.type === "log") {
     const { scope, branch, message, timestamp } = event.record;
@@ -60,6 +68,10 @@ export function projectRunEvent(
       return node;
     };
     for (const part of scope ?? []) parent = ensure(part.id, part.name);
+    if (update && parent) {
+      parent.progress = stripVTControlCharacters(message).replace(/[\r\n]+/gu, " ");
+      return { actions, output: undefined, logs: [] };
+    }
     if (branch) {
       const node = ensure(branch.id, message);
       if (branch.type === "step-start") {

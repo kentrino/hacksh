@@ -1,3 +1,4 @@
+import type { Display } from "./ui-operations.ts";
 import type { output } from "zod/v4/core";
 import {
   assertRootCommandTree,
@@ -10,7 +11,7 @@ import {
   type ResolvedRootNamedArgs,
 } from "@hacksh/parser";
 import type { Printer, PrintStream } from "@hacksh/plain-printer";
-import type { Exec, Prompter, Stdin, WaitOptions } from "@hacksh/runtime";
+import type { Exec, Prompter, Stdin, Wait } from "@hacksh/runtime";
 import type { ArgsSchema, EmptyArgs } from "@hacksh/schema";
 import type { Output } from "./command-output.ts";
 import { withCompletionSupport } from "./completion.ts";
@@ -45,7 +46,7 @@ export interface BaseCommandContext<S extends ArgsSchema, Data = unknown, Root =
    * Show `options.message` on stderr while `work` runs and resolve with its result.
    * Non-interactive invocations run `work` without animation.
    */
-  wait: <T>(work: () => T | Promise<T>, options: WaitOptions) => Promise<T>;
+  wait: Wait;
   exec: Exec;
   signal: AbortSignal;
   data: Data;
@@ -53,11 +54,8 @@ export interface BaseCommandContext<S extends ArgsSchema, Data = unknown, Root =
   readonly paths: AppPaths;
 }
 
-export interface CommandContext<
-  S extends ArgsSchema,
-  Data = unknown,
-  Root = unknown,
-> extends BaseCommandContext<S, Data, Root> {
+export interface CommandContext<S extends ArgsSchema, Data = unknown, Root = unknown>
+  extends BaseCommandContext<S, Data, Root>, Display {
   /**
    * Print the help from `renderUsage`. Omit `printer` to use the invocation printer. `stream` defaults to stdout.
    */
